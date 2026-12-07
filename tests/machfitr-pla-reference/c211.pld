@@ -1,0 +1,16 @@
+Name c211;
+PartNo 00;
+Date 12/07/26;
+Revision 01;
+Designer t;
+Company t;
+Assembly n;
+Location n;
+Device mach211;
+
+PIN = [a0..5];
+PIN = [y0..3];
+y0 = a0 & a1 # !a2 & a3;
+y1 = a0 $ a1 $ a2;
+y2 = !(a3 & a4 & a5) # a0 & !a1;
+y3 = a0 & a1 & a2 & a3 & a4 & a5 # !a0 & !a1 & !a2;

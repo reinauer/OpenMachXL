@@ -1,0 +1,22 @@
+Name k110;
+PartNo 00;
+Date 12/07/26;
+Revision 01;
+Designer t;
+Company t;
+Assembly n;
+Location n;
+Device mach110;
+
+PIN = clk;
+PIN = rst;
+PIN = en;
+PIN = [q0..5];
+q0.d = !q0 & en # q0 & !en;
+q1.d = (q1 $ q0) & en # q1 & !en;
+q2.d = (q2 $ (q0 & q1)) & en # q2 & !en;
+q3.d = (q3 $ (q0 & q1 & q2)) & en # q3 & !en;
+q4.d = (q4 $ (q0 & q1 & q2 & q3)) & en # q4 & !en;
+q5.d = (q5 $ (q0 & q1 & q2 & q3 & q4)) & en # q5 & !en;
+[q0..5].ar = rst;
+[q0..5].ckmux = clk;

@@ -1,0 +1,17 @@
+Name r210;
+PartNo 00;
+Date 12/07/26;
+Revision 01;
+Designer t;
+Company t;
+Assembly n;
+Location n;
+Device mach210;
+
+PIN = clk;
+PIN = rst;
+PIN = [d0..3];
+PIN = [q0..3];
+[q0..3].d = [d0..3];
+[q0..3].ar = rst;
+[q0..3].ckmux = clk;

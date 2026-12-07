@@ -1,0 +1,30 @@
+# Berkeley PLA format generated using LinCUPL 1.0.0
+# Created  Mon Dec  7 14:45:39 2026
+#
+#    Name        oe110
+#    Partno      0
+#    Revision    1
+#    Date        1/1/26
+#    Designer    t
+#    Company     t
+#    Assembly    n
+#    Location    n
+#
+#AMD TITLE  oe110
+#AMD MODULE  oe110
+#AMD JEDECFILE  oe110
+#AMD DEVICE  mach110
+#AMD PIN   6 a0:0 a1:0 a2:0 clk:0 q0:0 q1:0 
+.i 5
+.o 6
+.type f
+.ilb  a0 a1 a2 clk q0 
+.ob   q0.REG q0.C q0.OE q1.REG q1.C q1.OE 
+.phase 111111
+.p 5
+11--- 100000
+---1- 010010
+-1--- 001001
+--1-- 000100
+----1 000100
+.e
