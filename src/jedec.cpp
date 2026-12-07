@@ -2,6 +2,7 @@
 #include "device_family.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <iomanip>
 #include <sstream>
 #include <stdexcept>
@@ -194,6 +195,14 @@ std::string serialize_jedec(const FuseImage& image, const std::string& preamble)
     if (image.device.empty() || image.design.empty())
         throw std::invalid_argument("JEDEC device and design identifiers are required");
     validate_jedec_text_field(image.device);
+    if (!image.device_label.empty()) {
+        validate_jedec_text_field(image.device_label);
+        auto label = image.device_label;
+        for (auto& c : label)
+            c = char(std::toupper(static_cast<unsigned char>(c)));
+        if (label != image.device)
+            throw std::invalid_argument("JEDEC device label names another device");
+    }
     validate_jedec_text_field(image.design);
     if (!image.has_test_vectors && !image.test_vectors.empty())
         throw std::invalid_argument("JEDEC vectors supplied without simulation enabled");
@@ -216,7 +225,8 @@ std::string serialize_jedec(const FuseImage& image, const std::string& preamble)
     if (!heading.empty() && heading.back() != '\n')
         heading += "\r\n";
     std::ostringstream frame;
-    frame << '\x02' << image.device << "\r\n" << image.design << "*\r\n";
+    frame << '\x02' << (image.device_label.empty() ? image.device : image.device_label) << "\r\n"
+          << image.design << "*\r\n";
     if (image.has_test_vectors)
         frame << "QV" << std::setw(4) << std::setfill('0') << image.test_vectors.size() << "*\r\n";
     frame << "QP" << image.pin_count << "*\r\nQF" << image.fuses.size() << "*\r\n"

@@ -61,6 +61,22 @@ PlaText parse_pla_text(const std::string& text)
     p.terms.resize(counted_outputs ? output_count : p.outputs.size());
     return p;
 }
+FitterPla prepare_fitter_pla(Design& design, OptimizerOptions options, const FitterPla* supplied,
+                             const std::string& supplied_text, FitterReportData* report)
+{
+    if (!supplied)
+        return synthesize_fitter_pla(design, options, report);
+    if (report) {
+        report->optimized_pla    = supplied_text;
+        report->optimized_design = std::make_shared<Design>(design);
+    }
+    auto p = *supplied;
+    if (p.inputs.empty())
+        for (auto& terms : p.terms)
+            if (terms.size() > 1)
+                terms.resize(1);
+    return p;
+}
 FitterPla synthesize_fitter_pla(Design& design, OptimizerOptions options, FitterReportData* report)
 {
     const auto text = emit_pla(design, "design.pds", options, &design);

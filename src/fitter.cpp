@@ -1122,7 +1122,8 @@ FuseImage fit_mach111_prepared(const Design& original_design, const ParsedPla& p
 FuseImage fit_mach111_fixed(const Design& source, OptimizerOptions options, FitterOptions fitting)
 {
     Design design = source;
-    auto prepared = synthesize_fitter_pla(design, options, fitting.report.get());
+    auto prepared = prepare_fitter_pla(design, options, fitting.supplied_pla.get(), fitting.supplied_pla_text,
+                                       fitting.report.get());
     FittingDeadline deadline(fitting.runtime_quarters);
     return fit_mach111_prepared(design, prepared, fitting);
 }
