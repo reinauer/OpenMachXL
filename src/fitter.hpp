@@ -2,6 +2,7 @@
 
 #include "frontend.hpp"
 #include "jedec.hpp"
+#include "pla_text.hpp"
 #include <algorithm>
 #include <memory>
 #include <string>
@@ -26,6 +27,10 @@ struct FitterOptions
     bool iterate_partition       = true;
     // Optional native report observations, also retained on fitting failure.
     std::shared_ptr<FitterReportData> report;
+    // A PLA read from a file replaces minimization of the design's
+    // equations; the text is kept for the reports.
+    std::shared_ptr<const FitterPla> supplied_pla;
+    std::string supplied_pla_text;
     bool automatic_legacy_input_pairing = true;
     // Optional sink for the original fitter's warnings and INFO lines, each
     // stored with its severity. The fitters run their preparation once per

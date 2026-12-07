@@ -37,7 +37,8 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
     const unsigned ios  = mach355 ? 16 : 8;
     const auto data_row = [&](unsigned cell) { return cell * 5 + cell / (mach355 ? 1 : 2) + 1; };
     const auto oe_row   = [&](unsigned io) { return io * (mach355 ? 6 : 11); };
-    auto pla            = synthesize_fitter_pla(design, options, fitting.report.get());
+    auto pla            = prepare_fitter_pla(design, options, fitting.supplied_pla.get(), fitting.supplied_pla_text,
+                                             fitting.report.get());
 
     GlobalNodeUse global_node;
     expand_global_node(design, pla.inputs, pla.outputs, pla.terms, &global_node);

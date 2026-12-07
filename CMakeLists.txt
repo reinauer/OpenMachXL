@@ -54,7 +54,7 @@ endif()
 
 add_subdirectory(third_party/espresso)
 add_library(machxl_frontend src/logic.cpp src/frontend.cpp src/jedec.cpp src/signature.cpp src/simulator.cpp src/simulation_reports.cpp src/simulation_placement.cpp src/settings.cpp src/synthesis.cpp src/fitter_legacy_failure_report.cpp src/fitter_failure_report.cpp src/power_reports.cpp src/fitter_report_data.cpp src/fitter_reports.cpp src/fitter_place_report.cpp src/timing_report.cpp
-  src/device_mach111.cpp src/fitter.cpp src/fitter_metadata.cpp src/fitter_budget.cpp src/pla_text.cpp src/fitter_route.cpp src/fitter_inputs.cpp src/fitter_order.cpp
+  src/device_mach111.cpp src/fitter.cpp src/fitter_metadata.cpp src/fitter_budget.cpp src/pla_text.cpp src/pla_input.cpp src/fitter_route.cpp src/fitter_inputs.cpp src/fitter_order.cpp
   src/fitter_partition.cpp src/fitter_place.cpp src/device_family.cpp src/fitter_family.cpp src/fitter_family_place.cpp src/fitter_modern_place.cpp src/fitter_modern.cpp
   src/optimizer.cpp src/optimizer_bridge.c)
 target_link_libraries(machxl_frontend PRIVATE machxl_espresso)
@@ -62,7 +62,10 @@ target_include_directories(machxl_frontend PUBLIC src ${CMAKE_CURRENT_BINARY_DIR
 target_compile_options(machxl_frontend PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(machxl src/main.cpp)
 target_link_libraries(machxl PRIVATE machxl_frontend)
-install(TARGETS machxl RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+# The same program under MACHFITR's name takes MACHFITR's command line.
+add_executable(machfitr src/main.cpp)
+target_link_libraries(machfitr PRIVATE machxl_frontend)
+install(TARGETS machxl machfitr RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES third_party/espresso/COPYRIGHT
   DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/machxl
   RENAME espresso-COPYRIGHT)

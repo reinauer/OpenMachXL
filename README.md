@@ -57,8 +57,9 @@ Install into a directory owned by your user:
 cmake --install build --prefix "$HOME/.local"
 ```
 
-The executable is installed as `$HOME/.local/bin/machxl`. Add that directory
-to your `PATH` to invoke it as `machxl`.
+The executables are installed as `$HOME/.local/bin/machxl` and
+`$HOME/.local/bin/machfitr`. Add that directory to your `PATH` to invoke them
+by name.
 
 For a Makefile build, `make install` is also available:
 
@@ -188,6 +189,42 @@ machxl --emit-jedec design.pds --settings design.mxl \
   --placement design.plc > design.jed
 ```
 
+## Fit a PLA from another compiler
+
+`machfitr` fits a fitter PLA, the `#AMD` PLA format that compilers such as
+CUPL write for MACH devices, and writes the JEDEC file beside it:
+
+```sh
+machfitr design.pla
+```
+
+It takes MACHFITR's command line, `machfitr NAME.pla [OPTION...]`, so a
+compiler that runs MACHFITR can run it unchanged. `machxl --machfitr` selects
+the same mode. The PLA's products are fitted as written, without further
+minimization.
+
+| Option | Meaning |
+| --- | --- |
+| `+r` | Iterate between partitioning and placement/routing. |
+| `+s` | Balanced partitioning. |
+| `x=524288` | Spread placement. `x=18434` reduces routes per placement. |
+| `+c` | 22V10/MACH1xx/2xx set/reset compatibility. |
+| `+e` | Implicit set/reset equal ground. |
+| `+g` / `-g` | Dedicated clock pins are not / are routable as product-term clocks. |
+| `-t` | Input pairing off for MACH2xx and MACH4xx. |
+| `-sh` | Zero hold time for input registers; `+sh`, the default, selects nonzero hold time. |
+| `j=N` | Reduce the number of unforced global clocks by 1 or 2. |
+| `l=N` | Run-time limit in 15-minute units; 0 means no limit. |
+| `+p FILE` | Use the placement in a `.plc` file. |
+| `-log FILE` | Accepted for compatibility; no log is written. |
+
+Without options, partitioning is unbalanced, placement is not spread and no
+iteration takes place, as in MACHFITR; MachXL projects normally select
+`+r +s l=0 +g +c x=526336`. The output functions REG, T, G, C, RE, PR, OE and
+the XOR forms are accepted, as are the names D, AR, AP, L, LE and LH for
+them. A dotted input such as `q0.R` names the signal `q0_R`, and signals that
+only the PLA names become floating nodes.
+
 ## Simulation and reports
 
 Add `--simulate` to execute the source's `SIMULATION` section, including
@@ -246,7 +283,7 @@ List the configured tests with:
 ctest --test-dir build -N
 ```
 
-There are currently 53 tests. If only 19 appear, CMake did not find Python;
+There are currently 68 tests. If only 20 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 

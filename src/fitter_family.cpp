@@ -1693,7 +1693,8 @@ FuseImage fit_family_prepared(const Design& original_design, const Pla& prepared
 FuseImage fit_mach_family_fixed(const Design& source, OptimizerOptions options, FitterOptions fitting)
 {
     Design design = source;
-    auto prepared = synthesize_fitter_pla(design, options, fitting.report.get());
+    auto prepared = prepare_fitter_pla(design, options, fitting.supplied_pla.get(), fitting.supplied_pla_text,
+                                       fitting.report.get());
     FittingDeadline deadline(fitting.runtime_quarters);
     return fit_family_prepared(design, prepared, fitting);
 }

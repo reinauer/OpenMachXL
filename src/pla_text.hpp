@@ -47,4 +47,9 @@ struct FitterPla
 // design; `report`, when given, keeps the PLA text and that design. Throws
 // LogicError if the text is not a well-formed PLA.
 FitterPla synthesize_fitter_pla(Design& design, OptimizerOptions options, FitterReportData* report = nullptr);
+
+// The PLA a fitter starts from: `supplied` when given, as read from a PLA
+// file, otherwise synthesize_fitter_pla(). `report` keeps the text either way.
+FitterPla prepare_fitter_pla(Design& design, OptimizerOptions options, const FitterPla* supplied,
+                             const std::string& supplied_text, FitterReportData* report = nullptr);
 }  // namespace machxl

@@ -36,6 +36,9 @@ struct FuseImage
     bool has_test_vectors = false;
     std::vector<std::string> test_vectors;
     std::optional<FitterReportData> fitter_report;
+    // The device as the JEDEC file names it, when it differs from `device`
+    // in case: MACHFITR copies the PLA's spelling.
+    std::string device_label;
 };
 
 // MACHXL includes electrical (E) bits immediately after QF bits in the C

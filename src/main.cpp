@@ -7,6 +7,7 @@
 #include "fitter_place_report.hpp"
 #include "fitter_reports.hpp"
 #include "frontend.hpp"
+#include "pla_input.hpp"
 #include "signature.hpp"
 #include "simulation_placement.hpp"
 #include "simulation_reports.hpp"
@@ -132,10 +133,69 @@ std::filesystem::path find_sibling_file(const std::string& source, const std::st
         path.replace_extension(lower_case(extension));
     return path;
 }
+// MACHFITR mode: fit a PLA that a compiler wrote for MACHFITR and write
+// the JEDEC file beside it, as MACHFITR NAME.PLA [OPTION...] does.
+int run_machfitr(const std::vector<std::string>& args)
+{
+    const std::string usage =
+        "Usage: machfitr input.pla [+r] [+s] [+sh] [+e] [+g|-g] [-t] [j=N] [l=N] [x=N] "
+        "[-log file] [+p file]\n";
+    if (args.empty() || args[0].empty() || args[0][0] == '-' || args[0][0] == '+') {
+        std::cerr << usage;
+        return 2;
+    }
+    const auto& pla_path = args[0];
+    try {
+        const auto options = machxl::parse_machfitr_options({args.begin() + 1, args.end()});
+        if (options.help) {
+            std::cout << usage;
+            return 0;
+        }
+        auto options_used = options;
+        auto& fitting     = options_used.fitting;
+        if (fitting.use_saved_placement) {
+            if (options.placement_file.empty())
+                throw machxl::LogicError("+p requires a placement file");
+            fitting.saved_placement = read_file(options.placement_file);
+        }
+        fitting.warnings = std::make_shared<std::vector<std::string>>();
+        const auto input = machxl::read_machfitr_pla(read_file(pla_path));
+        auto jedec_path  = std::filesystem::path(pla_path);
+        jedec_path.replace_extension(".jed");
+        machxl::FuseImage image;
+        try {
+            image = machxl::fit_machfitr_pla(input, options_used);
+        } catch (...) {
+            for (const auto& warning : *fitting.warnings)
+                std::cerr << pla_path << ": " << warning << '\n';
+            throw;
+        }
+        for (const auto& warning : *fitting.warnings)
+            std::cerr << pla_path << ": " << warning << '\n';
+        const auto output = machxl::serialize_jedec(image);
+        std::ofstream out(jedec_path, std::ios::binary);
+        if (!(out << output) || !out.flush())
+            throw machxl::LogicError("Cannot write " + jedec_path.string());
+        return 0;
+    } catch (const std::runtime_error& error) {
+        std::cerr << pla_path << ": " << error.what() << '\n';
+        return 1;
+    } catch (const std::exception& error) {
+        std::cerr << pla_path << ": internal error: " << error.what() << '\n';
+        return 1;
+    }
+}
 }  // namespace
 
 int main(int argc, char** argv)
 {
+    // Installed or linked as machfitr, the program takes MACHFITR's
+    // command line; --machfitr selects the same mode explicitly.
+    auto program = lower_case(std::filesystem::path(argv[0]).stem().string());
+    if (program == "machfitr")
+        return run_machfitr({argv + 1, argv + argc});
+    if (argc >= 2 && std::string(argv[1]) == "--machfitr")
+        return run_machfitr({argv + 2, argv + argc});
     if (argc == 2 && std::string(argv[1]) == "--version") {
         std::cout << "OpenMachXL " MACHXL_VERSION " (" MACHXL_RELEASE_DATE ")\n";
         return 0;
