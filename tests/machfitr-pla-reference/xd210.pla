@@ -1,0 +1,30 @@
+# Berkeley PLA format generated using LinCUPL 1.0.0
+# Created  Mon Dec  7 14:45:39 2026
+#
+#    Name        xd210
+#    Partno      0
+#    Revision    1
+#    Date        1/1/26
+#    Designer    t
+#    Company     t
+#    Assembly    n
+#    Location    n
+#
+#AMD TITLE  xd210
+#AMD MODULE  xd210
+#AMD JEDECFILE  xd210
+#AMD DEVICE  mach210
+#AMD PIN   6 a0:0 a1:0 a2:0 clk:0 q0:0 q1:0 
+.i 5
+.o 4
+.type f
+.ilb  a0 a1 a2 clk q0 
+.ob   q0.REG q0.C q1.REG q1.C 
+.phase 1111
+.p 5
+10--- 1000
+01--- 1000
+---1- 0101
+--1-0 0010
+--0-1 0010
+.e

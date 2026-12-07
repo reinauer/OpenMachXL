@@ -199,6 +199,8 @@ if(BUILD_TESTING)
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/automatic_fitter_reference.py $<TARGET_FILE:machxl>)
     add_test(NAME complete_archive_compatibility
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_compatibility.py $<TARGET_FILE:machxl>)
+    add_test(NAME machfitr_pla_input
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/machfitr_pla_reference.py $<TARGET_FILE:machfitr>)
     add_test(NAME native_modern_fitter
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/modern_fitter_reference.py $<TARGET_FILE:machxl>)
     add_test(NAME original_blizzard_helpers

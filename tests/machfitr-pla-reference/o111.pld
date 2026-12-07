@@ -1,0 +1,18 @@
+Name o111;
+PartNo 00;
+Date 12/07/26;
+Revision 01;
+Designer t;
+Company t;
+Assembly n;
+Location n;
+Device mach111;
+
+PIN = [a0..3];
+PIN = oe;
+PIN = [y0..3];
+y0 = a0 & a1;
+y1 = a1 # a2;
+y2 = !a3;
+y3 = a0 $ a3;
+[y0..3].oe = oe;

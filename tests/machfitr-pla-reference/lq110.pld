@@ -1,0 +1,15 @@
+Name lq110;
+PartNo 0;
+Date 1/1/26;
+Revision 1;
+Designer t;
+Company t;
+Assembly n;
+Location n;
+Device mach110;
+PIN = clk;
+PIN = [a0..2];
+PIN = [q0..1];
+q0.l = a0 & a1;
+q1.l = a2 # q0.lq;
+[q0..1].le = clk;
