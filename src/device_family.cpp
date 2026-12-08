@@ -12,9 +12,18 @@ void require_valid_encoding(bool valid, const char* message)
 const std::vector<MachDeviceLayout>& device_layout_table()
 {
     static const auto result = [] {
+        // The rows end at oe_constraint_indices; the code below sets the
+        // fields that follow.
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#endif
         std::vector<MachDeviceLayout> data = {
 #include "device_family_tables.inc"
         };
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
         for (const auto alias : {121u, 131u, 221u, 446u}) {
             const auto source = "MACH" + std::to_string(alias - 1);
             auto item   = *std::find_if(data.begin(), data.end(), [&](const auto& d) { return d.device == source; });
