@@ -27,25 +27,114 @@ using ParsedPla = FitterPla;
 
 }  // namespace
 namespace {
-FuseImage fit_layout(const Design& original_design, OptimizerOptions options, FitterOptions fitting)
+// An output equation of the PLA: the column of its primary equation, its
+// register function and the phases of its label.
+struct Output
 {
-    Design design = original_design;
-    const auto& d = mach_device_layout(design.device);
+    std::string name, function;
+    unsigned column;
+    bool inverted, negative;
+};
+
+// One fit of a MACH3/4 layout: the design and its PLA as the preparation
+// stages below leave them, the signals the placer arranges and the image
+// of the first placement that routes. It holds pointers into its own
+// design, so it stays where it was built.
+struct ModernFit
+{
+    ModernFit(const Design& original_design, const OptimizerOptions& options, FitterOptions& fitting)
+        : original_design(original_design),
+          options(options),
+          fitting(fitting),
+          design(original_design),
+          d(mach_device_layout(design.device)),
+          mach355(d.die == "MACH355"),
+          ios(mach355 ? 16 : 8)
+    {
+    }
+    ModernFit(const ModernFit&)            = delete;
+    ModernFit& operator=(const ModernFit&) = delete;
+
+    const Design& original_design;
+    const OptimizerOptions& options;
+    FitterOptions& fitting;
+    Design design;
+    const MachDeviceLayout& d;
+    const bool mach355;
+    const unsigned ios;
+    ParsedPla pla;
+    // Reports the notices if the preparation ends with an exception before
+    // report_notices() does.
+    std::optional<FitterNoticeGuard> notices;
+    // The design as the preparation leaves it, before placement numbers it.
+    Design original;
+    std::map<std::string, Output> outputs;
+    std::map<std::string, unsigned> xor_left;
+    std::map<std::string, std::map<std::string, unsigned>> controls;
+    std::set<std::string> fixed_clock_inputs, retained_clock_pins;
+    std::set<std::string> automatic_input_pairs;
+    std::map<std::string, std::string> output_aliases, input_registers, input_pairs;
+    std::set<std::string> paired_pins;
+    std::set<std::string> demoted_clocks, fixed_input_clocks;
+    std::vector<Pin*> declared;
+    std::map<std::string, unsigned> ids, feedback_ids;
+    std::set<std::string> clocks;
+    std::map<std::string, int> constrained;
+    std::set<std::string> low_power, fast_slew;
+    std::set<std::string> synchronous, asynchronous;
+    std::vector<Mach111PlaceSignal> signals;
+    // The declaration of each placement signal.
+    std::vector<Pin*> included;
+    std::map<std::string, std::uint16_t> control_ids;
+    bool default_clock = false;
+    Mach111PlaceOptions place_options;
+    // The controls and terms before a placement adds its implicit controls.
+    std::map<std::string, std::map<std::string, unsigned>> original_controls;
+    std::vector<std::vector<std::string>> original_terms;
+    std::optional<FuseImage> fitted_image;
+
+    unsigned data_row(unsigned cell) const { return cell * 5 + cell / (mach355 ? 1 : 2) + 1; }
+    unsigned oe_row(unsigned io) const { return io * (mach355 ? 6 : 11); }
+    void prepare_pla();
+    void prepare_design();
+    void classify_outputs();
+    void check_default_clock_pin();
+    void absorb_constant_xor_legs();
+    void prune_unreferenced();
+    void collect_fixed_clock_inputs();
+    void retain_removed_clocks(std::set<std::string>& active);
+    void drop_unused_inputs();
+    void pair_inputs_automatically();
+    void resolve_pairs();
+    void reserve_input_pair_clocks();
+    void report_notices();
+    void ground_storage_controls();
+    void number_signals();
+    void read_constraints();
+    void select_clocks();
+    void build_signals();
+    void describe_output(Mach111PlaceSignal& s, const Pin* pin);
+    void mark_live_signals();
+    void assign_clock_pins();
+    void set_place_options();
+    // Places the signals and returns the image of the first placement that
+    // routes.
+    FuseImage place();
+};
+
+void ModernFit::prepare_pla()
+{
     if (d.die != "MACH355" && d.die != "MACH435" && d.die != "MACH445" && d.die != "MACH446" && d.die != "MACH465")
         unsupported("configuration rules for " + d.device);
-    const bool mach355  = d.die == "MACH355";
-    const unsigned ios  = mach355 ? 16 : 8;
-    const auto data_row = [&](unsigned cell) { return cell * 5 + cell / (mach355 ? 1 : 2) + 1; };
-    const auto oe_row   = [&](unsigned io) { return io * (mach355 ? 6 : 11); };
-    auto pla            = prepare_fitter_pla(design, options, fitting.supplied_pla.get(), fitting.supplied_pla_text,
-                                             fitting.report.get());
+    pla = prepare_fitter_pla(design, options, fitting.supplied_pla.get(), fitting.supplied_pla_text,
+                             fitting.report.get());
 
     GlobalNodeUse global_node;
     expand_global_node(design, pla.inputs, pla.outputs, pla.terms, &global_node);
     if (global_node.reset_overridden)
         fitting.warn("z5037: Invalid global reset equation.");
     discard_combinatorial_storage_controls(pla.outputs, pla.terms);
-    FitterNoticeGuard notices([&] {
+    notices.emplace([&] {
         std::set<std::string> registers;
         if (d.die != "MACH355")
             for (const auto& pin : original_design.pins)
@@ -66,15 +155,17 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
         fitting.warn(warning);
     validate_equation_fanin(pla.inputs, pla.outputs, pla.terms, d.muxes);
     validate_storage_control_products(pla.outputs, pla.terms);
-    FittingDeadline deadline(fitting.runtime_quarters);
-    check_fitting_budget();
+}
+
+void ModernFit::prepare_design()
+{
     if (fitting.use_saved_placement || !fitting.saved_placement.empty())
         apply_saved_placement(design, fitting.saved_placement);
     apply_preplacement_policy(design, fitting.preplacement_policy);
     validate_fixed_locations(design);
     if (fitting.report)
         fitting.report->optimized_design = std::make_shared<Design>(design);
-    const auto original = design;
+    original = design;
     if (pla.outputs.empty())
         unsupported("output-free design");
     if (design.dos_compatibility && pla.inputs.empty() && pla.outputs.size() == 1)
@@ -82,15 +173,10 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
     if (design.dos_compatibility && pla.inputs.empty() &&
         std::all_of(pla.terms.begin(), pla.terms.end(), [](const auto& terms) { return terms.empty(); }))
         unsupported("z5015: original zero-product PLA is rejected");
-    struct Output
-    {
-        std::string name, function;
-        unsigned column;
-        bool inverted, negative;
-    };
-    std::map<std::string, Output> outputs;
-    std::map<std::string, unsigned> xor_left;
-    std::map<std::string, std::map<std::string, unsigned>> controls;
+}
+
+void ModernFit::classify_outputs()
+{
     for (unsigned out = 0; out < pla.outputs.size(); ++out) {
         auto name     = pla.outputs[out];
         bool inverted = name.back() == '%';
@@ -118,9 +204,13 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
         else
             unsupported("control equation " + fn);
     }
-    // Create implicit clocks before pruning unused nodes. MACH3/4 cannot
-    // merge an existing named pin with that clock, even if the register
-    // requesting it is subsequently discarded.
+}
+
+// Create implicit clocks before pruning unused nodes. MACH3/4 cannot
+// merge an existing named pin with that clock, even if the register
+// requesting it is subsequently discarded.
+void ModernFit::check_default_clock_pin()
+{
     const auto default_clock_pin = std::find_if(design.pins.begin(), design.pins.end(), [&](const auto& pin) {
         return !pin.node && pin.number == d.clock_pins.front();
     });
@@ -129,9 +219,13 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
             if (output.second.function != "COM" && !controls[output.first].count("C"))
                 unsupported("z5061: default clock pin " + default_clock_pin->name + " is unavailable for " +
                             output.first);
-    // A constant XOR leg is absorbed before resource allocation. A true
-    // left leg toggles the output phase; neither constant needs an XOR
-    // auxiliary or an OR product group.
+}
+
+// A constant XOR leg is absorbed before resource allocation. A true
+// left leg toggles the output phase; neither constant needs an XOR
+// auxiliary or an OR product group.
+void ModernFit::absorb_constant_xor_legs()
+{
     for (auto it = xor_left.begin(); it != xor_left.end();) {
         const auto& terms        = pla.terms[it->second];
         const bool constant_true = terms.size() == 1 && terms.front().find_first_not_of('-') == std::string::npos;
@@ -142,7 +236,11 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
         } else
             ++it;
     }
-    // Zero-fanout pruning retains unobserved self/mutual feedback cycles.
+}
+
+// Zero-fanout pruning retains unobserved self/mutual feedback cycles.
+void ModernFit::prune_unreferenced()
+{
     std::set<std::string> primary;
     std::map<std::string, std::set<std::string>> dependencies;
     for (const auto& output : outputs) {
@@ -160,29 +258,7 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
         for (const auto& control : controls[name])
             follow(control.second);
     }
-    // The original classifies clock signals before it removes unused buried
-    // equations. A signal fixed on a dedicated clock pin keeps its pin, and
-    // its place in the reports, even when its only register is removed.
-    std::set<std::string> fixed_clock_inputs, retained_clock_pins;
-    for (const auto& entry : controls) {
-        const auto clock = entry.second.find("C");
-        if (clock == entry.second.end() || pla.terms[clock->second].size() != 1)
-            continue;
-        const auto& term = pla.terms[clock->second].front();
-        const auto input = single_literal(term);
-        if (input == std::string::npos)
-            continue;
-        const auto pin = std::find_if(design.pins.begin(), design.pins.end(),
-                                      [&](const auto& item) { return item.name == pla.inputs[input]; });
-        if (pin != design.pins.end() && !pin->node &&
-            std::find(d.clock_pins.begin(), d.clock_pins.end(), pin->number) != d.clock_pins.end())
-            fixed_clock_inputs.insert(pin->name);
-    }
-    const auto retain_removed_clocks = [&](std::set<std::string>& active) {
-        for (const auto& name : fixed_clock_inputs)
-            if (active.insert(name).second)
-                retained_clock_pins.insert(name);
-    };
+    collect_fixed_clock_inputs();
     const auto reachable = retained_equation_names(design, primary, dependencies);
     for (const auto& output : outputs)
         if (!reachable.count(output.first))
@@ -202,6 +278,38 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
             it = controls.erase(it);
         else
             ++it;
+}
+
+// The original classifies clock signals before it removes unused buried
+// equations. A signal fixed on a dedicated clock pin keeps its pin, and
+// its place in the reports, even when its only register is removed.
+void ModernFit::collect_fixed_clock_inputs()
+{
+    for (const auto& entry : controls) {
+        const auto clock = entry.second.find("C");
+        if (clock == entry.second.end() || pla.terms[clock->second].size() != 1)
+            continue;
+        const auto& term = pla.terms[clock->second].front();
+        const auto input = single_literal(term);
+        if (input == std::string::npos)
+            continue;
+        const auto pin = std::find_if(design.pins.begin(), design.pins.end(),
+                                      [&](const auto& item) { return item.name == pla.inputs[input]; });
+        if (pin != design.pins.end() && !pin->node &&
+            std::find(d.clock_pins.begin(), d.clock_pins.end(), pin->number) != d.clock_pins.end())
+            fixed_clock_inputs.insert(pin->name);
+    }
+}
+
+void ModernFit::retain_removed_clocks(std::set<std::string>& active)
+{
+    for (const auto& name : fixed_clock_inputs)
+        if (active.insert(name).second)
+            retained_clock_pins.insert(name);
+}
+
+void ModernFit::drop_unused_inputs()
+{
     std::vector<bool> live_inputs(pla.inputs.size());
     auto retain_inputs = [&](unsigned column) {
         for (const auto& term : pla.terms[column])
@@ -230,71 +338,76 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
         for (const auto& name : unreferenced_pins(design, pla.inputs, driven, fixed_clock_inputs))
             fitting.warn("z5073: Input Pins not referenced - discarded: " + name);
     }
-    std::set<std::string> automatic_input_pairs;
-    // MACHFITR performs a second input-pairing pass after MACHBPP. In
-    // particular, BPP leaves a fixed pad and floating node unpaired, while
-    // the fitter can allocate that pad's dedicated input register.
-    if (!mach355 && fitting.automatic_input_pairing) {
-        std::set<std::string> paired;
-        for (const auto& pin : design.pins)
-            if (!pin.pair.empty()) {
-                paired.insert(pin.name);
-                paired.insert(pin.pair);
-            }
-        for (const auto& label : pla.outputs) {
-            const auto dot = label.find('.');
-            if (dot == std::string::npos)
-                continue;
-            const auto name = label.substr(0, dot);
-            if (!outputs.count(name) || paired.count(name))
-                continue;
-            const auto& out = outputs.at(name);
-            if (out.function != "REG" && out.function != "G")
-                continue;
-            auto node =
-                std::find_if(design.pins.begin(), design.pins.end(), [&](const auto& p) { return p.name == name; });
-            if (node == design.pins.end() || !node->node || node->number)
-                continue;
-            const auto& terms = pla.terms[out.column];
-            const auto input  = single_literal(terms);
-            if (input == std::string::npos)
-                continue;
-            auto pad = std::find_if(design.pins.begin(), design.pins.end(),
-                                    [&](const auto& p) { return p.name == pla.inputs[input]; });
-            if (pad == design.pins.end() || pad->node || outputs.count(pad->name) || paired.count(pad->name))
-                continue;
-            if (pad->number && std::find(d.io_pins.begin(), d.io_pins.end(), pad->number) == d.io_pins.end())
-                continue;
-            bool eligible = true;
-            for (const auto& control : controls[name]) {
-                const auto& ts = pla.terms[control.second];
-                if (control.first == "RE" || control.first == "PR")
+}
+
+// MACHFITR performs a second input-pairing pass after MACHBPP. In
+// particular, BPP leaves a fixed pad and floating node unpaired, while
+// the fitter can allocate that pad's dedicated input register.
+void ModernFit::pair_inputs_automatically()
+{
+    if (mach355 || !fitting.automatic_input_pairing)
+        return;
+    std::set<std::string> paired;
+    for (const auto& pin : design.pins)
+        if (!pin.pair.empty()) {
+            paired.insert(pin.name);
+            paired.insert(pin.pair);
+        }
+    for (const auto& label : pla.outputs) {
+        const auto dot = label.find('.');
+        if (dot == std::string::npos)
+            continue;
+        const auto name = label.substr(0, dot);
+        if (!outputs.count(name) || paired.count(name))
+            continue;
+        const auto& out = outputs.at(name);
+        if (out.function != "REG" && out.function != "G")
+            continue;
+        auto node =
+            std::find_if(design.pins.begin(), design.pins.end(), [&](const auto& p) { return p.name == name; });
+        if (node == design.pins.end() || !node->node || node->number)
+            continue;
+        const auto& terms = pla.terms[out.column];
+        const auto input  = single_literal(terms);
+        if (input == std::string::npos)
+            continue;
+        auto pad = std::find_if(design.pins.begin(), design.pins.end(),
+                                [&](const auto& p) { return p.name == pla.inputs[input]; });
+        if (pad == design.pins.end() || pad->node || outputs.count(pad->name) || paired.count(pad->name))
+            continue;
+        if (pad->number && std::find(d.io_pins.begin(), d.io_pins.end(), pad->number) == d.io_pins.end())
+            continue;
+        bool eligible = true;
+        for (const auto& control : controls[name]) {
+            const auto& ts = pla.terms[control.second];
+            if (control.first == "RE" || control.first == "PR")
+                eligible = false;
+            if (control.first == "C") {
+                const auto ci = single_literal(ts);
+                if (ci == std::string::npos)
                     eligible = false;
-                if (control.first == "C") {
-                    const auto ci = single_literal(ts);
-                    if (ci == std::string::npos)
+                else {
+                    const auto clock = std::find_if(design.pins.begin(), design.pins.end(),
+                                                    [&](const auto& p) { return p.name == pla.inputs[ci]; });
+                    if (clock == design.pins.end() || clock->node ||
+                        (clock->number &&
+                         std::find(d.clock_pins.begin(), d.clock_pins.end(), clock->number) == d.clock_pins.end()))
                         eligible = false;
-                    else {
-                        const auto clock = std::find_if(design.pins.begin(), design.pins.end(),
-                                                        [&](const auto& p) { return p.name == pla.inputs[ci]; });
-                        if (clock == design.pins.end() || clock->node ||
-                            (clock->number &&
-                             std::find(d.clock_pins.begin(), d.clock_pins.end(), clock->number) == d.clock_pins.end()))
-                            eligible = false;
-                    }
                 }
             }
-            if (eligible) {
-                pad->pair      = node->name;
-                pad->pair_kind = "IPAIR";
-                automatic_input_pairs.insert(node->name);
-                paired.insert(pad->name);
-                paired.insert(node->name);
-            }
+        }
+        if (eligible) {
+            pad->pair      = node->name;
+            pad->pair_kind = "IPAIR";
+            automatic_input_pairs.insert(node->name);
+            paired.insert(pad->name);
+            paired.insert(node->name);
         }
     }
-    std::map<std::string, std::string> output_aliases, input_registers, input_pairs;
-    std::set<std::string> paired_pins;
+}
+
+void ModernFit::resolve_pairs()
+{
     for (const auto& pin : design.pins)
         if (!pin.pair.empty()) {
             const auto target = std::find_if(design.pins.begin(), design.pins.end(),
@@ -376,10 +489,14 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                 fitting.warn("z5071: Nodes not referenced - discarded: " + pin.name);
             paired_pins.insert(pin.pair);
         }
-    // The input-pair normalization reserves physical clock resources before
-    // the general clock reduction pass. Excess floating pairs become ordinary
-    // macrocells (original z5112), retaining their data and clock equations.
-    std::set<std::string> paired_clocks, demoted_clocks, fixed_input_clocks;
+}
+
+// The input-pair normalization reserves physical clock resources before
+// the general clock reduction pass. Excess floating pairs become ordinary
+// macrocells (original z5112), retaining their data and clock equations.
+void ModernFit::reserve_input_pair_clocks()
+{
+    std::set<std::string> paired_clocks;
     std::set<std::string> forced_sync, forced_async;
     for (const auto& group : design.groups) {
         if (group.first == "SYNC_LIST")
@@ -450,19 +567,25 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                 declaration.number = 0;
         }
     }
-    {
-        std::set<std::string> registers;
-        for (const auto& pair : input_registers)
-            registers.insert(pair.first);
-        // A paired node that nothing reads is discarded, yet the original
-        // has taken it for an input register by then.
-        if (!mach355)
-            for (const auto& pin : original_design.pins)
-                if (!pin.node && !pin.pair.empty())
-                    registers.insert(pin.pair);
-        report_fitter_notices(original_design, pla.outputs, pla.terms, registers, d, fitting);
-        notices.done();
-    }
+}
+
+void ModernFit::report_notices()
+{
+    std::set<std::string> registers;
+    for (const auto& pair : input_registers)
+        registers.insert(pair.first);
+    // A paired node that nothing reads is discarded, yet the original
+    // has taken it for an input register by then.
+    if (!mach355)
+        for (const auto& pin : original_design.pins)
+            if (!pin.node && !pin.pair.empty())
+                registers.insert(pin.pair);
+    report_fitter_notices(original_design, pla.outputs, pla.terms, registers, d, fitting);
+    notices->done();
+}
+
+void ModernFit::ground_storage_controls()
+{
     if (fitting.ground_implicit_controls)
         for (const auto& entry : outputs)
             if (entry.second.function != "COM")
@@ -471,7 +594,10 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                         controls[entry.first][function] = unsigned(pla.terms.size());
                         pla.terms.emplace_back();
                     }
-    std::vector<Pin*> declared;
+}
+
+void ModernFit::number_signals()
+{
     for (auto& pin : design.pins)
         declared.push_back(&pin);
     std::stable_sort(declared.begin(), declared.end(), [&](auto* a, auto* b) {
@@ -483,7 +609,6 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
             return bool(input_registers.count(a->name));
         return a->number && a->number + (a->node ? d.pins : 0) < b->number + (b->node ? d.pins : 0);
     });
-    std::map<std::string, unsigned> ids, feedback_ids;
     unsigned next = d.pins + d.blocks * d.cells + (mach355 ? 0 : unsigned(d.io_pins.size())) + 1;
     for (const auto* pin : declared)
         ids[pin->name] = pin->number ? pin->number - 1 + (pin->node ? d.pins : 0) : next++;
@@ -492,7 +617,6 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
             outputs.at(pin->name).function != "COM" &&
             std::find(pla.inputs.begin(), pla.inputs.end(), pin->name) != pla.inputs.end())
             feedback_ids[pin->name] = next++;
-    std::set<std::string> clocks;
     for (const auto& entry : controls)
         if (entry.second.count("C")) {
             const auto& terms = pla.terms[entry.second.at("C")];
@@ -502,8 +626,10 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
             if (input != std::string::npos)
                 clocks.insert(pla.inputs[input]);
         }
-    std::map<std::string, int> constrained;
-    std::set<std::string> low_power;
+}
+
+void ModernFit::read_constraints()
+{
     for (const auto& group : design.groups)
         if (group.first == "LOW_POWER_LIST")
             low_power.insert(group.second.begin(), group.second.end());
@@ -514,7 +640,6 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
             low_power.insert(alias.second);
     // Outputs listed in FAST_SLEW_LIST get a fast slew rate on the Lattice
     // parts. Every other output is slow, as the Lattice fitter has it.
-    std::set<std::string> fast_slew;
     for (const auto& group : design.groups)
         if (group.first == "FAST_SLEW_LIST")
             fast_slew.insert(group.second.begin(), group.second.end());
@@ -535,9 +660,12 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                     unsupported("conflicting block constraints");
             }
         }
-    // Select forced clocks first, then stably rank remaining clocks by
-    // register-user count. Assign physical clock pins in logical-ID order.
-    std::set<std::string> synchronous, asynchronous;
+}
+
+// Select forced clocks first, then stably rank remaining clocks by
+// register-user count. Assign physical clock pins in logical-ID order.
+void ModernFit::select_clocks()
+{
     for (const auto& group : design.groups) {
         if (group.first == "SYNC_LIST")
             synchronous.insert(group.second.begin(), group.second.end());
@@ -606,10 +734,10 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
     for (const auto& candidate : candidates)
         if (clocks.size() + reserved_default < capacity)
             clocks.insert(candidate.name);
-    std::vector<Mach111PlaceSignal> signals;
-    std::vector<Pin*> included;
-    std::map<std::string, std::uint16_t> control_ids;
-    bool default_clock = false;
+}
+
+void ModernFit::build_signals()
+{
     const auto aliases = pla_signal_aliases(design);
     for (auto* pin : declared) {
         if (output_aliases.count(pin->name))
@@ -640,80 +768,88 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
             } else
                 s.order.fixed_pin = std::int16_t(pin->number - 1);
         }
-        if (output && !s.input_register) {
-            for (const auto& alias : output_aliases)
-                if (alias.second == pin->name) {
-                    s.paired_output = true;
-                    const auto node = std::find_if(design.pins.begin(), design.pins.end(),
-                                                   [&](const auto& p) { return p.name == alias.first; });
-                    if (node->number) {
-                        if (s.fixed_cell >= 0 && s.fixed_cell != int(node->number) - 2)
-                            unsupported("conflicting paired node locations");
-                        s.fixed_cell       = int(node->number) - 2;
-                        s.order.fixed_node = std::int16_t(node->number + d.pins - 1);
-                    }
-                }
-            const auto& out       = outputs.at(pin->name);
-            s.force_async         = asynchronous.count(pin->name) && !synchronous.count(pin->name);
-            s.force_sync          = synchronous.count(pin->name) && !asynchronous.count(pin->name);
-            s.xor_product         = xor_left.count(pin->name);
-            s.order.product_terms = std::int16_t(std::max<std::size_t>(1, pla.terms[out.column].size()));
-            // DOS builds asynchronous resources through 18 data terms without
-            // accounting for a separate XOR product. That exceeds the asynchronous
-            // table's 17-term limit, although synchronous 18-term allocation is legal.
-            if (design.dos_compatibility && s.clocked_storage && s.xor_product && s.order.product_terms == 18)
-                unsupported(
-                    "z8004: original asynchronous XOR descriptor exceeds18 products; z8007: cannot find a partition");
-            std::set<std::uint16_t> fanins;
-            auto add = [&](unsigned column) {
-                for (const auto& term : pla.terms[column])
-                    for (unsigned i = 0; i < term.size(); ++i)
-                        if (term[i] != '-')
-                            fanins.insert(std::uint16_t(feedback_ids.count(pla.inputs[i])
-                                                            ? feedback_ids.at(pla.inputs[i])
-                                                            : ids.at(pla.inputs[i])));
-            };
-            add(out.column);
-            if (s.xor_product)
-                add(xor_left.at(pin->name));
-            for (const auto& control : controls[pin->name])
-                if (control.first != "C") {
-                    add(control.second);
-                    if (control.first == "RE" || control.first == "PR") {
-                        std::string key;
-                        for (const auto& term : pla.terms[control.second])
-                            key += term + ";";
-                        const auto id =
-                            control_ids.emplace(key, key.empty() ? 0 : std::uint16_t(control_ids.size() + 1))
-                                .first->second;
-                        (control.first == "RE" ? s.reset : s.preset)               = id;
-                        (control.first == "RE" ? s.global_reset : s.global_preset) = id;
-                    }
-                }
-            if (controls[pin->name].count("C")) {
-                const auto& terms = pla.terms[controls[pin->name].at("C")];
-                const auto input  = single_literal(terms);
-                s.local_clock     = input == std::string::npos || !clocks.count(pla.inputs[input]);
-                if (!s.local_clock) {
-                    const auto clock_pin = std::find_if(declared.begin(), declared.end(),
-                                                        [&](const auto* p) { return p->name == pla.inputs[input]; });
-                    if (clock_pin != declared.end() && (*clock_pin)->number)
-                        s.local_clock = std::find(d.clock_pins.begin(), d.clock_pins.end(), (*clock_pin)->number) ==
-                                        d.clock_pins.end();
-                }
-            }
-            if (s.local_clock && controls[pin->name].count("C"))
-                add(controls[pin->name].at("C"));
-            if (s.local_clock || s.force_async) {
-                s.global_reset.reset();
-                s.global_preset.reset();
-            }
-            s.fanins.assign(fanins.begin(), fanins.end());
-            default_clock |= out.function != "COM" && !controls[pin->name].count("C");
-        }
+        if (output && !s.input_register)
+            describe_output(s, pin);
         signals.push_back(s);
         included.push_back(pin);
     }
+}
+
+void ModernFit::describe_output(Mach111PlaceSignal& s, const Pin* pin)
+{
+        for (const auto& alias : output_aliases)
+            if (alias.second == pin->name) {
+                s.paired_output = true;
+                const auto node = std::find_if(design.pins.begin(), design.pins.end(),
+                                               [&](const auto& p) { return p.name == alias.first; });
+                if (node->number) {
+                    if (s.fixed_cell >= 0 && s.fixed_cell != int(node->number) - 2)
+                        unsupported("conflicting paired node locations");
+                    s.fixed_cell       = int(node->number) - 2;
+                    s.order.fixed_node = std::int16_t(node->number + d.pins - 1);
+                }
+            }
+        const auto& out       = outputs.at(pin->name);
+        s.force_async         = asynchronous.count(pin->name) && !synchronous.count(pin->name);
+        s.force_sync          = synchronous.count(pin->name) && !asynchronous.count(pin->name);
+        s.xor_product         = xor_left.count(pin->name);
+        s.order.product_terms = std::int16_t(std::max<std::size_t>(1, pla.terms[out.column].size()));
+        // DOS builds asynchronous resources through 18 data terms without
+        // accounting for a separate XOR product. That exceeds the asynchronous
+        // table's 17-term limit, although synchronous 18-term allocation is legal.
+        if (design.dos_compatibility && s.clocked_storage && s.xor_product && s.order.product_terms == 18)
+            unsupported(
+                "z8004: original asynchronous XOR descriptor exceeds18 products; z8007: cannot find a partition");
+        std::set<std::uint16_t> fanins;
+        auto add = [&](unsigned column) {
+            for (const auto& term : pla.terms[column])
+                for (unsigned i = 0; i < term.size(); ++i)
+                    if (term[i] != '-')
+                        fanins.insert(std::uint16_t(feedback_ids.count(pla.inputs[i])
+                                                        ? feedback_ids.at(pla.inputs[i])
+                                                        : ids.at(pla.inputs[i])));
+        };
+        add(out.column);
+        if (s.xor_product)
+            add(xor_left.at(pin->name));
+        for (const auto& control : controls[pin->name])
+            if (control.first != "C") {
+                add(control.second);
+                if (control.first == "RE" || control.first == "PR") {
+                    std::string key;
+                    for (const auto& term : pla.terms[control.second])
+                        key += term + ";";
+                    const auto id =
+                        control_ids.emplace(key, key.empty() ? 0 : std::uint16_t(control_ids.size() + 1))
+                            .first->second;
+                    (control.first == "RE" ? s.reset : s.preset)               = id;
+                    (control.first == "RE" ? s.global_reset : s.global_preset) = id;
+                }
+            }
+        if (controls[pin->name].count("C")) {
+            const auto& terms = pla.terms[controls[pin->name].at("C")];
+            const auto input  = single_literal(terms);
+            s.local_clock     = input == std::string::npos || !clocks.count(pla.inputs[input]);
+            if (!s.local_clock) {
+                const auto clock_pin = std::find_if(declared.begin(), declared.end(),
+                                                    [&](const auto* p) { return p->name == pla.inputs[input]; });
+                if (clock_pin != declared.end() && (*clock_pin)->number)
+                    s.local_clock = std::find(d.clock_pins.begin(), d.clock_pins.end(), (*clock_pin)->number) ==
+                                    d.clock_pins.end();
+            }
+        }
+        if (s.local_clock && controls[pin->name].count("C"))
+            add(controls[pin->name].at("C"));
+        if (s.local_clock || s.force_async) {
+            s.global_reset.reset();
+            s.global_preset.reset();
+        }
+        s.fanins.assign(fanins.begin(), fanins.end());
+        default_clock |= out.function != "COM" && !controls[pin->name].count("C");
+}
+
+void ModernFit::mark_live_signals()
+{
     std::set<std::string> routed_inputs;
     auto collect_routed = [&](unsigned column) {
         for (const auto& term : pla.terms[column])
@@ -758,9 +894,13 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                 unsupported("paired input has no declaration");
             signals[i].paired_input = int(target - signals.begin());
         }
-    // Clock assignment precedes control feasibility in the original.
-    // Compute the same serial-ordered dedicated-pin choices for partition
-    // metadata without changing the user's original placement constraints.
+}
+
+// Clock assignment precedes control feasibility in the original.
+// Compute the same serial-ordered dedicated-pin choices for partition
+// metadata without changing the user's original placement constraints.
+void ModernFit::assign_clock_pins()
+{
     std::map<std::string, unsigned> clock_numbers;
     std::set<unsigned> occupied;
     for (const auto& signal : signals)
@@ -835,7 +975,10 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                 signal.clock_positive = (terms.front()[input] == '1') != pin->inverted;
             }
         }
-    Mach111PlaceOptions place_options;
+}
+
+void ModernFit::set_place_options()
+{
     place_options.balanced_partition          = fitting.balanced_partition;
     place_options.spread_placement            = fitting.spread_placement;
     place_options.reserve_default_clock       = default_clock;
@@ -868,9 +1011,12 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                 capture_partition_failure_report(*fitting.report, observed_signals, cluster_signals, frame, ids,
                                                  feedback_ids);
         };
-    const auto original_controls = controls;
-    const auto original_terms    = pla.terms;
-    std::optional<FuseImage> fitted_image;
+}
+
+FuseImage ModernFit::place()
+{
+    original_controls = controls;
+    original_terms    = pla.terms;
     const auto evaluate_placement = [&](const ModernPlacement& placement, const std::vector<bool>& can_move,
                                         bool failure_dump = false) -> PlacementRouteFeedback {
         FittingLogicalObservationPause report_pause(failure_dump);
@@ -2084,6 +2230,33 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
     if (!fitted_image)
         throw std::logic_error("modern placement completed without a fitted image");
     return std::move(*fitted_image);
+}
+
+FuseImage fit_layout(const Design& original_design, OptimizerOptions options, FitterOptions fitting)
+{
+    ModernFit fit(original_design, options, fitting);
+    fit.prepare_pla();
+    FittingDeadline deadline(fitting.runtime_quarters);
+    check_fitting_budget();
+    fit.prepare_design();
+    fit.classify_outputs();
+    fit.check_default_clock_pin();
+    fit.absorb_constant_xor_legs();
+    fit.prune_unreferenced();
+    fit.drop_unused_inputs();
+    fit.pair_inputs_automatically();
+    fit.resolve_pairs();
+    fit.reserve_input_pair_clocks();
+    fit.report_notices();
+    fit.ground_storage_controls();
+    fit.number_signals();
+    fit.read_constraints();
+    fit.select_clocks();
+    fit.build_signals();
+    fit.mark_live_signals();
+    fit.assign_clock_pins();
+    fit.set_place_options();
+    return fit.place();
 }
 }  // namespace
 
