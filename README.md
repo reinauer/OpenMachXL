@@ -488,6 +488,11 @@ differences:
 `+pu` sets the pull-up fuse of an M5A part. `SIGNATURE` and `GROUP` records
 have no effect and give a warning.
 
+`tools/mach5_placement.py FILE.JED` reads a JEDEC file of DesignDirect and
+writes `FILE.pla` and `FILE.plc`: the logic as the fuses hold it, and the
+placement in these records. `machfitr FILE.pla +p FILE.plc` writes the
+JEDEC file again.
+
 ## Regression tests
 
 Build with testing enabled and run CTest:
