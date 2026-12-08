@@ -2385,11 +2385,27 @@ std::map<std::string, std::string> pla_signal_aliases(const Design& design)
     return symbol_aliases;
 }
 
-std::string emit_pla(const Design& input_design, const std::string& source_name, OptimizerOptions options,
-                     Design* expanded_design)
+namespace {
+// The sum of the cover's products, built from its last cube to its first.
+ExprPtr expression_from_cover(const Sop& cover)
 {
-    Design design             = input_design;
-    options.dos_compatibility = design.dos_compatibility;
+    auto expression = make_constant(false);
+    for (auto cube = cover.rbegin(); cube != cover.rend(); ++cube) {
+        auto product = make_constant(true);
+        for (const auto& literal : *cube) {
+            auto term = make_identifier(literal.first);
+            if (!literal.second)
+                term = negate(term);
+            product = conjunction(product, term);
+        }
+        expression = disjunction(product, expression);
+    }
+    return expression;
+}
+
+// START_UP.OUTF fixes the stored phase of each listed register.
+void apply_requested_power_up(Design& design)
+{
     for (const auto& initial : design.requested_power_up) {
         auto found = std::find_if(design.equations.begin(), design.equations.end(), [&](const Equation& e) {
             return e.signal == initial.first && (e.function == "REG" || e.function == "T");
@@ -2408,88 +2424,165 @@ std::string emit_pla(const Design& input_design, const std::string& source_name,
             equation.opposite_care.reset();
         }
     }
-    const bool hardware_xor = design.device.compare(0, 5, "MACH3") == 0 || design.device.compare(0, 5, "MACH4") == 0;
-    // Paired source equations share one optimization/gate-split pass. Decide
-    // that identity before conversion adds endpoint-specific feedback names.
+}
+
+// Paired source equations share one optimization/gate-split pass. Records
+// for each output-pair node whose equations match the pad's the pad that
+// owns the pass and the node's phase relative to it.
+void find_paired_gate_owners(const Design& design, std::map<std::string, std::string>& paired_gate_owner,
+                             std::map<std::string, bool>& paired_gate_phase)
+{
+    for (const auto& node : design.pins)
+        if (node.node && !node.pair.empty() && node.pair_kind != "IPAIR") {
+            auto pad = std::find_if(design.pins.begin(), design.pins.end(),
+                                    [&](const Pin& p) { return !p.node && p.name == node.pair; });
+            if (pad == design.pins.end())
+                continue;
+            auto original = design.output_pair_phases.find(node.name);
+            if (original != design.output_pair_phases.end()) {
+                paired_gate_owner[node.name] = pad->name;
+                paired_gate_phase[node.name] = original->second;
+                continue;
+            }
+            auto primary = [](const Equation& e) {
+                return e.function == "COM" || e.function == "REG" || e.function == "T" || e.function == "G";
+            };
+            const Equation* ne = nullptr;
+            const Equation* pe = nullptr;
+            bool same = true, primary_complement = false;
+            for (const auto& e : design.equations)
+                if (e.signal == node.name) {
+                    auto p = std::find_if(design.equations.begin(), design.equations.end(), [&](const Equation& x) {
+                        return x.signal == pad->name && x.function == e.function;
+                    });
+                    if (p == design.equations.end()) {
+                        same = false;
+                        break;
+                    }
+                    auto a = sum_of_products(e.expression), b = sum_of_products(p->expression);
+                    std::sort(a.begin(), a.end());
+                    std::sort(b.begin(), b.end());
+                    if (e.minimize != p->minimize) {
+                        same = false;
+                        break;
+                    }
+                    if (a != b) {
+                        // Forced phase can complement only one endpoint of a valid
+                        // source pair. Preserve its relative logical phase when the
+                        // pad's shared gate expansion is copied back to the node.
+                        if (!primary(e) || e.function == "T") {
+                            same = false;
+                            break;
+                        }
+                        b = sum_of_products(negate(p->expression));
+                        std::sort(b.begin(), b.end());
+                        if (a != b) {
+                            same = false;
+                            break;
+                        }
+                        primary_complement = true;
+                    }
+                    a = sum_of_products(e.care ? e.care : make_constant(true));
+                    b = sum_of_products(p->care ? p->care : make_constant(true));
+                    std::sort(a.begin(), a.end());
+                    std::sort(b.begin(), b.end());
+                    if (a != b) {
+                        same = false;
+                        break;
+                    }
+                    if (primary(e)) {
+                        ne = &e;
+                        pe = &*p;
+                    } else if (e.inverted != p->inverted) {
+                        same = false;
+                        break;
+                    }
+                }
+            if (same && ne && pe) {
+                paired_gate_owner[node.name] = pad->name;
+                paired_gate_phase[node.name] = (ne->inverted != pe->inverted) != primary_complement;
+            }
+        }
+}
+
+// Minimizes a synthesized design signal by signal and writes the PLA.
+class PlaEmitter
+{
+   public:
+    PlaEmitter(const Design& input_design, OptimizerOptions emit_options)
+        : design(input_design),
+          options(emit_options),
+          hardware_xor(design.device.compare(0, 5, "MACH3") == 0 || design.device.compare(0, 5, "MACH4") == 0)
+    {
+        options.dos_compatibility = design.dos_compatibility;
+        apply_requested_power_up(design);
+        // Decide the identity of paired equations before conversion adds
+        // endpoint-specific feedback names.
+        if (options.gate_split)
+            find_paired_gate_owners(design, paired_gate_owner, paired_gate_phase);
+        if (options.best_registers || options.best_jk_rs)
+            prepare_register_candidates();
+    }
+    std::string emit(const Design& input_design, const std::string& source_name, Design* expanded_design)
+    {
+        check_pins();
+        order_signals();
+        std::set<std::string> processed_signals;
+        for (const auto& ordered_signal : signal_order) {
+            auto pair         = paired_gate_owner.find(ordered_signal);
+            const auto signal = pair == paired_gate_owner.end() ? ordered_signal : pair->second;
+            if (!processed_signals.insert(signal).second)
+                continue;
+            minimize_signal(signal);
+            finish_signal(signal);
+            copy_paired_gates(signal);
+        }
+        collect_products();
+        auto text = render(source_name);
+        if (expanded_design)
+            *expanded_design = options.gate_split ? design : input_design;
+        return text;
+    }
+
+   private:
+    Design design;
+    OptimizerOptions options;
+    const bool hardware_xor;
     std::map<std::string, std::string> paired_gate_owner;
     std::map<std::string, bool> paired_gate_phase;
-    if (options.gate_split)
-        for (const auto& node : design.pins)
-            if (node.node && !node.pair.empty() && node.pair_kind != "IPAIR") {
-                auto pad = std::find_if(design.pins.begin(), design.pins.end(),
-                                        [&](const Pin& p) { return !p.node && p.name == node.pair; });
-                if (pad == design.pins.end())
-                    continue;
-                auto original = design.output_pair_phases.find(node.name);
-                if (original != design.output_pair_phases.end()) {
-                    paired_gate_owner[node.name] = pad->name;
-                    paired_gate_phase[node.name] = original->second;
-                    continue;
-                }
-                auto primary = [](const Equation& e) {
-                    return e.function == "COM" || e.function == "REG" || e.function == "T" || e.function == "G";
-                };
-                const Equation* ne = nullptr;
-                const Equation* pe = nullptr;
-                bool same = true, primary_complement = false;
-                for (const auto& e : design.equations)
-                    if (e.signal == node.name) {
-                        auto p = std::find_if(design.equations.begin(), design.equations.end(), [&](const Equation& x) {
-                            return x.signal == pad->name && x.function == e.function;
-                        });
-                        if (p == design.equations.end()) {
-                            same = false;
-                            break;
-                        }
-                        auto a = sum_of_products(e.expression), b = sum_of_products(p->expression);
-                        std::sort(a.begin(), a.end());
-                        std::sort(b.begin(), b.end());
-                        if (e.minimize != p->minimize) {
-                            same = false;
-                            break;
-                        }
-                        if (a != b) {
-                            // Forced phase can complement only one endpoint of a valid
-                            // source pair. Preserve its relative logical phase when the
-                            // pad's shared gate expansion is copied back to the node.
-                            if (!primary(e) || e.function == "T") {
-                                same = false;
-                                break;
-                            }
-                            b = sum_of_products(negate(p->expression));
-                            std::sort(b.begin(), b.end());
-                            if (a != b) {
-                                same = false;
-                                break;
-                            }
-                            primary_complement = true;
-                        }
-                        a = sum_of_products(e.care ? e.care : make_constant(true));
-                        b = sum_of_products(p->care ? p->care : make_constant(true));
-                        std::sort(a.begin(), a.end());
-                        std::sort(b.begin(), b.end());
-                        if (a != b) {
-                            same = false;
-                            break;
-                        }
-                        if (primary(e)) {
-                            ne = &e;
-                            pe = &*p;
-                        } else if (e.inverted != p->inverted) {
-                            same = false;
-                            break;
-                        }
-                    }
-                if (same && ne && pe) {
-                    paired_gate_owner[node.name] = pad->name;
-                    paired_gate_phase[node.name] = (ne->inverted != pe->inverted) != primary_complement;
-                }
-            }
     std::map<std::string, PreparedXor> prepared_registers;
     std::set<std::string> optimized_inversions;
     std::set<std::string> best_register_signals;
     std::map<std::string, std::size_t> candidate_minimum;
-    if (options.best_registers || options.best_jk_rs) {
+    std::map<std::string, std::pair<unsigned, std::string>>::const_iterator dev;
+    std::map<unsigned, std::string> supply;
+    std::vector<Pin> pins;
+    std::map<std::string, std::string> symbol_aliases;
+    std::vector<Equation> equations;
+    const std::vector<std::string> functions = {"REG",    "T",      "G",      "COM",    "XORL_REG", "XORR_REG",
+                                                "XORL_T", "XORR_T", "XORL_G", "XORR_G", "XORL",     "XORR",
+                                                "C",      "PR",     "RE",     "OE"};
+
+    std::vector<Sop> terms;
+    std::set<std::string> used;
+    std::map<std::string, Sop> minimized;
+    std::map<std::string, std::vector<std::string>> ordered_variables;
+    std::vector<std::string> signal_order;
+    std::set<std::string> phase_flips;
+    std::map<std::string, std::vector<Equation>> hardware_replacements;
+    OptimizerState state;
+    std::vector<std::string> inputs;
+    std::vector<std::pair<std::string, std::string>> products;
+
+    std::string emitted(const std::string& name) const
+    {
+        auto found = symbol_aliases.find(name);
+        return found == symbol_aliases.end() ? name : found->second;
+    }
+    // Replaces each REG/T equation that may change its register type with a
+    // D and a T candidate; the cheaper one survives in finish_signal().
+    void prepare_register_candidates()
+    {
         std::vector<Equation> candidates;
         for (const auto& e : design.equations) {
             if ((!options.best_registers && e.excitation_origin.empty()) ||
@@ -2541,76 +2634,216 @@ std::string emit_pla(const Design& input_design, const std::string& source_name,
         }
         design.equations = std::move(candidates);
     }
-
-    const auto& devices = frontend_devices();
-    auto dev            = devices.find(design.device);
-    if (dev == devices.end())
-        fail("Unsupported device: " + design.device);
-    std::map<unsigned, std::string> supply;
-    std::stringstream supplies(dev->second.second);
-    std::string label;
-    while (supplies >> label) {
-        auto c                                  = label.find(':');
-        supply[unsigned(std::stoul(label.substr(c + 1)))] = label.substr(0, c);
-    }
-    std::vector<Pin> pins = design.pins;
-    std::stable_sort(pins.begin(), pins.end(), [](const Pin& a, const Pin& b) {
-        const auto category = [](const Pin& p) { return (p.number ? 0 : 2) + (p.node ? 1 : 0); };
-        if (category(a) != category(b))
-            return category(a) < category(b);
-        return a.number && b.number && a.number < b.number;
-    });
-    auto symbol_aliases = pla_signal_aliases(design);
-    auto emitted        = [&](const std::string& name) {
-        auto found = symbol_aliases.find(name);
-        return found == symbol_aliases.end() ? name : found->second;
-    };
-    std::set<unsigned> placed;
-    for (const auto& pin : pins)
-        if (pin.number && !pin.node) {
-            if (pin.number > dev->second.first || supply.count(pin.number))
-                fail("Invalid signal pin for " + design.device + ": " + std::to_string(pin.number));
-            if (!placed.insert(pin.number).second)
-                fail("Duplicate physical pin assignment");
+    // Checks the fixed pins against the package and sorts the pins into
+    // PLA order: fixed pins, fixed nodes, floating pins, floating nodes.
+    void check_pins()
+    {
+        const auto& devices = frontend_devices();
+        dev                 = devices.find(design.device);
+        if (dev == devices.end())
+            fail("Unsupported device: " + design.device);
+        std::stringstream supplies(dev->second.second);
+        std::string label;
+        while (supplies >> label) {
+            auto c                                            = label.find(':');
+            supply[unsigned(std::stoul(label.substr(c + 1)))] = label.substr(0, c);
         }
-    std::vector<Equation> equations;
-    const std::vector<std::string> functions = {"REG",    "T",      "G",      "COM",    "XORL_REG", "XORR_REG",
-                                                "XORL_T", "XORR_T", "XORL_G", "XORR_G", "XORL",     "XORR",
-                                                "C",      "PR",     "RE",     "OE"};
-
-    std::vector<Sop> terms;
-    std::set<std::string> used;
-    std::map<std::string, Sop> minimized;
-    std::map<std::string, std::vector<std::string>> ordered_variables;
-    std::vector<std::string> signal_order;
+        pins = design.pins;
+        std::stable_sort(pins.begin(), pins.end(), [](const Pin& a, const Pin& b) {
+            const auto category = [](const Pin& p) { return (p.number ? 0 : 2) + (p.node ? 1 : 0); };
+            if (category(a) != category(b))
+                return category(a) < category(b);
+            return a.number && b.number && a.number < b.number;
+        });
+        symbol_aliases = pla_signal_aliases(design);
+        std::set<unsigned> placed;
+        for (const auto& pin : pins)
+            if (pin.number && !pin.node) {
+                if (pin.number > dev->second.first || supply.count(pin.number))
+                    fail("Invalid signal pin for " + design.device + ": " + std::to_string(pin.number));
+                if (!placed.insert(pin.number).second)
+                    fail("Duplicate physical pin assignment");
+            }
+    }
     // Visit nodes before pins. Within each kind, visit floating declarations
     // in reverse order, then fixed physical locations in descending order.
-    for (bool node : {true, false}) {
-        for (auto p = design.pins.rbegin(); p != design.pins.rend(); ++p)
-            if (p->node == node && !p->number)
-                signal_order.push_back(p->name);
-        for (auto p = pins.rbegin(); p != pins.rend(); ++p)
-            if (p->node == node && p->number)
-                signal_order.push_back(p->name);
-    }
-    std::set<std::string> phase_flips;
-    std::map<std::string, std::vector<Equation>> hardware_replacements;
-    OptimizerState state;
-    auto expression_from_cover = [](const Sop& cover) {
-        auto expression = make_constant(false);
-        for (auto cube = cover.rbegin(); cube != cover.rend(); ++cube) {
-            auto product = make_constant(true);
-            for (const auto& literal : *cube) {
-                auto term = make_identifier(literal.first);
-                if (!literal.second)
-                    term = negate(term);
-                product = conjunction(product, term);
-            }
-            expression = disjunction(product, expression);
+    void order_signals()
+    {
+        for (bool node : {true, false}) {
+            for (auto p = design.pins.rbegin(); p != design.pins.rend(); ++p)
+                if (p->node == node && !p->number)
+                    signal_order.push_back(p->name);
+            for (auto p = pins.rbegin(); p != pins.rend(); ++p)
+                if (p->node == node && p->number)
+                    signal_order.push_back(p->name);
         }
-        return expression;
-    };
-    auto finish_signal = [&](const std::string& current_signal) {
+    }
+    // Minimizes every equation of `signal`, function by function.
+    void minimize_signal(const std::string& signal)
+    {
+        for (const auto& function : functions)
+            for (const auto& equation : design.equations) {
+                if (equation.signal != signal || equation.function != function)
+                    continue;
+                const auto prepared = prepared_registers.find(equation.signal + "." + equation.function);
+                if (hardware_xor &&
+                    (prepared != prepared_registers.end() ||
+                     (!equation.opposite_expression &&
+                      (equation.function == "COM" || equation.function == "REG" || equation.function == "T" ||
+                       equation.function == "G") &&
+                      (equation.expression->kind == ExprKind::Xor || equation.expression->kind == ExprKind::Xnor)))) {
+                    minimize_xor_equation(equation, prepared);
+                    continue;
+                }
+                minimize_cover(equation);
+            }
+    }
+    // Minimizes an equation for the hardware XOR: split into XORL/XORR
+    // halves where that is cheaper, or as one plain cover.
+    void minimize_xor_equation(const Equation& equation, std::map<std::string, PreparedXor>::iterator prepared)
+    {
+        std::vector<std::string> variables;
+        append_expression_variables(variables, equation.expression->right);
+        append_expression_variables(variables, equation.expression->left);
+        append_expression_variables(variables, equation.care);
+        OptimizedXor result;
+        if (!equation.minimize) {
+            // MINIMIZE_OFF retains both structural legs, including ties
+            // and a multi-product XORL. It only orients a single product
+            // to the left; dual-complement/phase/cost searches are skipped.
+            auto left = equation.expression->left, right = equation.expression->right;
+            auto left_cover = machmin_unreduced_products(left), right_cover = machmin_unreduced_products(right);
+            const bool right_constant = right_cover.empty() || (right_cover.size() == 1 && right_cover.front().empty());
+            if ((left_cover.size() > 1 && right_cover.size() < 2) || right_constant) {
+                std::swap(left, right);
+                std::swap(left_cover, right_cover);
+            }
+            variables.clear();
+            append_expression_variables(variables, right);
+            append_expression_variables(variables, left);
+            append_expression_variables(variables, equation.care);
+            result.split    = true;
+            result.inverted = equation.expression->kind == ExprKind::Xnor;
+            result.left     = std::move(left_cover);
+            result.right    = std::move(right_cover);
+            if (result.left.empty() || result.right.empty()) {
+                result.split = false;
+                result.plain = result.left.empty() ? result.right : result.left;
+                std::reverse(result.plain.begin(), result.plain.end());
+            }
+            std::reverse(result.right.begin(), result.right.end());
+            check_optimizer_term_limit(result.left.size());
+            check_optimizer_term_limit(result.right.size());
+        } else if (prepared != prepared_registers.end())
+            result =
+                minimize_prepared_xor(prepared->second, candidate_minimum.at(equation.signal), options, &state, true);
+        else if (equation.converted_excitation) {
+            auto converted = prepare_xor(equation.expression, equation.care, equation.opposite_expression, false);
+            result         = minimize_prepared_xor(converted, converted.minimum_terms(), options, &state, true);
+        } else
+            result =
+                minimize_xor(equation.expression, equation.care, equation.opposite_expression, options, &state, true);
+        if (!result.available)
+            return;
+        if (prepared != prepared_registers.end())
+            variables = prepared->second.variables;
+        auto remember_phase = [&](const std::string& key) {
+            if (equation.function != "T" && options.best_polarity && options.external_best_polarity) {
+                if (result.phase_inverted)
+                    phase_flips.insert(key);
+                if (result.inverted != result.phase_inverted)
+                    optimized_inversions.insert(key);
+            } else if (result.inverted)
+                optimized_inversions.insert(key);
+        };
+        if (result.split) {
+            auto left = equation, right = equation;
+            auto suffix    = equation.function == "REG" ? "_REG"
+                             : equation.function == "T" ? "_T"
+                             : equation.function == "G" ? "_G"
+                                                        : "";
+            left.function  = "XORL" + std::string(suffix);
+            right.function = "XORR" + std::string(suffix);
+            auto lk = left.signal + "." + left.function, rk = right.signal + "." + right.function;
+            minimized[lk]         = std::move(result.left);
+            minimized[rk]         = std::move(result.right);
+            ordered_variables[lk] = variables;
+            ordered_variables[rk] = variables;
+            if (equation.minimize || !(minimized[lk].size() == 1 && minimized[lk].front().empty()))
+                remember_phase(lk);
+            if (equation.minimize || !(minimized[rk].size() == 1 && minimized[rk].front().empty()))
+                remember_phase(rk);
+            hardware_replacements[equation.signal + "." + equation.function] = {left, right};
+        } else {
+            auto key       = equation.signal + "." + equation.function;
+            minimized[key] = std::move(result.plain);
+            remember_phase(key);
+            ordered_variables[key] = variables;
+        }
+    }
+    // Minimizes an equation as a sum of products, choosing its phase.
+    void minimize_cover(const Equation& equation)
+    {
+        Sop cover;
+        if (!equation.minimize) {
+            auto clauses = equation.source_clauses;
+            if (clauses.empty())
+                clauses.push_back(equation.expression);
+            for (const auto& clause : clauses) {
+                auto part = machmin_unreduced_products(clause);
+                std::reverse(part.begin(), part.end());
+                cover.insert(cover.end(), part.begin(), part.end());
+            }
+        } else
+            cover = expanded_products(equation.expression);
+        if (equation.minimize) {
+            auto variables = expression_variables(equation.expression);
+            append_expression_variables(variables, equation.care);
+            bool primary = equation.function == "REG" || equation.function == "COM" || equation.function == "G";
+            bool best_phase =
+                (primary && options.best_polarity) || (hardware_xor && (primary || equation.function == "T"));
+            if (design.requested_power_up.count(equation.signal) && equation.function == "REG")
+                best_phase = false;
+            if (options.best_polarity && primary)
+                append_expression_variables(variables, equation.opposite_expression);
+            ordered_variables[equation.signal + "." + equation.function] = variables;
+            cover = machmin_products(equation.expression, variables);
+            if (best_register_signals.count(equation.signal) &&
+                (equation.function == "REG" || equation.function == "T") &&
+                prune_optimizer_candidate(cover.size(), candidate_minimum.at(equation.signal)))
+                return;
+            auto dc     = equation.care ? machmin_products(negate(equation.care), variables) : Sop{};
+            auto off    = options.best_polarity && primary && equation.opposite_expression
+                              ? machmin_products(equation.opposite_expression, variables)
+                              : Sop{};
+            auto result = minimize_phase(
+                cover, dc, options.best_polarity && primary && equation.opposite_expression ? &off : nullptr, variables,
+                best_phase, options, &state);
+            cover = std::move(result.cover);
+            if (result.inverted) {
+                auto key = equation.signal + "." + equation.function;
+                if (options.best_polarity && primary && (!hardware_xor || options.external_best_polarity))
+                    phase_flips.insert(key);
+                else
+                    optimized_inversions.insert(key);
+            }
+        }
+        check_optimizer_term_limit(cover.size());
+        minimized[equation.signal + "." + equation.function] = std::move(cover);
+    }
+    // Completes `current_signal` once all its equations are minimized.
+    void finish_signal(const std::string& current_signal)
+    {
+        lower_hardware_replacements();
+        choose_best_register(current_signal);
+        apply_signal_phases(current_signal);
+        if (options.gate_split)
+            split_gates(current_signal);
+        hardware_replacements.clear();
+    }
+    // Replaces split XOR equations by their XORL/XORR halves.
+    void lower_hardware_replacements()
+    {
         if (!hardware_replacements.empty()) {
             std::vector<Equation> lowered;
             for (const auto& e : design.equations) {
@@ -2622,6 +2855,10 @@ std::string emit_pla(const Design& input_design, const std::string& source_name,
             }
             design.equations = std::move(lowered);
         }
+    }
+    // Keeps the cheaper of the D and T candidates of a best-register signal.
+    void choose_best_register(const std::string& current_signal)
+    {
         if (best_register_signals.count(current_signal)) {
             const auto& signal = current_signal;
             auto cost          = [&](const std::string& mode) {
@@ -2656,6 +2893,10 @@ std::string emit_pla(const Design& input_design, const std::string& source_name,
                                                   }),
                                    design.equations.end());
         }
+    }
+    // Applies best-polarity phase flips, then the forced polarity.
+    void apply_signal_phases(const std::string& current_signal)
+    {
         for (auto& e : design.equations)
             if (e.signal == current_signal && phase_flips.count(e.signal + "." + e.function))
                 e.inverted = !e.inverted;
@@ -2679,308 +2920,176 @@ std::string emit_pla(const Design& input_design, const std::string& source_name,
                     }
                     e.inverted = negative;
                 }
-        if (options.gate_split) {
-            const bool mach1       = design.device.compare(0, 5, "MACH1") == 0;
-            const bool mach2       = design.device.compare(0, 5, "MACH2") == 0;
-            const unsigned maximum = mach1 || design.device == "MACH231" ? 12 : mach2 ? 16 : 20;
-            unsigned threshold     = mach1   ? options.gate_threshold_mach1
-                                     : mach2 ? options.gate_threshold_mach2
-                                             : options.gate_threshold;
-            unsigned bucket        = mach1   ? options.gate_bucket_mach1
-                                     : mach2 ? options.gate_bucket_mach2
-                                             : options.gate_bucket;
-            // Limit the bucket to the threshold before applying independent
-            // device bounds to the two parameters.
-            bucket    = std::min(bucket, threshold);
-            bucket    = std::clamp(bucket, mach1 || mach2 ? 4u : 8u, maximum);
-            threshold = std::clamp(threshold, mach1 || mach2 ? 8u : 12u, maximum);
-            if (mach1 || mach2)
-                threshold = maximum;  // Legacy devices use their full product-term capacity.
-            unsigned next_node = 0;
-            for (const auto& signal : std::vector<std::string>{current_signal})
-                for (const auto& function : functions) {
-                    if (function == "C" || function == "PR" || function == "RE" || function == "OE")
-                        continue;
-                    auto found = std::find_if(design.equations.begin(), design.equations.end(), [&](const Equation& e) {
-                        return e.signal == signal && e.function == function;
-                    });
-                    if (found == design.equations.end())
-                        continue;
-                    const auto index              = std::size_t(found - design.equations.begin());
-                    const bool minimize_generated = found->minimize;
-                    auto variables                = ordered_variables[signal + "." + function];
-                    auto& cover                   = minimized.at(signal + "." + function);
-                    unsigned signal_threshold     = threshold;
-                    if (!mach1 && !mach2) {
-                        const bool registered = function == "REG" || function == "T" || function == "G" ||
-                                                function.find("_REG") != std::string::npos ||
-                                                function.find("_T") != std::string::npos ||
-                                                function.find("_G") != std::string::npos;
-                        bool synchronous = false, asynchronous = false;
-                        for (const auto& group : design.groups)
-                            if (std::find(group.second.begin(), group.second.end(), signal) != group.second.end()) {
-                                synchronous  = group.first == "SYNC_LIST";
-                                asynchronous = group.first == "ASYNC_LIST";
-                                break;
-                            }
-                        // Use the first group containing the signal.
-                        if (!asynchronous && !synchronous) {
-                            auto nonzero = [&](const std::string& control) {
-                                auto c = minimized.find(signal + "." + control);
-                                return c != minimized.end() && !c->second.empty();
-                            };
-                            synchronous = nonzero("PR") && nonzero("RE");
-                            auto clock  = minimized.find(signal + ".C");
-                            if (!synchronous && clock != minimized.end() && clock->second.size() == 1 &&
-                                clock->second.front().size() == 1) {
-                                auto name          = clock->second.front().begin()->first;
-                                auto pin           = std::find_if(design.pins.begin(), design.pins.end(),
-                                                                  [&](const Pin& p) { return p.name == name; });
-                                const auto& clocks = mach_device_layout(design.device).clock_pins;
-                                if (pin != design.pins.end() && pin->number &&
-                                    (mach_die(design.device) == "MACH465" || !options.product_term_clocks)) {
-                                    auto c      = std::find(clocks.begin(), clocks.end(), pin->number);
-                                    synchronous = c != clocks.end() && std::size_t(c - clocks.begin()) >= 2;
-                                }
-                            }
-                        }
-                        if (registered && (!synchronous || asynchronous))
-                            signal_threshold = std::min(signal_threshold, 18u);
-                        if (function.compare(0, 3, "XOR") == 0) {
-                            auto left = minimized.find(signal + ".XORL" + function.substr(4));
-                            if (left != minimized.end() && !left->second.empty() &&
-                                !(left->second.size() == 1 && left->second.front().empty()))
-                                --signal_threshold;
-                        }
-                    }
-                    if (cover.size() <= signal_threshold)
-                        continue;
-                    for (const auto& pin : design.pins)
-                        if ((pin.name == signal && !pin.pair.empty()) || pin.pair == signal) {
-                            bool shared = paired_gate_owner.count(signal);
-                            for (const auto& alias : paired_gate_owner)
-                                shared |= alias.second == signal;
-                            if (!shared)
-                                fail("Gate splitting differing paired equations is not implemented");
-                        }
-                    std::size_t original_remaining = cover.size();
-                    while (cover.size() > (signal_threshold < bucket ? signal_threshold : bucket)) {
-                        auto count = std::size_t(bucket);
-                        if (signal_threshold < bucket) {
-                            if (original_remaining < signal_threshold)
-                                original_remaining = cover.size();
-                            count = std::min(count, original_remaining);
-                        }
-                        std::string name;
-                        do {
-                            if (next_node > 299)
-                                fail("Gate splitting generated-node name limit exceeded");
-                            name = "_N_O_D_E_" + std::to_string(next_node++);
-                        } while (std::any_of(design.pins.begin(), design.pins.end(),
-                                             [&](const Pin& p) { return p.name == name; }));
-                        Sop moved(cover.begin(), cover.begin() + count);
-                        cover.erase(cover.begin(), cover.begin() + count);
-                        cover.push_back(Cube{{name, true}});
-                        original_remaining = original_remaining >= count ? original_remaining - count : 0;
-                        Pin pin;
-                        pin.name = name;
-                        pin.node = true;
-                        design.pins.push_back(pin);
-                        pins.push_back(pin);
-                        Equation node;
-                        node.signal   = name;
-                        node.function = "COM";
-                        node.care     = make_constant(true);
-                        node.minimize = minimize_generated;
-                        if (!hardware_xor && options.forced_polarity == 1) {
-                            moved         = machmin_products(negate(expression_from_cover(moved)), variables);
-                            node.inverted = true;
-                        }
-                        if (minimize_generated) {
-                            auto result = minimize_phase(moved, {}, nullptr, variables, true, options, &state);
-                            moved       = std::move(result.cover);
-                            if (result.inverted) {
-                                if (!hardware_xor && !options.best_polarity)
-                                    moved = machmin_products(negate(expression_from_cover(moved)), variables);
-                                else if (options.best_polarity && (!hardware_xor || options.external_best_polarity))
-                                    node.inverted = true;
-                                else
-                                    optimized_inversions.insert(name + ".COM");
-                            }
-                        }
-                        if (!minimize_generated)
-                            std::reverse(moved.begin(), moved.end());
-                        if (options.forced_polarity >= 0 && node.inverted != (options.forced_polarity != 0)) {
-                            if (hardware_xor) {
-                                if (!optimized_inversions.erase(name + ".COM"))
-                                    optimized_inversions.insert(name + ".COM");
-                            } else
-                                moved = machmin_products(negate(expression_from_cover(moved)), variables);
-                            node.inverted = options.forced_polarity != 0;
-                        }
-                        node.expression = expression_from_cover(moved);
-                        design.equations.push_back(node);
-                        minimized[name + ".COM"] = std::move(moved);
-                        variables.push_back(name);
-                    }
-                    auto& changed      = design.equations[index];
-                    changed.expression = expression_from_cover(cover);
-                    changed.care       = make_constant(true);
-                    changed.source_clauses.clear();
-                    changed.opposite_expression.reset();
-                    changed.opposite_care.reset();
-                }
-        }
-        hardware_replacements.clear();
-    };
-    std::set<std::string> processed_signals;
-    for (const auto& ordered_signal : signal_order) {
-        auto pair         = paired_gate_owner.find(ordered_signal);
-        const auto signal = pair == paired_gate_owner.end() ? ordered_signal : pair->second;
-        if (!processed_signals.insert(signal).second)
-            continue;
-        for (const auto& function : functions)
-            for (const auto& equation : design.equations) {
-                if (equation.signal != signal || equation.function != function)
+    }
+    // Moves products beyond the device's term threshold into generated
+    // _N_O_D_E_ equations.
+    void split_gates(const std::string& current_signal)
+    {
+        const bool mach1       = design.device.compare(0, 5, "MACH1") == 0;
+        const bool mach2       = design.device.compare(0, 5, "MACH2") == 0;
+        const unsigned maximum = mach1 || design.device == "MACH231" ? 12 : mach2 ? 16 : 20;
+        unsigned threshold     = mach1   ? options.gate_threshold_mach1
+                                 : mach2 ? options.gate_threshold_mach2
+                                         : options.gate_threshold;
+        unsigned bucket = mach1 ? options.gate_bucket_mach1 : mach2 ? options.gate_bucket_mach2 : options.gate_bucket;
+        // Limit the bucket to the threshold before applying independent
+        // device bounds to the two parameters.
+        bucket    = std::min(bucket, threshold);
+        bucket    = std::clamp(bucket, mach1 || mach2 ? 4u : 8u, maximum);
+        threshold = std::clamp(threshold, mach1 || mach2 ? 8u : 12u, maximum);
+        if (mach1 || mach2)
+            threshold = maximum;  // Legacy devices use their full product-term capacity.
+        unsigned next_node = 0;
+        for (const auto& signal : std::vector<std::string>{current_signal})
+            for (const auto& function : functions) {
+                if (function == "C" || function == "PR" || function == "RE" || function == "OE")
                     continue;
-                const auto prepared = prepared_registers.find(equation.signal + "." + equation.function);
-                if (hardware_xor &&
-                    (prepared != prepared_registers.end() ||
-                     (!equation.opposite_expression &&
-                      (equation.function == "COM" || equation.function == "REG" || equation.function == "T" ||
-                       equation.function == "G") &&
-                      (equation.expression->kind == ExprKind::Xor || equation.expression->kind == ExprKind::Xnor)))) {
-                    std::vector<std::string> variables;
-                    append_expression_variables(variables, equation.expression->right);
-                    append_expression_variables(variables, equation.expression->left);
-                    append_expression_variables(variables, equation.care);
-                    OptimizedXor result;
-                    if (!equation.minimize) {
-                        // MINIMIZE_OFF retains both structural legs, including ties
-                        // and a multi-product XORL. It only orients a single product
-                        // to the left; dual-complement/phase/cost searches are skipped.
-                        auto left = equation.expression->left, right = equation.expression->right;
-                        auto left_cover  = machmin_unreduced_products(left),
-                             right_cover = machmin_unreduced_products(right);
-                        const bool right_constant =
-                            right_cover.empty() || (right_cover.size() == 1 && right_cover.front().empty());
-                        if ((left_cover.size() > 1 && right_cover.size() < 2) || right_constant) {
-                            std::swap(left, right);
-                            std::swap(left_cover, right_cover);
-                        }
-                        variables.clear();
-                        append_expression_variables(variables, right);
-                        append_expression_variables(variables, left);
-                        append_expression_variables(variables, equation.care);
-                        result.split    = true;
-                        result.inverted = equation.expression->kind == ExprKind::Xnor;
-                        result.left     = std::move(left_cover);
-                        result.right    = std::move(right_cover);
-                        if (result.left.empty() || result.right.empty()) {
-                            result.split = false;
-                            result.plain = result.left.empty() ? result.right : result.left;
-                            std::reverse(result.plain.begin(), result.plain.end());
-                        }
-                        std::reverse(result.right.begin(), result.right.end());
-                        check_optimizer_term_limit(result.left.size());
-                        check_optimizer_term_limit(result.right.size());
-                    } else if (prepared != prepared_registers.end())
-                        result = minimize_prepared_xor(prepared->second, candidate_minimum.at(equation.signal), options,
-                                                       &state, true);
-                    else if (equation.converted_excitation) {
-                        auto converted =
-                            prepare_xor(equation.expression, equation.care, equation.opposite_expression, false);
-                        result = minimize_prepared_xor(converted, converted.minimum_terms(), options, &state, true);
-                    } else
-                        result = minimize_xor(equation.expression, equation.care, equation.opposite_expression, options,
-                                              &state, true);
-                    if (!result.available)
-                        continue;
-                    if (prepared != prepared_registers.end())
-                        variables = prepared->second.variables;
-                    auto remember_phase = [&](const std::string& key) {
-                        if (equation.function != "T" && options.best_polarity && options.external_best_polarity) {
-                            if (result.phase_inverted)
-                                phase_flips.insert(key);
-                            if (result.inverted != result.phase_inverted)
-                                optimized_inversions.insert(key);
-                        } else if (result.inverted)
-                            optimized_inversions.insert(key);
-                    };
-                    if (result.split) {
-                        auto left = equation, right = equation;
-                        auto suffix    = equation.function == "REG" ? "_REG"
-                                         : equation.function == "T" ? "_T"
-                                         : equation.function == "G" ? "_G"
-                                                                    : "";
-                        left.function  = "XORL" + std::string(suffix);
-                        right.function = "XORR" + std::string(suffix);
-                        auto lk = left.signal + "." + left.function, rk = right.signal + "." + right.function;
-                        minimized[lk]         = std::move(result.left);
-                        minimized[rk]         = std::move(result.right);
-                        ordered_variables[lk] = variables;
-                        ordered_variables[rk] = variables;
-                        if (equation.minimize || !(minimized[lk].size() == 1 && minimized[lk].front().empty()))
-                            remember_phase(lk);
-                        if (equation.minimize || !(minimized[rk].size() == 1 && minimized[rk].front().empty()))
-                            remember_phase(rk);
-                        hardware_replacements[equation.signal + "." + equation.function] = {left, right};
-                    } else {
-                        auto key       = equation.signal + "." + equation.function;
-                        minimized[key] = std::move(result.plain);
-                        remember_phase(key);
-                        ordered_variables[key] = variables;
-                    }
+                auto found = std::find_if(design.equations.begin(), design.equations.end(), [&](const Equation& e) {
+                    return e.signal == signal && e.function == function;
+                });
+                if (found == design.equations.end())
                     continue;
-                }
-                Sop cover;
-                if (!equation.minimize) {
-                    auto clauses = equation.source_clauses;
-                    if (clauses.empty())
-                        clauses.push_back(equation.expression);
-                    for (const auto& clause : clauses) {
-                        auto part = machmin_unreduced_products(clause);
-                        std::reverse(part.begin(), part.end());
-                        cover.insert(cover.end(), part.begin(), part.end());
+                const auto index              = std::size_t(found - design.equations.begin());
+                const bool minimize_generated = found->minimize;
+                auto variables                = ordered_variables[signal + "." + function];
+                auto& cover                   = minimized.at(signal + "." + function);
+                const auto signal_threshold   = gate_threshold(signal, function, threshold, mach1, mach2);
+                if (cover.size() <= signal_threshold)
+                    continue;
+                for (const auto& pin : design.pins)
+                    if ((pin.name == signal && !pin.pair.empty()) || pin.pair == signal) {
+                        bool shared = paired_gate_owner.count(signal);
+                        for (const auto& alias : paired_gate_owner)
+                            shared |= alias.second == signal;
+                        if (!shared)
+                            fail("Gate splitting differing paired equations is not implemented");
                     }
-                } else
-                    cover = expanded_products(equation.expression);
-                if (equation.minimize) {
-                    auto variables = expression_variables(equation.expression);
-                    append_expression_variables(variables, equation.care);
-                    bool primary = equation.function == "REG" || equation.function == "COM" || equation.function == "G";
-                    bool best_phase =
-                        (primary && options.best_polarity) || (hardware_xor && (primary || equation.function == "T"));
-                    if (design.requested_power_up.count(equation.signal) && equation.function == "REG")
-                        best_phase = false;
-                    if (options.best_polarity && primary)
-                        append_expression_variables(variables, equation.opposite_expression);
-                    ordered_variables[equation.signal + "." + equation.function] = variables;
-                    cover = machmin_products(equation.expression, variables);
-                    if (best_register_signals.count(equation.signal) &&
-                        (equation.function == "REG" || equation.function == "T") &&
-                        prune_optimizer_candidate(cover.size(), candidate_minimum.at(equation.signal)))
-                        continue;
-                    auto dc     = equation.care ? machmin_products(negate(equation.care), variables) : Sop{};
-                    auto off    = options.best_polarity && primary && equation.opposite_expression
-                                      ? machmin_products(equation.opposite_expression, variables)
-                                      : Sop{};
-                    auto result = minimize_phase(
-                        cover, dc, options.best_polarity && primary && equation.opposite_expression ? &off : nullptr,
-                        variables, best_phase, options, &state);
-                    cover = std::move(result.cover);
-                    if (result.inverted) {
-                        auto key = equation.signal + "." + equation.function;
-                        if (options.best_polarity && primary && (!hardware_xor || options.external_best_polarity))
-                            phase_flips.insert(key);
-                        else
-                            optimized_inversions.insert(key);
-                    }
-                }
-                check_optimizer_term_limit(cover.size());
-                minimized[equation.signal + "." + equation.function] = std::move(cover);
+                split_cover(cover, variables, minimize_generated, signal_threshold, bucket, next_node);
+                auto& changed      = design.equations[index];
+                changed.expression = expression_from_cover(cover);
+                changed.care       = make_constant(true);
+                changed.source_clauses.clear();
+                changed.opposite_expression.reset();
+                changed.opposite_care.reset();
             }
-        finish_signal(signal);
+    }
+    // The product-term threshold of one equation of `signal` on MACH3/4,
+    // lower for an asynchronous register and for the right leg of an XOR.
+    unsigned gate_threshold(const std::string& signal, const std::string& function, unsigned threshold, bool mach1,
+                            bool mach2) const
+    {
+        unsigned signal_threshold = threshold;
+        if (!mach1 && !mach2) {
+            const bool registered =
+                function == "REG" || function == "T" || function == "G" || function.find("_REG") != std::string::npos ||
+                function.find("_T") != std::string::npos || function.find("_G") != std::string::npos;
+            bool synchronous = false, asynchronous = false;
+            for (const auto& group : design.groups)
+                if (std::find(group.second.begin(), group.second.end(), signal) != group.second.end()) {
+                    synchronous  = group.first == "SYNC_LIST";
+                    asynchronous = group.first == "ASYNC_LIST";
+                    break;
+                }
+            // Use the first group containing the signal.
+            if (!asynchronous && !synchronous) {
+                auto nonzero = [&](const std::string& control) {
+                    auto c = minimized.find(signal + "." + control);
+                    return c != minimized.end() && !c->second.empty();
+                };
+                synchronous = nonzero("PR") && nonzero("RE");
+                auto clock  = minimized.find(signal + ".C");
+                if (!synchronous && clock != minimized.end() && clock->second.size() == 1 &&
+                    clock->second.front().size() == 1) {
+                    auto name          = clock->second.front().begin()->first;
+                    auto pin           = std::find_if(design.pins.begin(), design.pins.end(),
+                                                      [&](const Pin& p) { return p.name == name; });
+                    const auto& clocks = mach_device_layout(design.device).clock_pins;
+                    if (pin != design.pins.end() && pin->number &&
+                        (mach_die(design.device) == "MACH465" || !options.product_term_clocks)) {
+                        auto c      = std::find(clocks.begin(), clocks.end(), pin->number);
+                        synchronous = c != clocks.end() && std::size_t(c - clocks.begin()) >= 2;
+                    }
+                }
+            }
+            if (registered && (!synchronous || asynchronous))
+                signal_threshold = std::min(signal_threshold, 18u);
+            if (function.compare(0, 3, "XOR") == 0) {
+                auto left = minimized.find(signal + ".XORL" + function.substr(4));
+                if (left != minimized.end() && !left->second.empty() &&
+                    !(left->second.size() == 1 && left->second.front().empty()))
+                    --signal_threshold;
+            }
+        }
+        return signal_threshold;
+    }
+    // Moves products of `cover` into new generated nodes, `bucket` at a time.
+    void split_cover(Sop& cover, std::vector<std::string>& variables, bool minimize_generated,
+                     unsigned signal_threshold, unsigned bucket, unsigned& next_node)
+    {
+        std::size_t original_remaining = cover.size();
+        while (cover.size() > (signal_threshold < bucket ? signal_threshold : bucket)) {
+            auto count = std::size_t(bucket);
+            if (signal_threshold < bucket) {
+                if (original_remaining < signal_threshold)
+                    original_remaining = cover.size();
+                count = std::min(count, original_remaining);
+            }
+            std::string name;
+            do {
+                if (next_node > 299)
+                    fail("Gate splitting generated-node name limit exceeded");
+                name = "_N_O_D_E_" + std::to_string(next_node++);
+            } while (std::any_of(design.pins.begin(), design.pins.end(), [&](const Pin& p) { return p.name == name; }));
+            Sop moved(cover.begin(), cover.begin() + count);
+            cover.erase(cover.begin(), cover.begin() + count);
+            cover.push_back(Cube{{name, true}});
+            original_remaining = original_remaining >= count ? original_remaining - count : 0;
+            Pin pin;
+            pin.name = name;
+            pin.node = true;
+            design.pins.push_back(pin);
+            pins.push_back(pin);
+            Equation node;
+            node.signal   = name;
+            node.function = "COM";
+            node.care     = make_constant(true);
+            node.minimize = minimize_generated;
+            if (!hardware_xor && options.forced_polarity == 1) {
+                moved         = machmin_products(negate(expression_from_cover(moved)), variables);
+                node.inverted = true;
+            }
+            if (minimize_generated) {
+                auto result = minimize_phase(moved, {}, nullptr, variables, true, options, &state);
+                moved       = std::move(result.cover);
+                if (result.inverted) {
+                    if (!hardware_xor && !options.best_polarity)
+                        moved = machmin_products(negate(expression_from_cover(moved)), variables);
+                    else if (options.best_polarity && (!hardware_xor || options.external_best_polarity))
+                        node.inverted = true;
+                    else
+                        optimized_inversions.insert(name + ".COM");
+                }
+            }
+            if (!minimize_generated)
+                std::reverse(moved.begin(), moved.end());
+            if (options.forced_polarity >= 0 && node.inverted != (options.forced_polarity != 0)) {
+                if (hardware_xor) {
+                    if (!optimized_inversions.erase(name + ".COM"))
+                        optimized_inversions.insert(name + ".COM");
+                } else
+                    moved = machmin_products(negate(expression_from_cover(moved)), variables);
+                node.inverted = options.forced_polarity != 0;
+            }
+            node.expression = expression_from_cover(moved);
+            design.equations.push_back(node);
+            minimized[name + ".COM"] = std::move(moved);
+            variables.push_back(name);
+        }
+    }
+    // Copies the pad's minimized equations to the output-pair nodes that
+    // share its optimization pass.
+    void copy_paired_gates(const std::string& signal)
+    {
         for (const auto& alias : paired_gate_owner)
             if (alias.second == signal) {
                 std::vector<Equation> copied;
@@ -3004,103 +3113,115 @@ std::string emit_pla(const Design& input_design, const std::string& source_name,
                 design.equations.insert(design.equations.end(), copied.begin(), copied.end());
             }
     }
-    for (const auto& pin : pins)
-        for (const auto& function : functions)
-            for (const auto& e : design.equations)
-                if (e.signal == pin.name && e.function == function)
-                    equations.push_back(e);
-    if (equations.size() != design.equations.size())
-        fail("Unlowered equation function in PLA emission");
-    for (const auto& equation : equations) {
-        terms.push_back(minimized.at(equation.signal + "." + equation.function));
-        for (const auto& cube : terms.back())
-            for (const auto& literal : cube)
-                used.insert(literal.first);
-    }
-    std::vector<std::string> inputs;
-    for (const auto& pin : pins)
-        if (used.count(pin.name))
-            inputs.push_back(pin.name);
-    std::vector<std::pair<std::string, std::string>> products;
-    for (std::size_t output = 0; output < terms.size(); ++output)
-        for (const auto& cube : terms[output]) {
-            std::string pattern;
-            for (const auto& input : inputs) {
-                auto literal = cube.find(input);
-                pattern += literal == cube.end() ? '-' : literal->second ? '1' : '0';
-            }
-            const bool empty_input_bug = design.dos_compatibility && inputs.empty();
-            auto found = std::find_if(products.begin(), products.end(),
-                                      [&](const auto& p) { return p.first == pattern && p.second[output] != '1'; });
-            if (found == products.end()) {
-                products.emplace_back(pattern, std::string(equations.size(), '~'));
-                found = products.end() - 1;
-            }
-            found->second[output] = '1';
-            // Original constant-variable conversion writes a don't-care at
-            // nonexistent input zero, aliasing the first two output bits. Its
-            // row merger refuses a row already containing the current output.
-            if (empty_input_bug)
-                for (std::size_t bit = 0; bit < std::min<std::size_t>(2, equations.size()); ++bit)
-                    found->second[bit] = '1';
+    // Orders the equations by pin and function and merges their products
+    // into PLA rows.
+    void collect_products()
+    {
+        for (const auto& pin : pins)
+            for (const auto& function : functions)
+                for (const auto& e : design.equations)
+                    if (e.signal == pin.name && e.function == function)
+                        equations.push_back(e);
+        if (equations.size() != design.equations.size())
+            fail("Unlowered equation function in PLA emission");
+        for (const auto& equation : equations) {
+            terms.push_back(minimized.at(equation.signal + "." + equation.function));
+            for (const auto& cube : terms.back())
+                for (const auto& literal : cube)
+                    used.insert(literal.first);
         }
-    std::ostringstream out;
-    out << "#$ TOOL AMD 2.7\n#AMD FILENAME " << source_name << '\n';
-    for (const auto& key : {"TITLE", "PATTERN", "REVISION", "AUTHOR", "COMPANY", "DATE"}) {
-        auto found = design.metadata.find(key);
-        if (found != design.metadata.end())
-            out << "#AMD " << key << ' ' << found->second << '\n';
-    }
-    out << "#AMD CHIP " << design.chip << "\n#AMD DEVICE " << design.device << "\n#AMD JED_FILE "
-        << source_name.substr(0, source_name.find_last_of('.')) << ".jed\n#AMD SIGNATURE " << design.signature << "\n";
-    out << "#AMD PIN " << supply.size() << ' ' << dev->second.second << " \n";
-    for (const auto& p : pins) {
-        out << "#AMD " << (p.node ? "NODE" : "PIN") << " 1 " << emitted(p.name) << (p.inverted ? "-" : "") << ':'
-            << p.number << (p.pair.empty() ? "" : "/" + emitted(p.pair)) << " \n";
-    }
-    for (const auto& g : design.groups) {
-        auto name = g.first;
-        if (name.compare(0, 9, "MACH_SEG_") == 0)
-            name.erase(0, 9);
-        out << "#AMD GROUP " << g.second.size() + 1 << ' ' << name;
-        for (const auto& member : g.second)
-            out << ' ' << emitted(member);
-        out << " \n";
-    }
-    out << ".type f\n.i " << inputs.size() << "\n.o " << equations.size() << '\n';
-    auto labels = [&](const std::string& directive, const std::vector<std::string>& names) {
-        out << directive;
-        auto column = directive.size();
-        for (const auto& name : names) {
-            if (column + name.size() + 1 > 75) {
-                out << "\n    ";
-                column = 4;
+        for (const auto& pin : pins)
+            if (used.count(pin.name))
+                inputs.push_back(pin.name);
+        for (std::size_t output = 0; output < terms.size(); ++output)
+            for (const auto& cube : terms[output]) {
+                std::string pattern;
+                for (const auto& input : inputs) {
+                    auto literal = cube.find(input);
+                    pattern += literal == cube.end() ? '-' : literal->second ? '1' : '0';
+                }
+                const bool empty_input_bug = design.dos_compatibility && inputs.empty();
+                auto found = std::find_if(products.begin(), products.end(),
+                                          [&](const auto& p) { return p.first == pattern && p.second[output] != '1'; });
+                if (found == products.end()) {
+                    products.emplace_back(pattern, std::string(equations.size(), '~'));
+                    found = products.end() - 1;
+                }
+                found->second[output] = '1';
+                // Original constant-variable conversion writes a don't-care at
+                // nonexistent input zero, aliasing the first two output bits. Its
+                // row merger refuses a row already containing the current output.
+                if (empty_input_bug)
+                    for (std::size_t bit = 0; bit < std::min<std::size_t>(2, equations.size()); ++bit)
+                        found->second[bit] = '1';
             }
-            out << ' ' << name;
-            column += name.size() + 1;
-        }
-        out << '\n';
-    };
-    std::vector<std::string> input_labels;
-    for (const auto& name : inputs)
-        input_labels.push_back(emitted(name));
-    // Compatibility mode omits the mandatory .ilb directive when there
-    // is one output and no inputs.
-    if (!(design.dos_compatibility && inputs.empty() && equations.size() == 1))
-        labels(".ilb", input_labels);
-    std::vector<std::string> outputs;
-    for (const auto& equation : equations) {
-        outputs.push_back(emitted(equation.signal) + (equation.function == "COM" ? "" : "." + equation.function) +
-                          (equation.inverted ? "-" : "") +
-                          (optimized_inversions.count(equation.signal + "." + equation.function) ? "%" : ""));
     }
-    labels(".ob", outputs);
-    out << ".phase " << std::string(equations.size(), '1') << "\n.p " << products.size() << '\n';
-    for (const auto& product : products)
-        out << product.first << ' ' << product.second << '\n';
-    out << ".e\n";
-    if (expanded_design)
-        *expanded_design = options.gate_split ? design : input_design;
-    return out.str();
+    std::string render(const std::string& source_name) const
+    {
+        std::ostringstream out;
+        out << "#$ TOOL AMD 2.7\n#AMD FILENAME " << source_name << '\n';
+        for (const auto& key : {"TITLE", "PATTERN", "REVISION", "AUTHOR", "COMPANY", "DATE"}) {
+            auto found = design.metadata.find(key);
+            if (found != design.metadata.end())
+                out << "#AMD " << key << ' ' << found->second << '\n';
+        }
+        out << "#AMD CHIP " << design.chip << "\n#AMD DEVICE " << design.device << "\n#AMD JED_FILE "
+            << source_name.substr(0, source_name.find_last_of('.')) << ".jed\n#AMD SIGNATURE " << design.signature
+            << "\n";
+        out << "#AMD PIN " << supply.size() << ' ' << dev->second.second << " \n";
+        for (const auto& p : pins) {
+            out << "#AMD " << (p.node ? "NODE" : "PIN") << " 1 " << emitted(p.name) << (p.inverted ? "-" : "") << ':'
+                << p.number << (p.pair.empty() ? "" : "/" + emitted(p.pair)) << " \n";
+        }
+        for (const auto& g : design.groups) {
+            auto name = g.first;
+            if (name.compare(0, 9, "MACH_SEG_") == 0)
+                name.erase(0, 9);
+            out << "#AMD GROUP " << g.second.size() + 1 << ' ' << name;
+            for (const auto& member : g.second)
+                out << ' ' << emitted(member);
+            out << " \n";
+        }
+        out << ".type f\n.i " << inputs.size() << "\n.o " << equations.size() << '\n';
+        auto labels = [&](const std::string& directive, const std::vector<std::string>& names) {
+            out << directive;
+            auto column = directive.size();
+            for (const auto& name : names) {
+                if (column + name.size() + 1 > 75) {
+                    out << "\n    ";
+                    column = 4;
+                }
+                out << ' ' << name;
+                column += name.size() + 1;
+            }
+            out << '\n';
+        };
+        std::vector<std::string> input_labels;
+        for (const auto& name : inputs)
+            input_labels.push_back(emitted(name));
+        // Compatibility mode omits the mandatory .ilb directive when there
+        // is one output and no inputs.
+        if (!(design.dos_compatibility && inputs.empty() && equations.size() == 1))
+            labels(".ilb", input_labels);
+        std::vector<std::string> outputs;
+        for (const auto& equation : equations) {
+            outputs.push_back(emitted(equation.signal) + (equation.function == "COM" ? "" : "." + equation.function) +
+                              (equation.inverted ? "-" : "") +
+                              (optimized_inversions.count(equation.signal + "." + equation.function) ? "%" : ""));
+        }
+        labels(".ob", outputs);
+        out << ".phase " << std::string(equations.size(), '1') << "\n.p " << products.size() << '\n';
+        for (const auto& product : products)
+            out << product.first << ' ' << product.second << '\n';
+        out << ".e\n";
+        return out.str();
+    }
+};
+}  // namespace
+
+std::string emit_pla(const Design& input_design, const std::string& source_name, OptimizerOptions options,
+                     Design* expanded_design)
+{
+    return PlaEmitter(input_design, options).emit(input_design, source_name, expanded_design);
 }
 }  // namespace machxl
