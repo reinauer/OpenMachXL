@@ -1,0 +1,91 @@
+|--------------------------------------------|
+|- ispLEVER Fitter Report File              -|
+|- Version (null)                       -|
+|- (c)Copyright, Lattice Semiconductor 2002 -|
+|--------------------------------------------|
+
+
+; Source file r14650.pla
+; FITTER-generated Placements.
+; DEVICE   mach4515a
+; DATE     Mon Dec 07 20:35:16 2026
+
+
+Pin   74  clk
+Pin   187  clk2
+Pin   13  i0
+Pin   7  i1
+Pin   9  i2
+Pin   6  i3
+Pin   3  i4
+Pin   4  i5
+Pin   8  i6
+Pin   143  o0 Comb ; S6=1  S9=1  Pair 608
+Pin   151  o1 Comb ; S6=1  S9=1  Pair 626
+Pin   168  o2 Reg  ; S6=1  S9=1  Pair 704
+Pin   135  o3 Comb ; S6=1  S9=1  Pair 650
+Pin   195  o4 Reg  ; S6=1  S9=1  Pair 50
+Pin   54  o5 Reg  ; S6=1  S9=1  Pair 344
+Pin   107  o6 Reg  ; S6=1  S9=1  Pair 512
+Pin   27  o7 Reg  ; S6=1  S9=1  Pair 272
+Pin   109  o8 Comb ; S6=1  S9=1  Pair 506
+Pin   85  o9 Reg  ; S6=1  S9=1  Pair 392
+Pin   73  o10 Reg  ; S6=1  S9=1  Pair 362
+Pin   49  o11 Reg  ; S6=1  S9=1  Pair 248
+Pin   117  o12 Reg  ; S6=1  S9=1  Pair 536
+Pin   5  o13 Comb ; S6=1  S9=1  Pair 122
+Pin   205  o14 Reg  ; S6=1  S9=1  Pair 26
+Pin   37  o15 Comb ; S6=1  S9=1  Pair 218
+Pin   91  o16 Reg  ; S6=1  S9=1  Pair 434
+Pin   22  o17 Comb ; S6=1  S9=1  Pair 98
+Pin   101  o18 Reg  ; S6=1  S9=1  Pair 410
+Pin   15  o19 Comb ; S6=1  S9=1  Pair 146
+Pin   66  o20 Reg  ; S6=1  S9=1  Pair 314
+Pin   170  o21 Comb ; S6=1  S9=1  Pair 698
+Pin   188  o22 Reg  ; S6=1  S9=1  Pair 2
+Pin   47  o23 Comb ; S6=1  S9=1  Pair 242
+Pin   177  o24 Reg  ; S6=1  S9=1  Pair 746
+Pin   103  o25 Reg  ; S6=1  S9=1  Pair 416
+Pin   56  o26 Comb ; S6=1  S9=1  Pair 338
+Pin   141  o27 Comb ; S6=1  S9=1  Pair 602
+Pin   160  o28 Reg  ; S6=1  S9=1  Pair 722
+Pin   84  o29 Reg  ; S6=1  S9=1  Pair 386
+Pin   31  o30 Reg  ; S6=1  S9=1  Pair 266
+Pin   126  o31 Comb ; S6=1  S9=1  Pair 482
+Pin   119  o32 Reg  ; S6=1  S9=1  Pair 530
+Pin   10  rst
+Node  704  RN_o2 Reg  ; S6=1  S9=1 
+Node  50  RN_o4 Reg  ; S6=1  S9=1 
+Node  344  RN_o5 Reg  ; S6=1  S9=1 
+Node  512  RN_o6 Reg  ; S6=1  S9=1 
+Node  272  RN_o7 Reg  ; S6=1  S9=1 
+Node  392  RN_o9 Reg  ; S6=1  S9=1 
+Node  362  RN_o10 Reg  ; S6=1  S9=1 
+Node  248  RN_o11 Reg  ; S6=1  S9=1 
+Node  536  RN_o12 Reg  ; S6=1  S9=1 
+Node  26  RN_o14 Reg  ; S6=1  S9=1 
+Node  434  RN_o16 Reg  ; S6=1  S9=1 
+Node  410  RN_o18 Reg  ; S6=1  S9=1 
+Node  314  RN_o20 Reg  ; S6=1  S9=1 
+Node  2  RN_o22 Reg  ; S6=1  S9=1 
+Node  746  RN_o24 Reg  ; S6=1  S9=1 
+Node  416  RN_o25 Reg  ; S6=1  S9=1 
+Node  722  RN_o28 Reg  ; S6=1  S9=1 
+Node  386  RN_o29 Reg  ; S6=1  S9=1 
+Node  266  RN_o30 Reg  ; S6=1  S9=1 
+Node  530  RN_o32 Reg  ; S6=1  S9=1 
+; Unused Pins & Nodes
+; -> None Found.
+Node   608  RN_o0
+Node   626  RN_o1
+Node   650  RN_o3
+Node   506  RN_o8
+Node   122  RN_o13
+Node   218  RN_o15
+Node   98  RN_o17
+Node   146  RN_o19
+Node   698  RN_o21
+Node   242  RN_o23
+Node   338  RN_o26
+Node   602  RN_o27
+Node   482  RN_o31

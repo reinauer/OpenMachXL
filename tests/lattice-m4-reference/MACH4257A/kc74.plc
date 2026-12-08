@@ -1,0 +1,30 @@
+|--------------------------------------------|
+|- ispLEVER Fitter Report File              -|
+|- Version (null)                       -|
+|- (c)Copyright, Lattice Semiconductor 2002 -|
+|--------------------------------------------|
+
+
+; Source file kc74.pla
+; FITTER-generated Placements.
+; DEVICE   mach4257a
+; DATE     Mon Dec 07 23:44:45 2026
+
+
+Pin   74  clk
+Pin   4  en
+Pin   188  q0 Reg  ; S6=1  S9=1  Pair 2
+Pin   190  q1 Reg  ; S6=1  S9=1  Pair 18
+Pin   20  q2 Reg  ; S6=1  S9=1  Pair 34
+Pin   22  q3 Reg  ; S6=1  S9=1  Pair 50
+Pin   27  q4 Reg  ; S6=1  S9=1  Pair 66
+Pin   32  q5 Reg  ; S6=1  S9=1  Pair 82
+Pin   3  rst
+Node  2  RN_q0 Reg  ; S6=1  S9=1 
+Node  18  RN_q1 Reg  ; S6=1  S9=1 
+Node  34  RN_q2 Reg  ; S6=1  S9=1 
+Node  50  RN_q3 Reg  ; S6=1  S9=1 
+Node  66  RN_q4 Reg  ; S6=1  S9=1 
+Node  82  RN_q5 Reg  ; S6=1  S9=1 
+; Unused Pins & Nodes
+; -> None Found.

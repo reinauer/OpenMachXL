@@ -39,9 +39,11 @@ switch matrices and fuse map with the rules of an original device: the
 input registers), the 64/32 and 96/48 dies like MACH445, the 192/96, 384
 and 512 dies like MACH465. On the 384 and 512 dies, blocks 16 and up are
 named AX, BX, ... The 32/32 and 64/32 dies have two clock pins: block
-clocks 2 and 3 come from the same pins as clocks 0 and 1. The output switch
-of the 256/160-192 die reaches across the whole block: I/O cell k takes
-macrocells k to k + 7, counted modulo 16.
+clocks 2 and 3 come from the same pins as clocks 0 and 1. On the 208-pin
+packages, as on MACH466, pins 187, 74, 83 and 178 are clocks 0 to 3, and a
+floating clock gets pin 187 first. The output switch of the 256/160-192
+die reaches across the whole block: I/O cell k takes macrocells k to k + 7,
+counted modulo 16.
 
 Packages with fewer pins than the die has I/O cells leave some I/O cells
 unbonded. The fitter places no pin and no output on them.

@@ -306,7 +306,8 @@ def parse(path):
         if kind in (1, 2):
             supply.append(f"{'GND' if kind == 1 else 'VCC'}:{pin}")
     # The ball tables of array packages name CLK0..CLK3, the hardware clock
-    # order. Other packages list the clock pins in that order.
+    # order. Other packages list the clock pins in pin order; see
+    # package_clocks() for the ones whose hardware order differs.
     names = {int(m[3]): m[2] for m in re.finditer(r'^\s*([A-Z]+\d+)\s+(\S+)\s+"pin\s+(\d+)"', text, re.M)}
     balls = re.findall(r'^\s*([A-Z]+\d+)\s+(\S+)(?:\s+"([^"]*)")?\s*$', text[:text.index('===> Absolute')], re.M)
     if not names and len(balls) == pins:
@@ -328,6 +329,19 @@ def die_clocks(die):
     # The record ends with the dedicated pins, their sources, the clock pins,
     # the PHY prefix, two counts and the constraint indices.
     return [int(value) for value in lists[-3].split(',')], [int(value) for value in lists[-5].split(',')]
+
+
+def package_clocks(pins, clocks):
+    """Clocks in the hardware order of an original package with the same pins.
+
+    The 208-pin packages put their clock pins where MACH465 has them, but
+    their hardware order 187, 74, 83, 178 is not pin order."""
+    tables = (ROOT / 'src/device_family_tables.inc').read_text()
+    for die, count in re.findall(r'^\{"(MACH\d+)",(\d+),', tables, re.M):
+        original_clocks, _ = die_clocks(die)
+        if int(count) == pins and sorted(original_clocks) == sorted(clocks):
+            return original_clocks
+    return clocks
 
 
 def main():
@@ -360,6 +374,7 @@ def main():
         # tied to the GCLK0 pin and GCLK3 to the GCLK1 pin.
         if len(clocks) == 2:
             clocks = clocks * 2
+        clocks = package_clocks(pins, clocks)
         blocks, sections, fuses, rows = geometry(die)
         slots = len(wiring[0])
         assert len(wiring) == len(blocks[0]['mux']) and all(len(mux) == slots for mux in wiring), device
