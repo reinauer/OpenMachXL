@@ -20,7 +20,7 @@ typedef int int16;
 #endif /* vax */
 #endif /* MACHDEP_INCLUDED */
 
-#ifndef __STDC__
+#if !(defined(__STDC__) || defined(_MSC_VER))
 #ifndef __DATE__
 #ifdef CUR_DATE
 #define __DATE__ CUR_DATE
@@ -74,7 +74,7 @@ typedef int int16;
 
 /* Some systems have 'fixed' certain functions which used to be int */
 #if defined(ultrix) || defined(SABER) || defined(hpux) || defined(aiws) || \
-    defined(apollo) || defined(__STDC__)
+    defined(apollo) || defined(__STDC__) || defined(_MSC_VER)
 #define VOID_HACK void
 #else
 #define VOID_HACK int
@@ -97,7 +97,7 @@ typedef int int16;
 
 #define SIZET size_t
 
-#ifdef __STDC__
+#if defined(__STDC__) || defined(_MSC_VER)
 #define CONST    const
 #define VOIDSTAR void *
 #else
@@ -106,7 +106,7 @@ typedef int int16;
 #endif /* __STDC__ */
 
 /* Some machines fail to define some functions in stdio.h */
-#ifndef __STDC__
+#if !(defined(__STDC__) || defined(_MSC_VER))
 extern FILE *popen(), *tmpfile();
 extern int pclose();
 #ifndef clearerr /* is a macro on many machines, but not all */
@@ -118,7 +118,7 @@ extern VOID_HACK rewind();
 #endif /* __STDC__ */
 
 /* most machines don't give us a header file for these */
-#ifdef __STDC__
+#if defined(__STDC__) || defined(_MSC_VER)
 #include <stdlib.h>
 #else
 #ifdef hpux
@@ -139,7 +139,7 @@ extern int sscanf();
 #endif /* __STDC__ */
 
 /* some call it strings.h, some call it string.h; others, also have memory.h */
-#ifdef __STDC__
+#if defined(__STDC__) || defined(_MSC_VER)
 #include <string.h>
 #else
 /* ANSI C string.h -- 1/11/88 Draft Standard */
@@ -164,7 +164,7 @@ extern long random(void);
 /* assertion macro */
 
 #ifndef assert
-#ifdef __STDC__
+#if defined(__STDC__) || defined(_MSC_VER)
 #include <assert.h>
 #else
 #ifndef NDEBUG
@@ -185,7 +185,7 @@ extern long random(void);
 #endif
 
 /* handle the various limits */
-#if defined(__STDC__) || defined(POSIX)
+#if defined(__STDC__) || defined(_MSC_VER) || defined(POSIX)
 #include <limits.h>
 #else
 #define USHRT_MAX (~(unsigned short int)0)
