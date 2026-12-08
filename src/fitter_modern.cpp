@@ -759,9 +759,25 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
     for (unsigned i = 0; i < signals.size(); ++i)
         if (signals[i].order.type == 9)
             clock_signals.push_back(i);
+    const auto first_clock_use = [&](const std::string& name) {
+        for (unsigned out = 0; out < pla.outputs.size(); ++out) {
+            const auto& label = pla.outputs[out];
+            if (label.size() < 2 || label.compare(label.size() - 2, 2, ".C") != 0)
+                continue;
+            const auto input = single_literal(pla.terms[out]);
+            if (input != std::string::npos && pla.inputs[input] == name)
+                return out;
+        }
+        return unsigned(pla.outputs.size());
+    };
     std::stable_sort(clock_signals.begin(), clock_signals.end(), [&](auto a, auto b) {
         if (bool(fixed_input_clocks.count(signals[a].name)) != bool(fixed_input_clocks.count(signals[b].name)))
             return bool(fixed_input_clocks.count(signals[a].name));
+        // Floating clocks take the dedicated pins in the order in which
+        // the PLA's clock equations first use them, not in signal order.
+        const auto fa = first_clock_use(signals[a].name), fb = first_clock_use(signals[b].name);
+        if (fa != fb)
+            return fa < fb;
         return signals[a].order.serial < signals[b].order.serial;
     });
     for (auto i : clock_signals) {
