@@ -1320,7 +1320,7 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                     source = 3 * io + 1;
                     modes[even + 1] &= ~(1u << 11);
                     if (!feedback_used[even + 1]) {
-                        source_choices.push_back({source, {source, source + 1}, {3 * io, source}});
+                        source_choices.push_back({source, {source, source + 1}, {3 * io}});
                         source_choice_words[source] = even + 1;
                     }
                 } else if (!feedback_used[even + 1]) {
@@ -1363,7 +1363,7 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                         // use an idle feedback path. Try these alternatives before outer placement
                         // retries, even without an input register. Only paired macrocell feedback
                         // belongs to the pad's relevance test; independent buried nodes do not.
-                        RouteSourceChoice choice{source, {source}, {source}};
+                        RouteSourceChoice choice{source, {source}, {}};
                         if (!feedback_used[even])
                             choice.alternatives.push_back(3 * io + 1);
                         if (!feedback_used[even + 1])
@@ -1538,7 +1538,7 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                     continue;
                 const unsigned index = unsigned(io - d.io_pins.begin()),
                                even  = (index / ios) * d.cells + 2 * (index % ios);
-                RouteSourceChoice choice{source, {source}, {source}};
+                RouteSourceChoice choice{source, {source}, {}};
                 if (!feedback_used[even])
                     choice.alternatives.push_back(3 * index + 1);
                 if (!feedback_used[even + 1])

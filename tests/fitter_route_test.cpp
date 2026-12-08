@@ -72,14 +72,18 @@ int main() {
 
     // Relevance is tracked per logical member. An IMX containing two live
     // members in the failed block is skipped, even if it has a physical
-    // alternative; a later one-member group must advance instead.
+    // alternative; a later one-member group must advance instead. A member
+    // listed twice cancels itself.
     {
         RouteProblem block{3,{{1,{0}},{1,{0}},{1,{1}},{1,{1}},{1,{2}}},
             {0,1,3},{false,false,false}};
         const auto result=route_source_choices({block},
-            {{0,{0,2},{0,1}},{1,{1,4},{1}}});
+            {{0,{0,2},{1}},{1,{1,4},{}}});
         CHECK(result.success && result.failed_sweeps==1);
         CHECK((result.selected==std::vector<unsigned>{0,1}));
+        const auto doubled=route_source_choices({block},
+            {{0,{0,2},{}},{1,{1,4},{1}}});
+        CHECK(!doubled.success && doubled.failed_sweeps==2);
     }
 
     // Exhaustively compare feasibility on all three-by-three graphs with
