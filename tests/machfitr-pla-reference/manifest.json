@@ -5059,7 +5059,7 @@
   {
    "pla": "r12100.pla",
    "options": [],
-   "reason": "native placement differs from DOS MACHFITR"
+   "reason": "native input pins differ from DOS MACHFITR: after an output retry moves o1, DOS still routes it from its old pin while placing inputs and rejects routable pins; native routes it from its new pin"
   },
   {
    "pla": "r12311.pla",
