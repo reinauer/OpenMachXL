@@ -32,7 +32,9 @@ pcover signature(pset_family F1, pset_family D1, pset_family R1)
     R = unravel(R, cube.num_binary_vars);
     R = sf_contain(R);
 
+#ifdef SIGXCPU /* no CPU time limit on Windows, see set_time_limit() */
     signal(SIGXCPU, cleanup);
+#endif
     start_time = ptime();
 
     /* Initial expand and irredundant */
