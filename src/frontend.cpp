@@ -820,108 +820,193 @@ class SynthesisParser
         }
         assignment(guard);
     }
-    void state_segment()
+    // Expands a STATE segment: its directives, state codes and transition
+    // and output equations, into equations of the state bits and outputs.
+    class StateSegment
     {
-        expect("STATE");
-        minimize   = true;
-        bool mealy = true;
-        if (take("MOORE_MACHINE"))
-            mealy = false;
-        else
-            take("MEALY_MACHINE");
+       public:
+        explicit StateSegment(SynthesisParser& state_parser)
+            : parser(state_parser),
+              design(state_parser.design),
+              options(state_parser.options),
+              conditions(state_parser.conditions),
+              assigned(state_parser.assigned)
+        {
+        }
+        void run()
+        {
+            expect("STATE");
+            parser.minimize = true;
+            if (take("MOORE_MACHINE"))
+                mealy = false;
+            else
+                take("MEALY_MACHINE");
+            read_directives();
+            if (take("CONDITIONS"))
+                while (!tok().empty()) {
+                    auto name = pop();
+                    expect("=");
+                    auto rhs = collect({}, true);
+                    if (conditions.count(name))
+                        fail("Duplicate CONDITION: " + name);
+                    conditions.emplace(name, expression(rhs));
+                }
+            read_encodings();
+            collect_mention_order();
+            automatic = codes.empty();
+            if (automatic)
+                encode_automatically();
+            apply_startup_state();
+            check_codes();
+            state_driven = state_bits;
+            for (const auto& name : state_bits)
+                clear_primary(name);
+            defaults = decode(default_outputs);
+            holds    = decode(held_outputs);
+            for (const auto& hold : holds)
+                if (!hold.second)
+                    fail("OUTPUT_HOLD requires uncomplemented output names");
+            for (const auto& r : records)
+                expand_record(r);
+            apply_default_outputs();
+            for (const auto& earlier : earlier_outputs) {
+                auto& e          = design.equations.at(assigned.at(earlier.first));
+                e.expression     = disjunction(earlier.second, e.expression);
+                e.source_clauses = {e.expression};
+            }
+            if (!startup_outputs.empty())
+                apply_startup_outputs();
+            design.simulation_symbols.insert(predicates.begin(), predicates.end());
+            design.simulation_symbols.insert(conditions.begin(), conditions.end());
+        }
+
+       private:
         struct Record
         {
             std::string name, function, op, rhs;
         };
+        SynthesisParser& parser;
+        Design& design;
+        const FrontendOptions& options;
+        std::map<std::string, ExprPtr>& conditions;
+        std::map<std::string, std::size_t>& assigned;
+        bool mealy = true;
         std::vector<Record> records;
         std::string default_branch, clock, startup, startup_outputs;
         std::string default_outputs, held_outputs;
-        const std::set<std::string> directives = {"CONDITIONS", "DEFAULT_BRANCH", "DEFAULT_OUTPUT", "OUTPUT_HOLD"};
-        while (!tok().empty() && tok() != "CONDITIONS") {
-            if (take("DEFAULT_BRANCH")) {
-                default_branch = pop();
-                continue;
-            }
-            if (take("DEFAULT_OUTPUT")) {
-                default_outputs = collect(directives, true);
-                continue;
-            }
-            if (take("OUTPUT_HOLD")) {
-                held_outputs = collect(directives, true);
-                continue;
-            }
-            auto name = pop();
-            std::string function;
-            if (take("."))
-                function = pop();
-            auto op = pop();
-            if (op != "=" && op != ":=")
-                fail("Unsupported STATE directive: " + name);
-            auto rhs = collect(directives, true);
-            if (name == "CLKF" || name == "NCLKF") {
-                clock = (name == "NCLKF" ? "/" : "") + rhs;
-                continue;
-            }
-            if (name == "START_UP") {
-                if (design.device.compare(0, 5, "MACH3") == 0 || design.device.compare(0, 5, "MACH4") == 0)
-                    fail("START_UP is not supported on this device");
-                if (function == "OUTF") {
-                    if (op != ":=" || !startup_outputs.empty())
-                        fail("Expected one START_UP.OUTF := output list");
-                    startup_outputs = rhs;
-                    if (startup_outputs.empty())
-                        fail("Missing START_UP.OUTF output list");
-                    continue;
-                }
-                if (!function.empty())
-                    fail("Unsupported START_UP function: " + function);
-                auto branch = tokenize(rhs);
-                if (op != ":=" || branch.size() != 4 || branch[0].text != "POWER_UP" || branch[1].text != "->")
-                    fail("START_UP requires one POWER_UP destination");
-                if (!startup.empty())
-                    fail("Duplicate START_UP equation");
-                startup = branch[2].text;
-                continue;
-            }
-            records.push_back({name, function, op, rhs});
-        }
-        if (take("CONDITIONS"))
-            while (!tok().empty()) {
-                auto name = pop();
-                expect("=");
-                auto rhs = collect({}, true);
-                if (conditions.count(name))
-                    fail("Duplicate CONDITION: " + name);
-                conditions.emplace(name, expression(rhs));
-            }
         std::map<std::string, Cube> codes;
         std::map<std::string, ExprPtr> predicates;
         std::vector<std::string> transition_order;
-        for (const auto& r : records) {
-            if (r.function.empty() && r.op == "=") {
-                auto e     = expression(r.rhs);
-                auto cubes = sum_of_products(e);
-                if (cubes.size() != 1 || cubes[0].empty())
-                    fail("STATE requires explicit literal encoding: " + r.name);
-                if (!codes.emplace(r.name, cubes[0]).second)
-                    fail("Duplicate STATE encoding: " + r.name);
-                predicates[r.name] = e;
-            }
-            if (r.function.empty() && r.op == ":=") {
-                // The original's E1020. A second equation used to be added
-                // to the first as further branches.
-                if (std::find(transition_order.begin(), transition_order.end(), r.name) != transition_order.end())
-                    fail("E1020: Multiple state transition equations for the same state " + r.name);
-                transition_order.push_back(r.name);
+        std::vector<std::string> mention_order;
+        bool automatic = false;
+        std::set<std::string> state_bits, state_driven;
+        std::map<std::string, ExprPtr> earlier_outputs;
+        std::set<std::string> state_clocked;
+        Cube defaults, holds;
+        std::map<std::string, std::map<std::string, ExprPtr>> output_coverage;
+
+        std::string tok() const { return parser.tok(); }
+        bool take(const std::string& s) { return parser.take(s); }
+        void expect(const std::string& s) { parser.expect(s); }
+        std::string pop() { return parser.pop(); }
+        std::string collect(const std::set<std::string>& stops, bool boundary = false)
+        {
+            return parser.collect(stops, boundary);
+        }
+        ExprPtr expression(const std::string& s) { return parser.expression(s); }
+        Pin& pin(const std::string& name) { return parser.pin(name); }
+        std::vector<std::string> names(const std::string& name) { return parser.names(name); }
+        std::string resolve_function(Pin& p, const std::string& f, const std::string& op)
+        {
+            return parser.resolve_function(p, f, op);
+        }
+        void add(const std::string& signal, const std::string& function, ExprPtr value, ExprPtr guard, bool negative)
+        {
+            parser.add(signal, function, value, guard, negative);
+        }
+
+        // The directives and equations before CONDITIONS.
+        void read_directives()
+        {
+            const std::set<std::string> directives = {"CONDITIONS", "DEFAULT_BRANCH", "DEFAULT_OUTPUT", "OUTPUT_HOLD"};
+            while (!tok().empty() && tok() != "CONDITIONS") {
+                if (take("DEFAULT_BRANCH")) {
+                    default_branch = pop();
+                    continue;
+                }
+                if (take("DEFAULT_OUTPUT")) {
+                    default_outputs = collect(directives, true);
+                    continue;
+                }
+                if (take("OUTPUT_HOLD")) {
+                    held_outputs = collect(directives, true);
+                    continue;
+                }
+                auto name = pop();
+                std::string function;
+                if (take("."))
+                    function = pop();
+                auto op = pop();
+                if (op != "=" && op != ":=")
+                    fail("Unsupported STATE directive: " + name);
+                auto rhs = collect(directives, true);
+                if (name == "CLKF" || name == "NCLKF") {
+                    clock = (name == "NCLKF" ? "/" : "") + rhs;
+                    continue;
+                }
+                if (name == "START_UP") {
+                    if (design.device.compare(0, 5, "MACH3") == 0 || design.device.compare(0, 5, "MACH4") == 0)
+                        fail("START_UP is not supported on this device");
+                    if (function == "OUTF") {
+                        if (op != ":=" || !startup_outputs.empty())
+                            fail("Expected one START_UP.OUTF := output list");
+                        startup_outputs = rhs;
+                        if (startup_outputs.empty())
+                            fail("Missing START_UP.OUTF output list");
+                        continue;
+                    }
+                    if (!function.empty())
+                        fail("Unsupported START_UP function: " + function);
+                    auto branch = tokenize(rhs);
+                    if (op != ":=" || branch.size() != 4 || branch[0].text != "POWER_UP" || branch[1].text != "->")
+                        fail("START_UP requires one POWER_UP destination");
+                    if (!startup.empty())
+                        fail("Duplicate START_UP equation");
+                    startup = branch[2].text;
+                    continue;
+                }
+                records.push_back({name, function, op, rhs});
             }
         }
-        // MACHEXP E2791: every explicitly encoded state needs a transition
-        // equation, whether or not another state branches to it.
-        for (const auto& r : records)
-            if (r.function.empty() && r.op == "=" &&
-                std::find(transition_order.begin(), transition_order.end(), r.name) == transition_order.end())
-                fail("E2791: State " + r.name +
-                     " has a state assignment equation but is missing a transition equation");
+        // Explicit state codes and the order of the transition equations.
+        void read_encodings()
+        {
+            for (const auto& r : records) {
+                if (r.function.empty() && r.op == "=") {
+                    auto e     = expression(r.rhs);
+                    auto cubes = sum_of_products(e);
+                    if (cubes.size() != 1 || cubes[0].empty())
+                        fail("STATE requires explicit literal encoding: " + r.name);
+                    if (!codes.emplace(r.name, cubes[0]).second)
+                        fail("Duplicate STATE encoding: " + r.name);
+                    predicates[r.name] = e;
+                }
+                if (r.function.empty() && r.op == ":=") {
+                    // The original's E1020. A second equation used to be added
+                    // to the first as further branches.
+                    if (std::find(transition_order.begin(), transition_order.end(), r.name) != transition_order.end())
+                        fail("E1020: Multiple state transition equations for the same state " + r.name);
+                    transition_order.push_back(r.name);
+                }
+            }
+            // MACHEXP E2791: every explicitly encoded state needs a transition
+            // equation, whether or not another state branches to it.
+            for (const auto& r : records)
+                if (r.function.empty() && r.op == "=" &&
+                    std::find(transition_order.begin(), transition_order.end(), r.name) == transition_order.end())
+                    fail("E2791: State " + r.name +
+                         " has a state assignment equation but is missing a transition equation");
+        }
         // The term a global DEFAULT_BRANCH adds for a state: the state's code
         // under the complement of the conditions its equation covers. The
         // original writes the complement out as products. Within a product
@@ -929,30 +1014,32 @@ class SynthesisParser
         // first mention them, followed by the state code; the products are
         // listed with the latest-mentioned signal first. The order decides
         // the variable order of the minimizer and with it the product rows.
-        std::vector<std::string> mention_order;
-        for (const auto& r : records)
-            if (r.function.empty() && r.op == ":=")
-                for (const auto& token : tokenize(r.rhs)) {
-                    if (token.text.empty() ||
-                        !(std::isalpha(static_cast<unsigned char>(token.text[0])) || token.text[0] == '_'))
-                        continue;
-                    std::vector<std::string> names;
-                    const auto condition = conditions.find(token.text);
-                    if (condition != conditions.end())
-                        names = expression_variables(condition->second);
-                    else if (!codes.count(token.text))
-                        names = {token.text};
-                    for (const auto& name : names)
-                        if (std::find(mention_order.begin(), mention_order.end(), name) == mention_order.end())
-                            mention_order.push_back(name);
-                }
-        const auto default_branch_term = [&](const ExprPtr& active, const ExprPtr& covered,
-                                             const std::vector<ExprPtr>& branches) -> ExprPtr {
+        void collect_mention_order()
+        {
+            for (const auto& r : records)
+                if (r.function.empty() && r.op == ":=")
+                    for (const auto& token : tokenize(r.rhs)) {
+                        if (token.text.empty() ||
+                            !(std::isalpha(static_cast<unsigned char>(token.text[0])) || token.text[0] == '_'))
+                            continue;
+                        std::vector<std::string> names;
+                        const auto condition = conditions.find(token.text);
+                        if (condition != conditions.end())
+                            names = expression_variables(condition->second);
+                        else if (!codes.count(token.text))
+                            names = {token.text};
+                        for (const auto& name : names)
+                            if (std::find(mention_order.begin(), mention_order.end(), name) == mention_order.end())
+                                mention_order.push_back(name);
+                    }
+        }
+        ExprPtr default_branch_term(const ExprPtr& active, const ExprPtr& covered, const std::vector<ExprPtr>& branches)
+        {
             using Literal = std::pair<std::string, bool>;
             using Product = std::vector<Literal>;
             // The literals of a plain product; false for anything else.
             std::function<bool(const ExprPtr&, bool, Product&)> literals = [&](const ExprPtr& e, bool negated,
-                                                                             Product& out) -> bool {
+                                                                               Product& out) -> bool {
                 if (e->kind == ExprKind::Identifier) {
                     out.push_back({e->name, !negated});
                     return true;
@@ -1015,9 +1102,10 @@ class SynthesisParser
                 sum = disjunction(sum, term);
             }
             return sum;
-        };
-        bool automatic = codes.empty();
-        if (automatic) {
+        }
+        // Without explicit codes the states are numbered in transition order.
+        void encode_automatically()
+        {
             if (transition_order.size() < 2)
                 fail("Automatic STATE encoding requires at least two states");
             unsigned width = 0;
@@ -1052,44 +1140,51 @@ class SynthesisParser
                 predicates[transition_order[index]] = predicate;
             }
         }
-        if (!startup.empty()) {
-            auto initial = codes.find(startup);
-            if (initial == codes.end())
-                fail("Unknown START_UP destination: " + startup);
-            // Compatibility mode ignores POWER_UP on MACH1/2.
-            // Normal automatic encoding assigns zero to the requested state.
-            // Explicit codes retain their encoding and constrain register phase.
-            if (!options.dos_compatibility) {
-                if (automatic) {
-                    auto first = transition_order.front();
-                    std::swap(codes[first], codes[startup]);
-                    std::swap(predicates[first], predicates[startup]);
-                } else {
-                    // Explicit state codes cannot be exchanged. Constrain the
-                    // physical register phases instead, exactly as for OUTF.
-                    for (const auto& bit : initial->second)
-                        design.requested_power_up.emplace(bit.first, bit.second);
+        // START_UP gives the power-up state.
+        void apply_startup_state()
+        {
+            if (!startup.empty()) {
+                auto initial = codes.find(startup);
+                if (initial == codes.end())
+                    fail("Unknown START_UP destination: " + startup);
+                // Compatibility mode ignores POWER_UP on MACH1/2.
+                // Normal automatic encoding assigns zero to the requested state.
+                // Explicit codes retain their encoding and constrain register phase.
+                if (!options.dos_compatibility) {
+                    if (automatic) {
+                        auto first = transition_order.front();
+                        std::swap(codes[first], codes[startup]);
+                        std::swap(predicates[first], predicates[startup]);
+                    } else {
+                        // Explicit state codes cannot be exchanged. Constrain the
+                        // physical register phases instead, exactly as for OUTF.
+                        for (const auto& bit : initial->second)
+                            design.requested_power_up.emplace(bit.first, bit.second);
+                    }
                 }
             }
         }
-        const auto& first = codes.begin()->second;
-        std::set<std::string> state_bits;
-        for (const auto& b : first)
-            state_bits.insert(b.first);
-        for (const auto& entry : codes) {
-            std::set<std::string> bits;
-            for (const auto& b : entry.second)
-                bits.insert(b.first);
-            if (bits != state_bits)
-                fail("Inconsistent STATE encoding width");
-            for (const auto& other : codes)
-                if (entry.first < other.first && entry.second == other.second)
-                    fail("Duplicate STATE code");
+        void check_codes()
+        {
+            const auto& first = codes.begin()->second;
+            for (const auto& b : first)
+                state_bits.insert(b.first);
+            for (const auto& entry : codes) {
+                std::set<std::string> bits;
+                for (const auto& b : entry.second)
+                    bits.insert(b.first);
+                if (bits != state_bits)
+                    fail("Inconsistent STATE encoding width");
+                for (const auto& other : codes)
+                    if (entry.first < other.first && entry.second == other.second)
+                        fail("Duplicate STATE code");
+            }
         }
         // State expansion introduces positive storage equations. Earlier
         // positive D/latch/COM contributions remain additive; negative covers
         // and alternate T/JK/RS excitation are replaced by the new primary.
-        auto clear_primary = [&](const std::string& name) {
+        void clear_primary(const std::string& name)
+        {
             design.equations.erase(
                 std::remove_if(
                     design.equations.begin(), design.equations.end(),
@@ -1103,13 +1198,9 @@ class SynthesisParser
             assigned.clear();
             for (std::size_t i = 0; i < design.equations.size(); ++i)
                 assigned[design.equations[i].signal + "." + design.equations[i].function] = i;
-        };
-        std::set<std::string> state_driven = state_bits;
-        for (const auto& name : state_bits)
-            clear_primary(name);
-        std::map<std::string, ExprPtr> earlier_outputs;
-        std::set<std::string> state_clocked;
-        auto drive = [&](const Cube& values, ExprPtr guard) {
+        }
+        void drive(const Cube& values, ExprPtr guard)
+        {
             for (const auto& value : values) {
                 // Select the generated primary while retaining additive
                 // same-mode positive equations and independent controls.
@@ -1143,8 +1234,9 @@ class SynthesisParser
                 if (!clock.empty() && (p.registered || p.latched) && state_clocked.insert(value.first).second)
                     add(value.first, "C", expression(clock), make_constant(true), false);
             }
-        };
-        auto decode = [&](const std::string& s) -> Cube {
+        }
+        Cube decode(const std::string& s)
+        {
             // STATE output lists permit whitespace as well as explicit '*'.
             Cube values;
             bool inverted = false;
@@ -1172,22 +1264,20 @@ class SynthesisParser
             if (inverted)
                 fail("Missing complemented STATE output");
             return values;
-        };
-        auto defaults = decode(default_outputs), holds = decode(held_outputs);
-        for (const auto& hold : holds)
-            if (!hold.second)
-                fail("OUTPUT_HOLD requires uncomplemented output names");
-        std::map<std::string, std::map<std::string, ExprPtr>> output_coverage;
-        auto output_drive = [&](const std::string& state, const Cube& values, ExprPtr condition, ExprPtr guard) {
+        }
+        void output_drive(const std::string& state, const Cube& values, ExprPtr condition, ExprPtr guard)
+        {
             drive(values, guard);
             for (const auto& value : values) {
                 auto& coverage = output_coverage[state][value.first];
                 coverage       = coverage ? disjunction(coverage, condition) : condition;
             }
-        };
-        for (const auto& r : records) {
+        }
+        // Expands one transition or output equation.
+        void expand_record(const Record& r)
+        {
             if (r.op == "=" && r.function.empty())
-                continue;
+                return;
             if (!codes.count(r.name))
                 fail("Missing STATE encoding: " + r.name);
             auto active = predicates.at(r.name);
@@ -1202,7 +1292,7 @@ class SynthesisParser
                         }
                     }
                 output_drive(r.name, values, make_constant(true), active);
-                continue;
+                return;
             }
             if (r.function != "OUTF" && r.op != ":=")
                 fail("Unsupported STATE equation: " + r.name);
@@ -1272,55 +1362,75 @@ class SynthesisParser
             }
             // The global default belongs to transition equations. An output
             // equation's conditions say nothing about the next state.
-            if (r.function.empty() && !local_default && !default_branch.empty()) {
-                auto target = default_branch;
-                if (target == "HOLD_STATE")
-                    target = r.name;
-                else if (target == "NEXT_STATE") {
-                    auto it = std::find(transition_order.begin(), transition_order.end(), r.name);
-                    ++it;
-                    if (it == transition_order.end())
-                        it = transition_order.begin();
-                    target = *it;
+            if (r.function.empty() && !local_default && !default_branch.empty())
+                drive_default_branch(r, active, covered, branch_conditions);
+        }
+        void drive_default_branch(const Record& r, const ExprPtr& active, const ExprPtr& covered,
+                                  const std::vector<ExprPtr>& branch_conditions)
+        {
+            auto target = default_branch;
+            if (target == "HOLD_STATE")
+                target = r.name;
+            else if (target == "NEXT_STATE") {
+                auto it = std::find(transition_order.begin(), transition_order.end(), r.name);
+                ++it;
+                if (it == transition_order.end())
+                    it = transition_order.begin();
+                target = *it;
+            }
+            if (!codes.count(target))
+                fail("Unknown default STATE: " + target);
+            drive(codes.at(target), default_branch_term(active, covered, branch_conditions));
+        }
+        // DEFAULT_OUTPUT and OUTPUT_HOLD for the outputs a state leaves unset.
+        void apply_default_outputs()
+        {
+            for (const auto& name : transition_order) {
+                auto active = predicates.at(name);
+                for (const auto& value : defaults) {
+                    auto coverage = output_coverage[name][value.first];
+                    auto guard    = coverage ? conjunction(active, negate(coverage)) : active;
+                    drive(Cube{{value.first, value.second}}, guard);
                 }
-                if (!codes.count(target))
-                    fail("Unknown default STATE: " + target);
-                drive(codes.at(target), default_branch_term(active, covered, branch_conditions));
+                for (const auto& value : holds) {
+                    if (defaults.count(value.first))
+                        fail("OUTPUT_HOLD conflicts with DEFAULT_OUTPUT: " + value.first);
+                    auto coverage = output_coverage[name][value.first];
+                    auto guard    = coverage ? conjunction(active, negate(coverage)) : active;
+                    auto& p       = pin(value.first);
+                    auto function = resolve_function(p, "", "=");
+                    auto key      = value.first + "." + function;
+                    auto old      = assigned.find(key);
+                    auto old_care = old == assigned.end() ? make_constant(false) : design.equations[old->second].care;
+                    add(value.first, function, conjunction(guard, make_identifier(value.first)), make_constant(true),
+                        false);
+                    if (!options.conditional_default_off)
+                        design.equations[assigned.at(key)].care = disjunction(old_care, guard);
+                    if (!clock.empty() && (p.registered || p.latched) && state_clocked.insert(value.first).second)
+                        add(value.first, "C", expression(clock), make_constant(true), false);
+                }
             }
         }
-        for (const auto& name : transition_order) {
-            auto active = predicates.at(name);
-            for (const auto& value : defaults) {
-                auto coverage = output_coverage[name][value.first];
-                auto guard    = coverage ? conjunction(active, negate(coverage)) : active;
-                drive(Cube{{value.first, value.second}}, guard);
-            }
-            for (const auto& value : holds) {
-                if (defaults.count(value.first))
-                    fail("OUTPUT_HOLD conflicts with DEFAULT_OUTPUT: " + value.first);
-                auto coverage = output_coverage[name][value.first];
-                auto guard    = coverage ? conjunction(active, negate(coverage)) : active;
-                auto& p       = pin(value.first);
-                auto function = resolve_function(p, "", "=");
-                auto key      = value.first + "." + function;
-                auto old      = assigned.find(key);
-                auto old_care = old == assigned.end() ? make_constant(false) : design.equations[old->second].care;
-                add(value.first, function, conjunction(guard, make_identifier(value.first)), make_constant(true),
-                    false);
-                if (!options.conditional_default_off)
-                    design.equations[assigned.at(key)].care = disjunction(old_care, guard);
-                if (!clock.empty() && (p.registered || p.latched) && state_clocked.insert(value.first).second)
-                    add(value.first, "C", expression(clock), make_constant(true), false);
-            }
-        }
-        for (const auto& earlier : earlier_outputs) {
-            auto& e          = design.equations.at(assigned.at(earlier.first));
-            e.expression     = disjunction(earlier.second, e.expression);
-            e.source_clauses = {e.expression};
-        }
-        if (!startup_outputs.empty()) {
+        void apply_startup_outputs()
+        {
             Cube initial;
             std::vector<std::pair<ExprPtr, Cube>> asynchronous;
+            parse_startup_outputs(initial, asynchronous);
+            if (options.dos_compatibility)
+                design.diagnostics.push_back("START_UP.OUTF ignored to reproduce original DOS initialization");
+            else {
+                for (const auto& value : initial)
+                    if (pin(value.first).registered && assigned.count(value.first + ".REG"))
+                        design.requested_power_up.emplace(value.first, value.second);
+                for (const auto& value : initial)
+                    if (!design.requested_power_up.count(value.first))
+                        prove_combinatorial_startup(value);
+            }
+            if (!options.dos_compatibility)
+                apply_conditional_startup(asynchronous);
+        }
+        void parse_startup_outputs(Cube& initial, std::vector<std::pair<ExprPtr, Cube>>& asynchronous)
+        {
             if (startup_outputs.find("->") == std::string::npos)
                 initial = decode(startup_outputs);
             else {
@@ -1352,82 +1462,74 @@ class SynthesisParser
                     }
                 }
             }
-            if (options.dos_compatibility)
-                design.diagnostics.push_back("START_UP.OUTF ignored to reproduce original DOS initialization");
-            else {
-                for (const auto& value : initial)
-                    if (pin(value.first).registered && assigned.count(value.first + ".REG"))
-                        design.requested_power_up.emplace(value.first, value.second);
-                for (const auto& value : initial)
-                    if (!design.requested_power_up.count(value.first)) {
-                        if (!assigned.count(value.first + ".COM"))
-                            fail("Corrected START_UP.OUTF requires storage or a combinatorial startup proof: " +
-                                 value.first);
-                        // A COM output has no independent initialization bit.
-                        // Accept the requirement only when its actual equation
-                        // is fixed to that value at register power-up, for every
-                        // possible input value. Lock the observed register phases
-                        // so optimizer choices cannot invalidate this proof.
-                        std::map<std::string, bool> phases;
-                        std::set<std::string> visiting;
-                        std::function<ExprPtr(const ExprPtr&)> initial_expression;
-                        initial_expression = [&](const ExprPtr& e) -> ExprPtr {
-                            if (e->kind == ExprKind::Constant)
-                                return e;
-                            if (e->kind == ExprKind::Identifier) {
-                                auto stored = assigned.find(e->name + ".REG");
-                                if (stored != assigned.end()) {
-                                    auto requested   = design.requested_power_up.find(e->name);
-                                    const bool phase = requested == design.requested_power_up.end()
-                                                           ? design.equations[stored->second].inverted
-                                                           : requested->second;
-                                    phases[e->name]  = phase;
-                                    return make_constant(phase);
-                                }
-                                auto combinatorial = assigned.find(e->name + ".COM");
-                                if (combinatorial == assigned.end())
-                                    return e;
-                                if (!visiting.insert(e->name).second)
-                                    fail("Combinatorial cycle in START_UP.OUTF: " + e->name);
-                                const auto& equation = design.equations[combinatorial->second];
-                                if (equation.care &&
-                                    !sum_of_products(negate(initial_expression(equation.care))).empty())
-                                    fail("START_UP.OUTF depends on unspecified combinatorial values: " + e->name);
-                                auto result = initial_expression(equation.expression);
-                                if (equation.inverted)
-                                    result = negate(result);
-                                visiting.erase(e->name);
-                                return result;
-                            }
-                            if (e->kind == ExprKind::Not)
-                                return negate(initial_expression(e->left));
-                            return make_binary(e->kind, initial_expression(e->left), initial_expression(e->right));
-                        };
-                        auto actual = initial_expression(make_identifier(value.first));
-                        if (!sum_of_products(value.second ? negate(actual) : actual).empty())
-                            fail("Combinatorial START_UP.OUTF is not guaranteed by the startup state: " + value.first);
-                        design.requested_power_up.insert(phases.begin(), phases.end());
-                    }
-            }
-            if (!options.dos_compatibility)
-                for (const auto& branch : asynchronous)
-                    for (const auto& value : branch.second) {
-                        auto primary = assigned.find(value.first + ".REG");
-                        if (!pin(value.first).registered || primary == assigned.end())
-                            fail("Conditional START_UP.OUTF requires registered output: " + value.first);
-                        // Legacy asynchronous controls act before the output XOR.
-                        // Constrain its phase even without an explicit POWER_UP
-                        // branch, so later polarity selection cannot exchange the
-                        // requested logical reset/preset values.
-                        auto phase =
-                            design.requested_power_up.emplace(value.first, design.equations[primary->second].inverted)
-                                .first->second;
-                        add(value.first, value.second == phase ? "RE" : "PR", branch.first, make_constant(true), false);
-                    }
         }
-        design.simulation_symbols.insert(predicates.begin(), predicates.end());
-        design.simulation_symbols.insert(conditions.begin(), conditions.end());
-    }
+        void prove_combinatorial_startup(const Cube::value_type& value)
+        {
+            if (!assigned.count(value.first + ".COM"))
+                fail("Corrected START_UP.OUTF requires storage or a combinatorial startup proof: " + value.first);
+            // A COM output has no independent initialization bit.
+            // Accept the requirement only when its actual equation
+            // is fixed to that value at register power-up, for every
+            // possible input value. Lock the observed register phases
+            // so optimizer choices cannot invalidate this proof.
+            std::map<std::string, bool> phases;
+            std::set<std::string> visiting;
+            std::function<ExprPtr(const ExprPtr&)> initial_expression;
+            initial_expression = [&](const ExprPtr& e) -> ExprPtr {
+                if (e->kind == ExprKind::Constant)
+                    return e;
+                if (e->kind == ExprKind::Identifier) {
+                    auto stored = assigned.find(e->name + ".REG");
+                    if (stored != assigned.end()) {
+                        auto requested   = design.requested_power_up.find(e->name);
+                        const bool phase = requested == design.requested_power_up.end()
+                                               ? design.equations[stored->second].inverted
+                                               : requested->second;
+                        phases[e->name]  = phase;
+                        return make_constant(phase);
+                    }
+                    auto combinatorial = assigned.find(e->name + ".COM");
+                    if (combinatorial == assigned.end())
+                        return e;
+                    if (!visiting.insert(e->name).second)
+                        fail("Combinatorial cycle in START_UP.OUTF: " + e->name);
+                    const auto& equation = design.equations[combinatorial->second];
+                    if (equation.care && !sum_of_products(negate(initial_expression(equation.care))).empty())
+                        fail("START_UP.OUTF depends on unspecified combinatorial values: " + e->name);
+                    auto result = initial_expression(equation.expression);
+                    if (equation.inverted)
+                        result = negate(result);
+                    visiting.erase(e->name);
+                    return result;
+                }
+                if (e->kind == ExprKind::Not)
+                    return negate(initial_expression(e->left));
+                return make_binary(e->kind, initial_expression(e->left), initial_expression(e->right));
+            };
+            auto actual = initial_expression(make_identifier(value.first));
+            if (!sum_of_products(value.second ? negate(actual) : actual).empty())
+                fail("Combinatorial START_UP.OUTF is not guaranteed by the startup state: " + value.first);
+            design.requested_power_up.insert(phases.begin(), phases.end());
+        }
+        void apply_conditional_startup(const std::vector<std::pair<ExprPtr, Cube>>& asynchronous)
+        {
+            for (const auto& branch : asynchronous)
+                for (const auto& value : branch.second) {
+                    auto primary = assigned.find(value.first + ".REG");
+                    if (!pin(value.first).registered || primary == assigned.end())
+                        fail("Conditional START_UP.OUTF requires registered output: " + value.first);
+                    // Legacy asynchronous controls act before the output XOR.
+                    // Constrain its phase even without an explicit POWER_UP
+                    // branch, so later polarity selection cannot exchange the
+                    // requested logical reset/preset values.
+                    auto phase =
+                        design.requested_power_up.emplace(value.first, design.equations[primary->second].inverted)
+                            .first->second;
+                    add(value.first, value.second == phase ? "RE" : "PR", branch.first, make_constant(true), false);
+                }
+        }
+    };
+    void state_segment() { StateSegment(*this).run(); }
 
    public:
     SynthesisParser(Design& d, FrontendOptions o, std::map<std::string, std::vector<std::string>> g)
