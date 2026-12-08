@@ -467,6 +467,58 @@ struct ModernProducts
         capacity[cell]                  = 4;
         validate();
     }
+    int amount(int g) const { return capacity[g] + int(groups[g].coupled); }
+    void transfer(int g, int c)
+    {
+        groups[g].main = c;
+        if (groups[g].coupled)
+            groups[g].aux = c;
+    }
+    // Swap two owners to make room for an additional withdrawal.
+    bool swap_room(std::array<int, 16>& left, int c, int needed, int excluded)
+    {
+        for (int g : candidates(c)) {
+            const int other = groups[g].main;
+            if (other < 0 || other == c || g == excluded)
+                continue;
+            for (int h : candidates(other)) {
+                if (h == g || h == excluded || groups[h].main != c)
+                    continue;
+                const int a = amount(g), b = amount(h);
+                if (left[c] + b - a + needed <= 0 && left[other] - b + a <= 0) {
+                    left[c] += b - a;
+                    left[other] += a - b;
+                    transfer(g, c);
+                    transfer(h, other);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    // Replace a separately held auxiliary with an earlier main group,
+    // subtracting its capacity from the donor.
+    bool replace_aux(std::array<int, 16>& left, int c, int incoming)
+    {
+        for (int g : candidates(c))
+            if (g < c && g < incoming && groups[g].main != c) {
+                if (groups[g].main < 0) {
+                    groups[g].main = c;
+                    left[c] -= capacity[g];
+                    return true;
+                }
+                const int other = groups[g].main, units = amount(g);
+                if (left[other] + units <= 0) {
+                    left[other] -= units;
+                    if (groups[g].coupled)
+                        clear_aux(groups[g]);
+                    groups[g].main = c;
+                    left[c] -= capacity[g];
+                    return true;
+                }
+            }
+        return false;
+    }
     // Rebuild ownership in physical-cell order after allocation failure.
     // Retain successful rearrangements during candidate discovery; removing
     // the trial cell does not undo them.
@@ -478,183 +530,9 @@ struct ModernProducts
         for (int c = 0; c < 16; ++c)
             if (xor_demand[c])
                 groups[c].aux = c;
-        const auto amount   = [&](int g) { return capacity[g] + int(groups[g].coupled); };
-        const auto transfer = [&](int g, int c) {
-            groups[g].main = c;
-            if (groups[g].coupled)
-                groups[g].aux = c;
-        };
-        // Swap two owners to make room for an additional withdrawal.
-        const auto swap_room = [&](int c, int needed, int excluded) {
-            for (int g : candidates(c)) {
-                const int other = groups[g].main;
-                if (other < 0 || other == c || g == excluded)
-                    continue;
-                for (int h : candidates(other)) {
-                    if (h == g || h == excluded || groups[h].main != c)
-                        continue;
-                    const int a = amount(g), b = amount(h);
-                    if (left[c] + b - a + needed <= 0 && left[other] - b + a <= 0) {
-                        left[c] += b - a;
-                        left[other] += a - b;
-                        transfer(g, c);
-                        transfer(h, other);
-                        return true;
-                    }
-                }
-            }
-            return false;
-        };
-        // Replace a separately held auxiliary with an earlier main group,
-        // subtracting its capacity from the donor.
-        const auto replace_aux = [&](int c, int incoming) {
-            for (int g : candidates(c))
-                if (g < c && g < incoming && groups[g].main != c) {
-                    if (groups[g].main < 0) {
-                        groups[g].main = c;
-                        left[c] -= capacity[g];
-                        return true;
-                    }
-                    const int other = groups[g].main, units = amount(g);
-                    if (left[other] + units <= 0) {
-                        left[other] -= units;
-                        if (groups[g].coupled)
-                            clear_aux(groups[g]);
-                        groups[g].main = c;
-                        left[c] -= capacity[g];
-                        return true;
-                    }
-                }
-            return false;
-        };
         for (int c = 0; c < 16; ++c)
-            if (demand[c] > 0 || xor_demand[c] > 0) {
-                if (demand[c] <= 1 && groups[c].aux < 0) {
-                    groups[c].aux  = c;
-                    groups[c].data = true;
-                    --left[c];
-                    saved[c] = groups[c];
-                    continue;
-                }
-                const auto list = candidates(c);
-                for (int g : list) {
-                    auto& r = groups[g];
-                    if (r.main < 0) {
-                        r.main = c;
-                        left[c] -= capacity[g];
-                    }
-                    if (r.aux < 0) {
-                        if (g == c) {
-                            r.aux     = c;
-                            r.data    = true;
-                            r.coupled = false;
-                            --left[c];
-                        }
-                        if (r.main == c) {
-                            if (r.aux < 0)
-                                --left[c];
-                            r.aux  = c;
-                            r.data = r.coupled = true;
-                        }
-                    }
-                    saved[g] = r;
-                }
-                bool placed = false;
-                for (std::size_t start = 0; start < list.size(); ++start) {
-                    for (std::size_t n = start; n < list.size(); ++n) {
-                        const int g = list[n], other = groups[g].main;
-                        if (other == c)
-                            continue;
-                        if (other < 0)
-                            fail("unowned group during allocator rebuilding");
-                        auto& r       = groups[g];
-                        int units     = capacity[g];
-                        bool move_aux = false;
-                        if (other == g && xor_demand[other] == 0) {
-                            if (demand[other] > 1) {
-                                ++units;
-                                move_aux = true;
-                            } else {
-                                r.data    = true;
-                                r.coupled = false;
-                            }
-                        } else if (r.aux >= 0 && r.data && r.coupled) {
-                            ++units;
-                            move_aux = true;
-                        }
-                        if (left[other] + units <= 0 || swap_room(other, units, g)) {
-                            left[other] += units;
-                            left[c] -= units;
-                            r.main = c;
-                            if (move_aux) {
-                                r.aux  = c;
-                                r.data = r.coupled = true;
-                            }
-                        } else {
-                            if (r.aux == other && r.data && !r.coupled && r.main == other)
-                                r.coupled = true;
-                            if (g == c && xor_demand[c] == 0 && left[other] + 1 <= 0 && r.data && r.coupled &&
-                                demand[c] <= 1) {
-                                ++left[other];
-                                --left[c];
-                                r.aux     = c;
-                                r.data    = true;
-                                r.coupled = false;
-                            }
-                        }
-                    }
-                    if (left[c] > 0 && left[c] <= 1)
-                        for (int g : list) {
-                            auto& r = groups[g];
-                            if (r.aux != c && r.aux >= 0 && r.data && !r.coupled && replace_aux(r.aux, c)) {
-                                --left[c];
-                                r.aux  = c;
-                                r.data = r.coupled = true;
-                            }
-                        }
-                    if (left[c] > 0) {
-                        for (int g : list)
-                            groups[g] = saved[g];
-                        for (int earlier = 0; earlier <= c; ++earlier)
-                            left[earlier] = remaining(earlier).first;
-                        continue;
-                    }
-                    // Prefer the larger exchanged group when both owners fit.
-                    bool improved = false;
-                    for (int g : list) {
-                        const int other = groups[g].main;
-                        if (other < 0 || other == c)
-                            continue;
-                        for (int h : candidates(other))
-                            if (h != g && groups[h].main == c) {
-                                const int a = amount(g), b = amount(h);
-                                if (left[c] + b <= a && left[other] - b + a <= 0 && b < a) {
-                                    left[c] += b - a;
-                                    left[other] += a - b;
-                                    transfer(g, c);
-                                    transfer(h, other);
-                                    improved = true;
-                                    break;
-                                }
-                            }
-                        if (improved)
-                            break;
-                    }
-                    for (int g : list)
-                        saved[g] = groups[g];
-                    for (int g : list)
-                        if (g > c && (demand[g] > 0 || xor_demand[g] > 0) && demand[g] <= 1 && groups[g].aux == c &&
-                            groups[g].data && groups[g].coupled && left[c] + 1 <= 0) {
-                            ++left[c];
-                            clear_aux(groups[g]);
-                            clear_aux(saved[g]);
-                        }
-                    placed = true;
-                    break;
-                }
-                if (!placed)
-                    return false;
-            }
+            if ((demand[c] > 0 || xor_demand[c] > 0) && !rebuild_owner(left, c))
+                return false;
         for (int c = 0; c < 16; ++c)
             if (demand[c] > 0 || xor_demand[c] > 0)
                 commit(c);
@@ -665,6 +543,146 @@ struct ModernProducts
                     return false;
             }
         return true;
+    }
+    // Place one owner during rebuild(): a cell with at most one term takes
+    // its own auxiliary; any other cell takes the free groups it can reach
+    // and then withdraws groups from the owners before it.
+    bool rebuild_owner(std::array<int, 16>& left, int c)
+    {
+        if (demand[c] <= 1 && groups[c].aux < 0) {
+            groups[c].aux  = c;
+            groups[c].data = true;
+            --left[c];
+            saved[c] = groups[c];
+            return true;
+        }
+        const auto list = candidates(c);
+        for (int g : list) {
+            auto& r = groups[g];
+            if (r.main < 0) {
+                r.main = c;
+                left[c] -= capacity[g];
+            }
+            if (r.aux < 0) {
+                if (g == c) {
+                    r.aux     = c;
+                    r.data    = true;
+                    r.coupled = false;
+                    --left[c];
+                }
+                if (r.main == c) {
+                    if (r.aux < 0)
+                        --left[c];
+                    r.aux  = c;
+                    r.data = r.coupled = true;
+                }
+            }
+            saved[g] = r;
+        }
+        for (std::size_t start = 0; start < list.size(); ++start)
+            if (withdraw_groups(left, c, list, start))
+                return true;
+        return false;
+    }
+    bool withdraw_groups(std::array<int, 16>& left, int c, const std::vector<int>& list, std::size_t start)
+    {
+        take_groups(left, c, list, start);
+        if (left[c] > 0 && left[c] <= 1)
+            for (int g : list) {
+                auto& r = groups[g];
+                if (r.aux != c && r.aux >= 0 && r.data && !r.coupled && replace_aux(left, r.aux, c)) {
+                    --left[c];
+                    r.aux  = c;
+                    r.data = r.coupled = true;
+                }
+            }
+        if (left[c] > 0) {
+            for (int g : list)
+                groups[g] = saved[g];
+            for (int earlier = 0; earlier <= c; ++earlier)
+                left[earlier] = remaining(earlier).first;
+            return false;
+        }
+        prefer_larger_exchange(left, c, list);
+        for (int g : list)
+            saved[g] = groups[g];
+        for (int g : list)
+            if (g > c && (demand[g] > 0 || xor_demand[g] > 0) && demand[g] <= 1 && groups[g].aux == c &&
+                groups[g].data && groups[g].coupled && left[c] + 1 <= 0) {
+                ++left[c];
+                clear_aux(groups[g]);
+                clear_aux(saved[g]);
+            }
+        return true;
+    }
+    void take_groups(std::array<int, 16>& left, int c, const std::vector<int>& list, std::size_t start)
+    {
+        for (std::size_t n = start; n < list.size(); ++n) {
+            const int g = list[n], other = groups[g].main;
+            if (other == c)
+                continue;
+            if (other < 0)
+                fail("unowned group during allocator rebuilding");
+            auto& r       = groups[g];
+            int units     = capacity[g];
+            bool move_aux = false;
+            if (other == g && xor_demand[other] == 0) {
+                if (demand[other] > 1) {
+                    ++units;
+                    move_aux = true;
+                } else {
+                    r.data    = true;
+                    r.coupled = false;
+                }
+            } else if (r.aux >= 0 && r.data && r.coupled) {
+                ++units;
+                move_aux = true;
+            }
+            if (left[other] + units <= 0 || swap_room(left, other, units, g)) {
+                left[other] += units;
+                left[c] -= units;
+                r.main = c;
+                if (move_aux) {
+                    r.aux  = c;
+                    r.data = r.coupled = true;
+                }
+            } else {
+                if (r.aux == other && r.data && !r.coupled && r.main == other)
+                    r.coupled = true;
+                if (g == c && xor_demand[c] == 0 && left[other] + 1 <= 0 && r.data && r.coupled &&
+                    demand[c] <= 1) {
+                    ++left[other];
+                    --left[c];
+                    r.aux     = c;
+                    r.data    = true;
+                    r.coupled = false;
+                }
+            }
+        }
+    }
+    // Prefer the larger exchanged group when both owners fit.
+    void prefer_larger_exchange(std::array<int, 16>& left, int c, const std::vector<int>& list)
+    {
+        bool improved = false;
+        for (int g : list) {
+            const int other = groups[g].main;
+            if (other < 0 || other == c)
+                continue;
+            for (int h : candidates(other))
+                if (h != g && groups[h].main == c) {
+                    const int a = amount(g), b = amount(h);
+                    if (left[c] + b <= a && left[other] - b + a <= 0 && b < a) {
+                        left[c] += b - a;
+                        left[other] += a - b;
+                        transfer(g, c);
+                        transfer(h, other);
+                        improved = true;
+                        break;
+                    }
+                }
+            if (improved)
+                break;
+        }
     }
     bool allocate(int cell, int terms, bool split, bool asynchronous)
     {
