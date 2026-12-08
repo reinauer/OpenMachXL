@@ -1,3 +1,4 @@
+#include "binary_stdio.hpp"
 #include "jedec.hpp"
 #include "device_mach111.hpp"
 #include <fstream>
@@ -12,6 +13,7 @@ static std::vector<std::uint8_t> read_bits(const char* path) {
 }
 
 int main(int argc, char** argv) {
+    machxl::use_binary_stdio();
     if (argc != 5) return 2;
     try {
         machxl::FuseImage image;

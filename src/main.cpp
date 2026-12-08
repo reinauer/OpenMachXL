@@ -1,3 +1,4 @@
+#include "binary_stdio.hpp"
 #include "device_family.hpp"
 #include "fitter.hpp"
 #include "fitter_family.hpp"
@@ -25,10 +26,6 @@
 #include <iterator>
 #include <map>
 #include <sstream>
-#ifdef _WIN32
-#include <fcntl.h>
-#include <io.h>
-#endif
 
 namespace {
 std::string read_file(const std::string& path)
@@ -194,12 +191,7 @@ int run_machfitr(const std::vector<std::string>& args)
 
 int main(int argc, char** argv)
 {
-#ifdef _WIN32
-    // Reports and JEDEC data carry their own line endings; text mode would
-    // turn each \r\n into \r\r\n.
-    _setmode(_fileno(stdout), _O_BINARY);
-    _setmode(_fileno(stderr), _O_BINARY);
-#endif
+    machxl::use_binary_stdio();
     // Installed or linked as machfitr, the program takes MACHFITR's
     // command line; --machfitr selects the same mode explicitly.
     auto program = lower_case(std::filesystem::path(argv[0]).stem().string());

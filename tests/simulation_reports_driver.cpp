@@ -1,3 +1,4 @@
+#include "binary_stdio.hpp"
 #include "simulator.hpp"
 #include "simulation_reports.hpp"
 #include "synthesis.hpp"
@@ -10,6 +11,7 @@
 #include <filesystem>
 
 int main(int argc,char** argv) {
+    machxl::use_binary_stdio();
     try {
         if(argc<3)throw std::invalid_argument("expected simulation inputs and HST/TRF");
         const std::string report=argv[--argc];
