@@ -802,36 +802,95 @@ std::vector<int> complete_modern_output_muxes(const MachDeviceLayout& d, const s
 {
     return complete_output_muxes(used, d.die == "MACH355" ? 16 : 8, d.output_switch_wraps);
 }
-ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<Mach111PlaceSignal>& signals,
-                                  Mach111PlaceOptions options, const ModernPlacementCallback& route_callback,
-                                  const ModernPlacementFailureCallback& failure_callback)
+namespace {
+// One placement attempt of place_mach_modern: the placement being built,
+// the pins and cells it occupies, the product allocators of the blocks and
+// the output candidate search, whose callbacks the stages below install.
+struct ModernPlacer
 {
-    if (!options.iteration) {
-        PartitionIterationState iteration(options.iterate_partition);
-        options.iteration = &iteration;
-        for (;;) {
-            FittingIterationCounters counters(d.blocks, options.iterate_partition);
-            const auto previous = iteration.completed;
-            try {
-                return place_mach_modern(d, signals, options, route_callback, failure_callback);
-            } catch (const PhysicalPlacementFailure&) {
-                if (!iteration.remaining || iteration.completed == previous)
-                    throw;
-            } catch (const RepartitionRequested&) {
-                if (!iteration.remaining || iteration.completed == previous)
-                    throw PhysicalPlacementFailure("z7502: physical fitting unsuccessful after partition retries");
-            }
-        }
+    ModernPlacer(const MachDeviceLayout& d, const std::vector<Mach111PlaceSignal>& signals,
+                 const Mach111PlaceOptions& options, const ModernPlacementCallback& route_callback,
+                 const ModernPlacementFailureCallback& failure_callback)
+        : d(d),
+          signals(signals),
+          options(options),
+          route_callback(route_callback),
+          failure_callback(failure_callback),
+          ios(d.die == "MACH355" ? 16 : 8)
+    {
     }
-    const unsigned ios = d.die == "MACH355" ? 16 : 8;
+    const MachDeviceLayout& d;
+    const std::vector<Mach111PlaceSignal>& signals;
+    const Mach111PlaceOptions& options;
+    const ModernPlacementCallback& route_callback;
+    const ModernPlacementFailureCallback& failure_callback;
+    const unsigned ios;
+    ModernPlacement r;
+    std::vector<int> input_blocks;
+    std::vector<bool> occupied_pins, reserved_cells, placed;
+    std::vector<FitterOrderKey> keys;
+    std::vector<std::size_t> outputs, clocks, cluster_signals;
+    std::set<std::size_t> paired_inputs;
+    std::vector<Mach111PartitionCluster> clusters;
+    std::vector<std::pair<std::size_t, std::size_t>> pad_registers;
+    std::vector<std::size_t> cluster_order;
+    std::vector<bool> converted_clocks;
+    std::vector<ModernProducts> products;
+    std::vector<unsigned> output_block;
+    std::vector<std::size_t> global_outputs;
+    std::vector<OutputSearchCallbacks> operations;
+    // The input-register pads of one complete() call: their order, the
+    // register behind each, the pins chosen and the remaining candidates.
+    std::vector<std::size_t> pair_order;
+    std::vector<int> pair_register, assigned;
+    std::vector<std::vector<unsigned>> pair_lists;
+    std::vector<unsigned> pair_cursor;
+    std::vector<bool> pair_occupied;
+
+    int io_for_pin(unsigned pin) const
+    {
+        auto at = std::find(d.io_pins.begin(), d.io_pins.end(), pin);
+        return at == d.io_pins.end() ? -1 : int(at - d.io_pins.begin());
+    }
+    bool clock_pin(unsigned pin) const
+    {
+        return std::find(d.clock_pins.begin(), d.clock_pins.end(), pin) != d.clock_pins.end();
+    }
+    bool data_pin(unsigned pin) const
+    {
+        return io_for_pin(pin) >= 0 ||
+               std::find(d.dedicated_pins.begin(), d.dedicated_pins.end(), pin) != d.dedicated_pins.end();
+    }
+    ModernPlacement run();
+    void collect_clusters();
+    void add_register_cluster(std::size_t i);
+    void add_output_cluster(std::size_t i);
+    void partition();
+    void assign_clock_pins();
+    void count_fanouts();
+    void import_signals();
+    void index_outputs();
+    bool assign_outputs(unsigned b);
+    bool asynchronous(std::size_t i) const;
+    void install_search_operations();
+    PlacementRouteFeedback complete(const std::vector<bool>& can_move);
+    bool fill_pairs(std::size_t start);
+    PlacementRouteFeedback input_mux_retry(const ModernPlacement& trial, const std::vector<bool>& movable) const;
+    int congested_group_owner(const ModernPlacement& trial, const std::vector<bool>& movable, unsigned b) const;
+    int releasing_owner(const ModernPlacement& trial, const std::vector<bool>& movable, unsigned b,
+                        int selected) const;
+    PlacementRouteFeedback finish(const std::vector<bool>& can_move);
+};
+
+ModernPlacement ModernPlacer::run()
+{
     if ((d.die != "MACH355" && d.die != "MACH435" && d.die != "MACH445" && d.die != "MACH446" && d.die != "MACH465") ||
         d.cells != 16 || d.io_pins.size() != d.blocks * ios)
         fail("modern output-multiplexer geometry required");
-    ModernPlacement r;
     r.cells.assign(signals.size(), -1);
     r.pins.assign(signals.size(), -1);
     r.input_registers.assign(signals.size(), -1);
-    std::vector<int> input_blocks(signals.size(), -1);
+    input_blocks.assign(signals.size(), -1);
     r.output_order.resize(d.blocks);
     r.product_group_owner.assign(d.blocks * d.cells, -1);
     r.output_muxes.assign(d.io_pins.size(), -1);
@@ -839,29 +898,46 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
     r.product_aux_data.assign(d.blocks * d.cells, false);
     r.asynchronous_cells.assign(d.blocks * d.cells, false);
     r.product_clock_cells.assign(d.blocks * d.cells, false);
-    auto io_for_pin = [&](unsigned pin) {
-        auto at = std::find(d.io_pins.begin(), d.io_pins.end(), pin);
-        return at == d.io_pins.end() ? -1 : int(at - d.io_pins.begin());
-    };
-    auto clock_pin = [&](unsigned pin) {
-        return std::find(d.clock_pins.begin(), d.clock_pins.end(), pin) != d.clock_pins.end();
-    };
-    auto data_pin = [&](unsigned pin) {
-        return io_for_pin(pin) >= 0 ||
-               std::find(d.dedicated_pins.begin(), d.dedicated_pins.end(), pin) != d.dedicated_pins.end();
-    };
-    std::vector<bool> occupied_pins(d.pins + 1), reserved_cells(d.blocks * d.cells), placed(d.blocks * d.cells);
-    std::vector<FitterOrderKey> keys;
-    std::vector<std::size_t> outputs, clocks, cluster_signals;
-    std::set<std::size_t> paired_inputs;
+    occupied_pins.assign(d.pins + 1, false);
+    reserved_cells.assign(d.blocks * d.cells, false);
+    placed.assign(d.blocks * d.cells, false);
+    collect_clusters();
+    if (outputs.empty())
+        fail("no output macrocells");
+    partition();
+    assign_clock_pins();
+    count_fanouts();
+    import_signals();
+    index_outputs();
+    install_search_operations();
+    if (options.collect_report_visits) {
+        auto extra = options.report_extra_records;
+        for (auto& key : extra) {
+            std::set<unsigned> destinations;
+            for (std::size_t i = 0; i < signals.size(); ++i)
+                if (signals[i].output && std::find(signals[i].fanins.begin(), signals[i].fanins.end(),
+                                                   std::uint16_t(key.serial)) != signals[i].fanins.end())
+                    destinations.insert(unsigned(r.cells[i]) / d.cells);
+            key.fanout_count = std::int16_t(destinations.size());
+        }
+        r.reverse_visit_costs = placement_reverse_visit_costs(keys, extra, r.output_order);
+        begin_fitting_logical_walk(unsigned(keys.size() + extra.size()));
+    }
+    if (!search_output_candidates(r.output_order, global_outputs, operations,
+                                  [this](const std::vector<bool>& can_move) { return finish(can_move); },
+                                  r.reverse_visit_costs))
+        throw PhysicalPlacementFailure("MACH3/4 placement: node/input-source placement retry exhausted");
+    return std::move(r);
+}
+
+void ModernPlacer::collect_clusters()
+{
     for (const auto& s : signals)
         if (s.input_register) {
             if (s.paired_input < 0 || unsigned(s.paired_input) >= signals.size())
                 fail("invalid IPAIR input index");
             paired_inputs.insert(std::size_t(s.paired_input));
         }
-    std::vector<Mach111PartitionCluster> clusters;
-    std::vector<std::pair<std::size_t, std::size_t>> pad_registers;
     for (std::size_t i = 0; i < signals.size(); ++i) {
         const auto& s = signals[i];
         keys.push_back(s.order);
@@ -875,39 +951,7 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
                 keys[i].block = std::int16_t(io_for_pin(pin) / int(ios));
         }
         if (s.input_register) {
-            if (ios == 16)
-                fail("MACH355 input pairs use the ordinary macrocell path");
-            const auto& input = signals[std::size_t(s.paired_input)];
-            keys[i].fixed_pin = input.order.fixed_pin;
-            // An output pad already has a cluster. Its input register sits
-            // behind the same pin and follows that cluster's block.
-            if (input.output) {
-                pad_registers.emplace_back(std::size_t(s.paired_input), i);
-                continue;
-            }
-            Mach111PartitionCluster c;
-            c.order.signal_id = std::uint16_t(input.order.serial);
-            c.output          = true;
-            c.product_groups  = 0;
-            c.macrocell       = false;
-            c.data_terms      = 0;
-            c.global_clock    = s.global_clock;
-            c.clock_positive  = s.clock_positive;
-            c.clock_fanin     = s.clock_fanin;
-            if (input.order.fixed_pin >= 0) {
-                const auto io = io_for_pin(unsigned(input.order.fixed_pin) + 1);
-                if (io < 0)
-                    fail("input register requires an IO pin");
-                c.fixed_block = io / int(ios);
-            }
-            for (int constrained : {int(s.order.block), int(input.order.block)})
-                if (constrained >= 0) {
-                    if (unsigned(constrained) >= d.blocks || (c.fixed_block >= 0 && c.fixed_block != constrained))
-                        fail("conflicting IPAIR block");
-                    c.fixed_block = constrained;
-                }
-            clusters.push_back(c);
-            cluster_signals.push_back(i);
+            add_register_cluster(i);
             continue;
         }
         if (!s.output) {
@@ -915,83 +959,129 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
                 clocks.push_back(i);
             continue;
         }
-        if (s.order.product_terms < 0 || s.order.product_terms > 20)
-            fail("product count exceeds physical steering capacity: " + s.name);
-        outputs.push_back(i);
-        cluster_signals.push_back(i);
-        // Resource rank uses separate data and XOR capacity tables. A single
-        // ordinary term has zero weight; two through five terms have weight one.
-        // This differs from rounding the term count up to four-term groups.
-        static constexpr unsigned rank_groups[21] = {0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
-        static constexpr unsigned xor_groups[20]  = {0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
-        if (s.xor_product && s.order.product_terms > 19)
-            fail("z5517: separate XOR product exceeds steering capacity: " + s.name);
-        static constexpr unsigned async_groups[19]     = {0, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
-        static constexpr unsigned async_xor_groups[18] = {0, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
-        const bool forced_async                        = s.force_async || s.local_clock;
-        if (forced_async && s.order.product_terms > (s.xor_product ? 17 : 18))
-            fail("asynchronous product count exceeds physical steering capacity");
-        const unsigned terms    = unsigned(s.order.product_terms);
-        const unsigned resource = forced_async    ? (s.xor_product ? async_xor_groups[terms] : async_groups[terms])
-                                  : s.xor_product ? xor_groups[terms]
-                                                  : rank_groups[terms];
-        Mach111PartitionCluster cluster;
-        cluster.order.signal_id = std::uint16_t(s.order.serial);
-        cluster.fanins          = s.fanins;
-        cluster.reset           = s.reset;
-        cluster.output          = !s.buried;
-        cluster.product_groups  = resource;
-        cluster.oe_product      = s.oe_product;
-        cluster.preset          = s.preset;
-        clusters.push_back(cluster);
-        auto& c = clusters.back();
-        if (terms <= (s.xor_product ? 17u : 18u))
-            c.asynchronous_product_groups = s.xor_product ? async_xor_groups[terms] : async_groups[terms];
-        c.data_terms                  = std::max(1u, unsigned(s.order.product_terms));
-        c.global_reset                = s.global_reset;
-        c.global_preset               = s.global_preset;
-        c.global_clock                = s.global_clock;
-        c.clock_positive              = s.clock_positive;
-        c.clock_fanin                 = s.clock_fanin;
-        c.local_clock                 = s.local_clock;
-        c.allow_global_product_clocks = options.allow_global_product_clocks;
-        c.force_async                 = s.force_async;
-        c.force_sync                  = s.force_sync;
-        c.clocked_storage             = s.clocked_storage;
-        // Mark compatible partial groups before seeding fixed clusters.
-        if (terms == 2 || terms == 6 || (terms == 7 && s.xor_product))
-            c.sync_product_flags = 0x100;
-        if (!s.xor_product && terms == 1)
-            c.async_product_flags = 1;
-        if (terms == 4 || terms == 9 || terms == 14)
-            c.async_product_flags = 0x101;
-        if (terms == 5 || terms == 10 || terms == 15)
-            c.async_product_flags = s.xor_product ? 0x1000 : 0x101;
-        if (r.pins[i] >= 0) {
-            const int io = io_for_pin(unsigned(r.pins[i]));
-            if (io < 0 || s.buried)
-                fail("invalid output pin: " + s.name);
-            c.fixed_block = io / int(ios);
-        }
-        if (s.fixed_cell >= 0) {
-            if ((!s.buried && !s.paired_output) || unsigned(s.fixed_cell) >= d.blocks * d.cells ||
-                reserved_cells[unsigned(s.fixed_cell)])
-                fail("invalid fixed node: " + s.name);
-            reserved_cells[unsigned(s.fixed_cell)] = true;
-            // A fixed pin already chose the block. Taking the node's block
-            // instead would move the pin to the same index in that block.
-            if (c.fixed_block >= 0 && c.fixed_block != s.fixed_cell / int(d.cells))
-                fail("conflicting fixed pin and node: " + s.name);
-            c.fixed_block = s.fixed_cell / int(d.cells);
-        }
-        if (s.order.block >= 0) {
-            if (unsigned(s.order.block) >= d.blocks || (c.fixed_block >= 0 && c.fixed_block != s.order.block))
-                fail("conflicting block constraint: " + s.name);
-            c.fixed_block = s.order.block;
-        }
+        add_output_cluster(i);
     }
-    if (outputs.empty())
-        fail("no output macrocells");
+}
+
+void ModernPlacer::add_register_cluster(std::size_t i)
+{
+    const auto& s = signals[i];
+    if (ios == 16)
+        fail("MACH355 input pairs use the ordinary macrocell path");
+    const auto& input = signals[std::size_t(s.paired_input)];
+    keys[i].fixed_pin = input.order.fixed_pin;
+    // An output pad already has a cluster. Its input register sits
+    // behind the same pin and follows that cluster's block.
+    if (input.output) {
+        pad_registers.emplace_back(std::size_t(s.paired_input), i);
+        return;
+    }
+    Mach111PartitionCluster c;
+    c.order.signal_id = std::uint16_t(input.order.serial);
+    c.output          = true;
+    c.product_groups  = 0;
+    c.macrocell       = false;
+    c.data_terms      = 0;
+    c.global_clock    = s.global_clock;
+    c.clock_positive  = s.clock_positive;
+    c.clock_fanin     = s.clock_fanin;
+    if (input.order.fixed_pin >= 0) {
+        const auto io = io_for_pin(unsigned(input.order.fixed_pin) + 1);
+        if (io < 0)
+            fail("input register requires an IO pin");
+        c.fixed_block = io / int(ios);
+    }
+    for (int constrained : {int(s.order.block), int(input.order.block)})
+        if (constrained >= 0) {
+            if (unsigned(constrained) >= d.blocks || (c.fixed_block >= 0 && c.fixed_block != constrained))
+                fail("conflicting IPAIR block");
+            c.fixed_block = constrained;
+        }
+    clusters.push_back(c);
+    cluster_signals.push_back(i);
+}
+
+void ModernPlacer::add_output_cluster(std::size_t i)
+{
+    const auto& s = signals[i];
+    if (s.order.product_terms < 0 || s.order.product_terms > 20)
+        fail("product count exceeds physical steering capacity: " + s.name);
+    outputs.push_back(i);
+    cluster_signals.push_back(i);
+    // Resource rank uses separate data and XOR capacity tables. A single
+    // ordinary term has zero weight; two through five terms have weight one.
+    // This differs from rounding the term count up to four-term groups.
+    static constexpr unsigned rank_groups[21] = {0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
+    static constexpr unsigned xor_groups[20]  = {0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
+    if (s.xor_product && s.order.product_terms > 19)
+        fail("z5517: separate XOR product exceeds steering capacity: " + s.name);
+    static constexpr unsigned async_groups[19]     = {0, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
+    static constexpr unsigned async_xor_groups[18] = {0, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4};
+    const bool forced_async                        = s.force_async || s.local_clock;
+    if (forced_async && s.order.product_terms > (s.xor_product ? 17 : 18))
+        fail("asynchronous product count exceeds physical steering capacity");
+    const unsigned terms    = unsigned(s.order.product_terms);
+    const unsigned resource = forced_async    ? (s.xor_product ? async_xor_groups[terms] : async_groups[terms])
+                              : s.xor_product ? xor_groups[terms]
+                                              : rank_groups[terms];
+    Mach111PartitionCluster cluster;
+    cluster.order.signal_id = std::uint16_t(s.order.serial);
+    cluster.fanins          = s.fanins;
+    cluster.reset           = s.reset;
+    cluster.output          = !s.buried;
+    cluster.product_groups  = resource;
+    cluster.oe_product      = s.oe_product;
+    cluster.preset          = s.preset;
+    clusters.push_back(cluster);
+    auto& c = clusters.back();
+    if (terms <= (s.xor_product ? 17u : 18u))
+        c.asynchronous_product_groups = s.xor_product ? async_xor_groups[terms] : async_groups[terms];
+    c.data_terms                  = std::max(1u, unsigned(s.order.product_terms));
+    c.global_reset                = s.global_reset;
+    c.global_preset               = s.global_preset;
+    c.global_clock                = s.global_clock;
+    c.clock_positive              = s.clock_positive;
+    c.clock_fanin                 = s.clock_fanin;
+    c.local_clock                 = s.local_clock;
+    c.allow_global_product_clocks = options.allow_global_product_clocks;
+    c.force_async                 = s.force_async;
+    c.force_sync                  = s.force_sync;
+    c.clocked_storage             = s.clocked_storage;
+    // Mark compatible partial groups before seeding fixed clusters.
+    if (terms == 2 || terms == 6 || (terms == 7 && s.xor_product))
+        c.sync_product_flags = 0x100;
+    if (!s.xor_product && terms == 1)
+        c.async_product_flags = 1;
+    if (terms == 4 || terms == 9 || terms == 14)
+        c.async_product_flags = 0x101;
+    if (terms == 5 || terms == 10 || terms == 15)
+        c.async_product_flags = s.xor_product ? 0x1000 : 0x101;
+    if (r.pins[i] >= 0) {
+        const int io = io_for_pin(unsigned(r.pins[i]));
+        if (io < 0 || s.buried)
+            fail("invalid output pin: " + s.name);
+        c.fixed_block = io / int(ios);
+    }
+    if (s.fixed_cell >= 0) {
+        if ((!s.buried && !s.paired_output) || unsigned(s.fixed_cell) >= d.blocks * d.cells ||
+            reserved_cells[unsigned(s.fixed_cell)])
+            fail("invalid fixed node: " + s.name);
+        reserved_cells[unsigned(s.fixed_cell)] = true;
+        // A fixed pin already chose the block. Taking the node's block
+        // instead would move the pin to the same index in that block.
+        if (c.fixed_block >= 0 && c.fixed_block != s.fixed_cell / int(d.cells))
+            fail("conflicting fixed pin and node: " + s.name);
+        c.fixed_block = s.fixed_cell / int(d.cells);
+    }
+    if (s.order.block >= 0) {
+        if (unsigned(s.order.block) >= d.blocks || (c.fixed_block >= 0 && c.fixed_block != s.order.block))
+            fail("conflicting block constraint: " + s.name);
+        c.fixed_block = s.order.block;
+    }
+}
+
+void ModernPlacer::partition()
+{
     std::vector<unsigned> capacity(d.blocks, ios);
     for (std::size_t io = 0; io < d.io_pins.size(); ++io)
         if (!d.io_pins[io])
@@ -1007,9 +1097,8 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
             if (io >= 0 && !paired_inputs.count(i) && !output_pins.count(pin) && counted.insert(pin).second)
                 --capacity[unsigned(io) / ios];
         }
-    std::vector<std::size_t> cluster_order;
     std::vector<bool> product_clocks;
-    std::vector<bool> converted_clocks(signals.size());
+    converted_clocks.assign(signals.size(), false);
     std::vector<unsigned> implicit_controls;
     r.implicit_controls.assign(signals.size(), 0);
     PartitionObserver observe_partition;
@@ -1040,8 +1129,12 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
         input_blocks[pair.first] = input_blocks[pair.second] = b;
         keys[pair.first].block = keys[pair.second].block = std::int16_t(b);
     }
-    // Modern devices assign automatic clocks in ascending device order.
-    // MACH1 instead preassigns a sole clock to its default slot.
+}
+
+// Modern devices assign automatic clocks in ascending device order.
+// MACH1 instead preassigns a sole clock to its default slot.
+void ModernPlacer::assign_clock_pins()
+{
     if ((options.reserve_default_clock || !clocks.empty()) && d.clock_pins.empty())
         fail("dedicated clock geometry is not implemented for " + d.device);
     if (options.reserve_default_clock)
@@ -1067,6 +1160,10 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
             fail("no free dedicated clock");
         keys[i].fixed_pin = std::int16_t(r.pins[i] - 1);
     }
+}
+
+void ModernPlacer::count_fanouts()
+{
     for (std::size_t i = 0; i < signals.size(); ++i)
         if (keys[i].type != 9) {
             std::set<unsigned> destinations;
@@ -1077,9 +1174,13 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
                     destinations.insert(unsigned(r.cells[out]) / d.cells);
             keys[i].fanout_count = std::int16_t(destinations.size());
         }
-    // Import logical records in partition-cluster order, with each paired pad
-    // immediately before its input register. The mixed type-1/type-8 comparator
-    // is not antisymmetric, so initial array order matters even with unique IDs.
+}
+
+// Import logical records in partition-cluster order, with each paired pad
+// immediately before its input register. The mixed type-1/type-8 comparator
+// is not antisymmetric, so initial array order matters even with unique IDs.
+void ModernPlacer::import_signals()
+{
     std::vector<std::size_t> imported;
     std::vector<bool> emitted(signals.size());
     auto emit = [&](std::size_t i) {
@@ -1104,137 +1205,147 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
     for (auto i : r.global_order)
         if (signals[i].output)
             r.output_order[unsigned(r.cells[i]) / d.cells].push_back(i);
-    std::vector<ModernProducts> products(d.blocks);
-    std::vector<unsigned> output_block(signals.size(), d.blocks);
-    std::vector<std::size_t> global_outputs;
+}
+
+void ModernPlacer::index_outputs()
+{
+    products.resize(d.blocks);
+    output_block.assign(signals.size(), d.blocks);
     for (unsigned b = 0; b < d.blocks; ++b)
         for (auto i : r.output_order[b])
             output_block[i] = b;
     for (auto i : r.global_order)
         if (signals[i].output)
             global_outputs.push_back(i);
-    auto assign_outputs = [&](unsigned b) {
-        // Scan nodes greedily, then augment each unmatched output. Fixed outputs
-        // can displace an earlier floating choice; fixed pins and input pads
-        // cannot be displaced.
-        std::vector<std::size_t> io_outputs;
-        for (unsigned local = 0; local < d.cells; ++local)
-            for (auto i : r.output_order[b])
-                if (r.cells[i] == int(b * d.cells + local) && !signals[i].buried)
-                    io_outputs.push_back(i);
-        std::vector<int> owner(ios, -1), selected(io_outputs.size(), -1);
-        std::vector<bool> fixed(ios);
-        // An unbonded I/O cell (pin 0) can take no output.
-        for (unsigned io = 0; io < ios; ++io)
-            fixed[io] = !d.io_pins[b * ios + io] || occupied_pins[d.io_pins[b * ios + io]];
-        for (auto i : io_outputs)
-            if (r.pins[i] >= 0)
-                fixed[unsigned(io_for_pin(unsigned(r.pins[i]))) % ios] = false;
-        auto pin_candidates = [&](unsigned index) {
-            std::vector<unsigned> result;
-            const unsigned local = unsigned(r.cells[io_outputs[index]]) % d.cells;
-            for (unsigned k = 0; k < (ios == 16 ? 8u : 4u); ++k)
-                result.push_back(ios == 16 ? (d.output_switch_wraps ? (local + 9 + k) % 16 : (local / 8) * 8 + k)
-                                           : (local / 2 + 5 + k) % 8);
-            // The Lattice fitter offers I/O cells in the order of their output
-            // slot, the I/O cell modulo 8. The orders differ only where the
-            // output switch wraps around a block of 16 I/O cells.
-            if (ios == 16 && d.device != d.die)
-                std::stable_sort(result.begin(), result.end(), [](unsigned x, unsigned y) { return x % 8 < y % 8; });
-            return result;
-        };
-        for (unsigned index = 0; index < io_outputs.size(); ++index) {
-            const auto i = io_outputs[index];
-            if (r.pins[i] >= 0) {
-                const unsigned io = unsigned(io_for_pin(unsigned(r.pins[i]))) % ios;
-                if (fixed[io])
-                    fail("conflicting fixed output pin");
-                if (owner[io] >= 0)
-                    selected[unsigned(owner[io])] = -1;
-                owner[io]       = int(index);
-                selected[index] = int(io);
-                fixed[io]       = true;
-            } else
-                for (unsigned io : pin_candidates(index))
-                    if (!fixed[io] && owner[io] < 0) {
-                        owner[io]       = int(index);
-                        selected[index] = int(io);
-                        break;
-                    }
-        }
-        for (unsigned start = 0; start < io_outputs.size(); ++start)
-            if (selected[start] < 0) {
-                const auto old = selected;
-                std::vector<int> predecessor(ios, -1);
-                std::vector<unsigned> cursor(io_outputs.size());
-                unsigned index = start;
-                bool matched   = false;
-                for (;;) {
-                    check_fitting_budget();
-                    const auto candidates = pin_candidates(index);
-                    if (cursor[index] < candidates.size()) {
-                        const unsigned io = candidates[cursor[index]++];
-                        if (fixed[io])
-                            continue;
-                        if (owner[io] < 0) {
-                            predecessor[io] = int(index);
-                            int pin         = int(io);
-                            do {
-                                const int next           = predecessor[unsigned(pin)];
-                                owner[unsigned(pin)]     = next;
-                                selected[unsigned(next)] = pin;
-                                pin                      = old[unsigned(next)];
-                            } while (pin >= 0);
-                            matched = true;
-                            break;
-                        }
-                        if (predecessor[io] < 0) {
-                            predecessor[io] = int(index);
-                            index           = unsigned(owner[io]);
-                            cursor[index]   = 0;
-                        }
-                    } else {
-                        const int previous = old[index];
-                        if (previous < 0)
-                            break;
-                        index = unsigned(predecessor[unsigned(previous)]);
-                    }
-                }
-                if (!matched) {
-                    return false;
-                }
-            }
-        for (unsigned index = 0; index < io_outputs.size(); ++index) {
-            const auto i         = io_outputs[index];
-            const unsigned local = unsigned(r.cells[i]) % d.cells;
-            const unsigned io = b * ios + unsigned(selected[index]), pin = d.io_pins[io];
-            occupied_pins[pin]  = true;
-            r.pins[i]           = int(pin);
-            const unsigned slot = ios != 16               ? (local + 16 - 2 * (io % ios)) % 16
-                                  : d.output_switch_wraps ? (local + 16 - io % ios) % 16
-                                                          : (local + 8 - io % ios) % 8;
-            if (slot >= 8 || r.output_muxes[io] >= 0)
-                fail("conflicting output multiplexer");
-            r.output_muxes[io] = int(slot);
-        }
-        return true;
-    };
+}
 
-    const auto asynchronous = [&](std::size_t i) {
-        const auto& s = signals[i];
-        const auto b  = output_block[i];
-        auto matches  = [&](const std::optional<std::uint16_t>& control, unsigned slot) {
-            if (!control)
-                return true;
-            return *control == r.global_controls[b][slot].value_or(0);
-        };
-        const auto reset  = (r.implicit_controls[i] & 1) ? std::optional<std::uint16_t>(0) : s.reset;
-        const auto preset = (r.implicit_controls[i] & 2) ? std::optional<std::uint16_t>(0) : s.preset;
-        const bool global = (matches(reset, 0) && matches(preset, 1)) || (matches(reset, 1) && matches(preset, 0));
-        const bool result = s.local_clock || s.force_async || converted_clocks[i] || !global;
+// Scan nodes greedily, then augment each unmatched output. Fixed outputs
+// can displace an earlier floating choice; fixed pins and input pads
+// cannot be displaced.
+bool ModernPlacer::assign_outputs(unsigned b)
+{
+    std::vector<std::size_t> io_outputs;
+    for (unsigned local = 0; local < d.cells; ++local)
+        for (auto i : r.output_order[b])
+            if (r.cells[i] == int(b * d.cells + local) && !signals[i].buried)
+                io_outputs.push_back(i);
+    std::vector<int> owner(ios, -1), selected(io_outputs.size(), -1);
+    std::vector<bool> fixed(ios);
+    // An unbonded I/O cell (pin 0) can take no output.
+    for (unsigned io = 0; io < ios; ++io)
+        fixed[io] = !d.io_pins[b * ios + io] || occupied_pins[d.io_pins[b * ios + io]];
+    for (auto i : io_outputs)
+        if (r.pins[i] >= 0)
+            fixed[unsigned(io_for_pin(unsigned(r.pins[i]))) % ios] = false;
+    auto pin_candidates = [&](unsigned index) {
+        std::vector<unsigned> result;
+        const unsigned local = unsigned(r.cells[io_outputs[index]]) % d.cells;
+        for (unsigned k = 0; k < (ios == 16 ? 8u : 4u); ++k)
+            result.push_back(ios == 16 ? (d.output_switch_wraps ? (local + 9 + k) % 16 : (local / 8) * 8 + k)
+                                       : (local / 2 + 5 + k) % 8);
+        // The Lattice fitter offers I/O cells in the order of their output
+        // slot, the I/O cell modulo 8. The orders differ only where the
+        // output switch wraps around a block of 16 I/O cells.
+        if (ios == 16 && d.device != d.die)
+            std::stable_sort(result.begin(), result.end(), [](unsigned x, unsigned y) { return x % 8 < y % 8; });
         return result;
     };
-    std::vector<OutputSearchCallbacks> operations(signals.size());
+    for (unsigned index = 0; index < io_outputs.size(); ++index) {
+        const auto i = io_outputs[index];
+        if (r.pins[i] >= 0) {
+            const unsigned io = unsigned(io_for_pin(unsigned(r.pins[i]))) % ios;
+            if (fixed[io])
+                fail("conflicting fixed output pin");
+            if (owner[io] >= 0)
+                selected[unsigned(owner[io])] = -1;
+            owner[io]       = int(index);
+            selected[index] = int(io);
+            fixed[io]       = true;
+        } else
+            for (unsigned io : pin_candidates(index))
+                if (!fixed[io] && owner[io] < 0) {
+                    owner[io]       = int(index);
+                    selected[index] = int(io);
+                    break;
+                }
+    }
+    for (unsigned start = 0; start < io_outputs.size(); ++start)
+        if (selected[start] < 0) {
+            const auto old = selected;
+            std::vector<int> predecessor(ios, -1);
+            std::vector<unsigned> cursor(io_outputs.size());
+            unsigned index = start;
+            bool matched   = false;
+            for (;;) {
+                check_fitting_budget();
+                const auto candidates = pin_candidates(index);
+                if (cursor[index] < candidates.size()) {
+                    const unsigned io = candidates[cursor[index]++];
+                    if (fixed[io])
+                        continue;
+                    if (owner[io] < 0) {
+                        predecessor[io] = int(index);
+                        int pin         = int(io);
+                        do {
+                            const int next           = predecessor[unsigned(pin)];
+                            owner[unsigned(pin)]     = next;
+                            selected[unsigned(next)] = pin;
+                            pin                      = old[unsigned(next)];
+                        } while (pin >= 0);
+                        matched = true;
+                        break;
+                    }
+                    if (predecessor[io] < 0) {
+                        predecessor[io] = int(index);
+                        index           = unsigned(owner[io]);
+                        cursor[index]   = 0;
+                    }
+                } else {
+                    const int previous = old[index];
+                    if (previous < 0)
+                        break;
+                    index = unsigned(predecessor[unsigned(previous)]);
+                }
+            }
+            if (!matched) {
+                return false;
+            }
+        }
+    for (unsigned index = 0; index < io_outputs.size(); ++index) {
+        const auto i         = io_outputs[index];
+        const unsigned local = unsigned(r.cells[i]) % d.cells;
+        const unsigned io = b * ios + unsigned(selected[index]), pin = d.io_pins[io];
+        occupied_pins[pin]  = true;
+        r.pins[i]           = int(pin);
+        const unsigned slot = ios != 16               ? (local + 16 - 2 * (io % ios)) % 16
+                              : d.output_switch_wraps ? (local + 16 - io % ios) % 16
+                                                      : (local + 8 - io % ios) % 8;
+        if (slot >= 8 || r.output_muxes[io] >= 0)
+            fail("conflicting output multiplexer");
+        r.output_muxes[io] = int(slot);
+    }
+    return true;
+}
+
+bool ModernPlacer::asynchronous(std::size_t i) const
+{
+    const auto& s = signals[i];
+    const auto b  = output_block[i];
+    auto matches  = [&](const std::optional<std::uint16_t>& control, unsigned slot) {
+        if (!control)
+            return true;
+        return *control == r.global_controls[b][slot].value_or(0);
+    };
+    const auto reset  = (r.implicit_controls[i] & 1) ? std::optional<std::uint16_t>(0) : s.reset;
+    const auto preset = (r.implicit_controls[i] & 2) ? std::optional<std::uint16_t>(0) : s.preset;
+    const bool global = (matches(reset, 0) && matches(preset, 1)) || (matches(reset, 1) && matches(preset, 0));
+    const bool result = s.local_clock || s.force_async || converted_clocks[i] || !global;
+    return result;
+}
+
+void ModernPlacer::install_search_operations()
+{
+    operations.resize(signals.size());
     for (auto i : global_outputs) {
         operations[i].candidates = [&, i]() {
             const auto& s    = signals[i];
@@ -1287,276 +1398,311 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
             r.cells[i]                  = -1;
         };
     }
-    const auto complete = [&](const std::vector<bool>& can_move) -> PlacementRouteFeedback {
-        for (unsigned b = 0; b < d.blocks; ++b)
-            if (!assign_outputs(b)) {
-                for (auto at = r.output_order[b].rbegin(); at != r.output_order[b].rend(); ++at)
-                    if (can_move[*at])
-                        return {false, int(*at)};
-                return {false, int(r.output_order[b].back())};
-            }
-        for (unsigned b = 0; b < d.blocks; ++b)
-            for (unsigned local = 0; local < d.cells; ++local) {
-                const auto& group                          = products[b].groups[local];
-                r.product_group_owner[b * d.cells + local] = group.main < 0 ? -1 : int(b * d.cells) + group.main;
-                r.product_aux_owner[b * d.cells + local]   = group.aux < 0 ? -1 : int(b * d.cells) + group.aux;
-                r.product_aux_data[b * d.cells + local]    = group.data;
-            }
-        // Input-register pads retain ascending physical candidate lists separately
-        // from macrocell candidates. A source conflict between fixed feedback cells
-        // must advance the paired pad.
-        std::vector<std::size_t> pair_order;
-        std::vector<int> pair_register(signals.size(), -1), assigned = r.pins;
-        std::vector<std::vector<unsigned>> pair_lists(signals.size());
-        std::vector<unsigned> pair_cursor(signals.size());
-        auto pair_occupied = occupied_pins;
-        for (std::size_t reg = 0; reg < signals.size(); ++reg)
-            if (signals[reg].input_register)
-                pair_register[std::size_t(signals[reg].paired_input)] = int(reg);
-        for (auto paired : r.global_order)
-            if (paired_inputs.count(paired) && r.pins[paired] < 0)
-                pair_order.push_back(paired);
-        const auto fill_pairs = [&](std::size_t start) {
-            for (std::size_t position = start; position < pair_order.size(); ++position) {
-                const auto paired = pair_order[position];
-                const auto reg    = unsigned(pair_register[paired]);
-                auto& list        = pair_lists[paired];
-                list.clear();
-                pair_cursor[paired] = 0;
-                for (unsigned pin = 1; pin <= d.pins; ++pin) {
-                    const int io = io_for_pin(pin);
-                    if (io >= 0 && io / int(ios) == input_blocks[reg] && !pair_occupied[pin])
-                        list.push_back(pin);
-                }
-                if (list.empty())
-                    return false;
-                assigned[paired]                          = int(list[pair_cursor[paired]++]);
-                pair_occupied[unsigned(assigned[paired])] = true;
-            }
-            return true;
-        };
-        if (!fill_pairs(0))
-            throw PhysicalPlacementFailure("input-register pin placement retry");
-        // The Lattice fitter offers floating inputs the dedicated input pins
-        // first, then the clock pins, then the I/O pins; MACHFITR offers all
-        // in pin order. The Lattice parts are the devices that are not an
-        // original die.
-        std::vector<unsigned> input_pin_order;
-        for (unsigned pin = 1; pin <= d.pins; ++pin)
-            input_pin_order.push_back(pin);
-        if (d.device != d.die) {
-            const auto rank = [&](unsigned pin) { return io_for_pin(pin) >= 0 ? 2 : clock_pin(pin) ? 1 : 0; };
-            std::stable_sort(input_pin_order.begin(), input_pin_order.end(),
-                             [&](unsigned x, unsigned y) { return rank(x) < rank(y); });
-        }
-        for (;;) {
-            check_fitting_budget();
-            auto trial          = r;
-            auto trial_occupied = pair_occupied;
-            auto movable        = can_move;
-            for (auto paired : r.global_order)
-                if (paired_inputs.count(paired)) {
-                    trial.pins[paired]         = assigned[paired];
-                    const auto reg             = unsigned(pair_register[paired]);
-                    trial.input_registers[reg] = io_for_pin(unsigned(assigned[paired]));
-                    if (trial.input_registers[reg] < 0)
-                        fail("input-register pad is not on an I/O pin");
-                    movable[paired] = movable[reg] = pair_cursor[paired] < pair_lists[paired].size();
-                }
-            for (auto i : trial.global_order)
-                if (!signals[i].output && !signals[i].input_register && trial.pins[i] < 0) {
-                    for (unsigned pin : input_pin_order)
-                        if (!trial_occupied[pin] && data_pin(pin)) {
-                            const int io = io_for_pin(pin);
-                            if (signals[i].order.block >= 0 && (io < 0 || io / int(ios) != signals[i].order.block))
-                                continue;
-                            if (signals[i].order.type == 9 && !clock_pin(pin))
-                                continue;
-                            trial_occupied[pin] = true;
-                            trial.pins[i]       = int(pin);
-                            break;
-                        }
-                    if (trial.pins[i] < 0)
-                        fail("input placement retry: " + signals[i].name);
-                }
-            trial.output_muxes = complete_modern_output_muxes(d, trial.output_muxes);
+}
 
-            PlacementRouteFeedback result;
-            // Select a live feedback owner at the congested raw/registered input pair
-            // using retained candidate availability.
-            for (std::size_t reg = 0; reg < signals.size(); ++reg)
-                if (signals[reg].input_register && signals[reg].feedback_live) {
-                    const auto paired = std::size_t(signals[reg].paired_input);
-                    if (!signals[paired].raw_input_live || trial.pins[paired] < 0)
-                        continue;
-                    const int io = io_for_pin(unsigned(trial.pins[paired]));
-                    if (io < 0)
-                        continue;
-                    const unsigned b = unsigned(io) / ios, even = b * d.cells + 2 * (unsigned(io) % ios);
-                    int owners[2] = {-1, -1};
-                    for (auto i : r.output_order[b])
-                        if (signals[i].feedback_live)
-                            for (unsigned side = 0; side < 2; ++side)
-                                if (r.cells[i] == int(even + side))
-                                    owners[side] = int(i);
-                    if (owners[0] >= 0 && owners[1] >= 0) {
-                        int selected = -1;
-                        if (signals[unsigned(owners[0])].fixed_cell >= 0 &&
-                            signals[unsigned(owners[1])].fixed_cell >= 0 && movable[paired])
-                            selected = int(paired);
-                        else {
-                            // Walk input-mux groups backwards. Congested groups can borrow free
-                            // feedback capacity from an earlier group; advance that boundary owner
-                            // rather than necessarily an owner of the congested pair.
-                            int available = 0, feedback = 0;
-                            bool congested = false;
-                            for (unsigned group = ios; group-- > 0;) {
-                                unsigned pad_members = 0, live_feedback = 0;
-                                int candidate = -1;
-                                for (std::size_t node = 0; node < signals.size(); ++node)
-                                    if (signals[node].input_register) {
-                                        const auto pad = std::size_t(signals[node].paired_input);
-                                        if (trial.pins[pad] != int(d.io_pins[b * ios + group]))
-                                            continue;
-                                        pad_members += unsigned(signals[node].feedback_live) +
-                                                       unsigned(signals[pad].raw_input_live);
-                                    }
-                                for (unsigned side = 0; side < 2; ++side)
-                                    for (auto id : r.output_order[b])
-                                        if (r.cells[id] == int(b * d.cells + 2 * group + side)) {
-                                            live_feedback += unsigned(signals[id].feedback_live);
-                                            if (candidate < 0 || (compare_fitter_signals(
-                                                                      keys[id], keys[unsigned(candidate)], false) > 0 &&
-                                                                  movable[id]))
-                                                candidate = int(id);
-                                        }
-                                congested |= live_feedback + pad_members > 3;
-                                available += 3 - int(std::max(1u, pad_members));
-                                feedback += int(live_feedback);
-                                if (congested && available >= feedback && candidate >= 0) {
-                                    selected = candidate;
-                                    break;
-                                }
-                            }
-                        }
-                        if (selected >= 0 && signals[unsigned(selected)].fixed_cell < 0 &&
-                            !movable[unsigned(selected)]) {
-                            // An exhausted input-mux owner can release capacity by moving a
-                            // nonfeedback owner before the first congested group. Scan forward,
-                            // unlike the reverse boundary-owner traversal.
-                            int alternate = -1, alternate_group = -1, total_live = 0;
-                            bool before_congestion = true;
-                            const auto limit =
-                                std::find(global_outputs.begin(), global_outputs.end(), std::size_t(selected));
-                            for (unsigned group = 0; group < ios; ++group) {
-                                unsigned live = 0;
-                                for (unsigned side = 0; side < 2; ++side)
-                                    for (auto id : r.output_order[b])
-                                        if (r.cells[id] == int(b * d.cells + 2 * group + side)) {
-                                            live += unsigned(signals[id].feedback_live);
-                                            if (before_congestion && signals[id].fixed_cell < 0 &&
-                                                (!signals[id].buried || !signals[id].feedback_live) &&
-                                                (alternate < 0 ||
-                                                 compare_fitter_signals(keys[id], keys[unsigned(alternate)], false) >
-                                                     0)) {
-                                                alternate       = int(id);
-                                                alternate_group = int(group);
-                                            }
-                                        }
-                                for (std::size_t node = 0; node < signals.size(); ++node)
-                                    if (signals[node].input_register) {
-                                        const auto pad = std::size_t(signals[node].paired_input);
-                                        if (trial.pins[pad] == int(d.io_pins[b * ios + group]))
-                                            live += unsigned(signals[node].feedback_live) +
-                                                    unsigned(signals[pad].raw_input_live);
-                                    }
-                                total_live += int(live);
-                                if (live > 3)
-                                    before_congestion = false;
-                                int exhausted = -1;
-                                for (auto at = limit; at != global_outputs.begin();) {
-                                    const auto id = *--at;
-                                    if (output_block[id] != b)
-                                        continue;
-                                    if (alternate < 0) {
-                                        if (exhausted >= 0 &&
-                                            compare_fitter_signals(keys[id], keys[unsigned(exhausted)], false) < 0)
-                                            alternate = int(id);
-                                    } else if (!movable[unsigned(alternate)]) {
-                                        exhausted       = alternate;
-                                        alternate       = -1;
-                                        alternate_group = -1;
-                                    }
-                                    if (alternate >= 0 && alternate_group >= 0)
-                                        break;
-                                }
-                            }
-                            if (total_live <= int(3 * ios) && alternate >= 0)
-                                selected = alternate;
-                        }
-                        result = {false, selected, true};
-                        // When an explicit input-mux retry target has no retained candidate,
-                        // scan the complete logical list without selecting other fallback owners.
-                        // Record the walk before capturing the final consistent failed placement.
-                        if (selected >= 0 && signals[unsigned(selected)].fixed_cell < 0 && !movable[unsigned(selected)])
-                            record_fitting_complete_logical_walk();
+PlacementRouteFeedback ModernPlacer::complete(const std::vector<bool>& can_move)
+{
+    for (unsigned b = 0; b < d.blocks; ++b)
+        if (!assign_outputs(b)) {
+            for (auto at = r.output_order[b].rbegin(); at != r.output_order[b].rend(); ++at)
+                if (can_move[*at])
+                    return {false, int(*at)};
+            return {false, int(r.output_order[b].back())};
+        }
+    for (unsigned b = 0; b < d.blocks; ++b)
+        for (unsigned local = 0; local < d.cells; ++local) {
+            const auto& group                          = products[b].groups[local];
+            r.product_group_owner[b * d.cells + local] = group.main < 0 ? -1 : int(b * d.cells) + group.main;
+            r.product_aux_owner[b * d.cells + local]   = group.aux < 0 ? -1 : int(b * d.cells) + group.aux;
+            r.product_aux_data[b * d.cells + local]    = group.data;
+        }
+    // Input-register pads retain ascending physical candidate lists separately
+    // from macrocell candidates. A source conflict between fixed feedback cells
+    // must advance the paired pad.
+    pair_order.clear();
+    pair_register.assign(signals.size(), -1);
+    assigned = r.pins;
+    pair_lists.assign(signals.size(), {});
+    pair_cursor.assign(signals.size(), 0);
+    pair_occupied = occupied_pins;
+    for (std::size_t reg = 0; reg < signals.size(); ++reg)
+        if (signals[reg].input_register)
+            pair_register[std::size_t(signals[reg].paired_input)] = int(reg);
+    for (auto paired : r.global_order)
+        if (paired_inputs.count(paired) && r.pins[paired] < 0)
+            pair_order.push_back(paired);
+    if (!fill_pairs(0))
+        throw PhysicalPlacementFailure("input-register pin placement retry");
+    // The Lattice fitter offers floating inputs the dedicated input pins
+    // first, then the clock pins, then the I/O pins; MACHFITR offers all
+    // in pin order. The Lattice parts are the devices that are not an
+    // original die.
+    std::vector<unsigned> input_pin_order;
+    for (unsigned pin = 1; pin <= d.pins; ++pin)
+        input_pin_order.push_back(pin);
+    if (d.device != d.die) {
+        const auto rank = [&](unsigned pin) { return io_for_pin(pin) >= 0 ? 2 : clock_pin(pin) ? 1 : 0; };
+        std::stable_sort(input_pin_order.begin(), input_pin_order.end(),
+                         [&](unsigned x, unsigned y) { return rank(x) < rank(y); });
+    }
+    for (;;) {
+        check_fitting_budget();
+        auto trial          = r;
+        auto trial_occupied = pair_occupied;
+        auto movable        = can_move;
+        for (auto paired : r.global_order)
+            if (paired_inputs.count(paired)) {
+                trial.pins[paired]         = assigned[paired];
+                const auto reg             = unsigned(pair_register[paired]);
+                trial.input_registers[reg] = io_for_pin(unsigned(assigned[paired]));
+                if (trial.input_registers[reg] < 0)
+                    fail("input-register pad is not on an I/O pin");
+                movable[paired] = movable[reg] = pair_cursor[paired] < pair_lists[paired].size();
+            }
+        for (auto i : trial.global_order)
+            if (!signals[i].output && !signals[i].input_register && trial.pins[i] < 0) {
+                for (unsigned pin : input_pin_order)
+                    if (!trial_occupied[pin] && data_pin(pin)) {
+                        const int io = io_for_pin(pin);
+                        if (signals[i].order.block >= 0 && (io < 0 || io / int(ios) != signals[i].order.block))
+                            continue;
+                        if (signals[i].order.type == 9 && !clock_pin(pin))
+                            continue;
+                        trial_occupied[pin] = true;
+                        trial.pins[i]       = int(pin);
                         break;
                     }
-                }
-            if (!result.success && failure_callback)
-                failure_callback(trial, movable);
-            if (result.success && route_callback) {
-                result         = route_callback(trial, movable);
-                result.routing = !result.success;
+                if (trial.pins[i] < 0)
+                    fail("input placement retry: " + signals[i].name);
             }
-            if (result.success) {
-                r = std::move(trial);
-                return {};
-            }
-            int paired = result.retry_signal;
-            if (paired >= 0 && signals[unsigned(paired)].input_register)
-                paired = signals[unsigned(paired)].paired_input;
-            const auto target =
-                paired < 0 ? pair_order.end() : std::find(pair_order.begin(), pair_order.end(), std::size_t(paired));
-            if (target == pair_order.end() || pair_cursor[unsigned(paired)] >= pair_lists[unsigned(paired)].size())
-                return result;
-            for (auto it = target; it != pair_order.end(); ++it)
-                pair_occupied[unsigned(assigned[*it])] = false;
-            if (!r.reverse_visit_costs.empty())
-                record_fitting_logical_revisit(r.reverse_visit_costs.at(unsigned(paired)));
-            assigned[unsigned(paired)] = int(pair_lists[unsigned(paired)][pair_cursor[unsigned(paired)]++]);
-            pair_occupied[unsigned(assigned[unsigned(paired)])] = true;
-            if (!fill_pairs(std::size_t(target - pair_order.begin()) + 1))
-                throw PhysicalPlacementFailure("input-register suffix pin placement retry");
+        trial.output_muxes = complete_modern_output_muxes(d, trial.output_muxes);
+        auto result = input_mux_retry(trial, movable);
+        if (!result.success && failure_callback)
+            failure_callback(trial, movable);
+        if (result.success && route_callback) {
+            result         = route_callback(trial, movable);
+            result.routing = !result.success;
         }
-    };
-    const auto finish = [&](const std::vector<bool>& can_move) {
-        const auto pins = r.pins, registers = r.input_registers, muxes = r.output_muxes;
-        const auto occupied = occupied_pins;
-        const auto result   = complete(can_move);
-        if (!result.success) {
-            r.pins            = pins;
-            r.input_registers = registers;
-            r.output_muxes    = muxes;
-            occupied_pins     = occupied;
+        if (result.success) {
+            r = std::move(trial);
+            return {};
         }
-        return result;
-    };
-    if (options.collect_report_visits) {
-        auto extra = options.report_extra_records;
-        for (auto& key : extra) {
-            std::set<unsigned> destinations;
-            for (std::size_t i = 0; i < signals.size(); ++i)
-                if (signals[i].output && std::find(signals[i].fanins.begin(), signals[i].fanins.end(),
-                                                   std::uint16_t(key.serial)) != signals[i].fanins.end())
-                    destinations.insert(unsigned(r.cells[i]) / d.cells);
-            key.fanout_count = std::int16_t(destinations.size());
-        }
-        r.reverse_visit_costs = placement_reverse_visit_costs(keys, extra, r.output_order);
-        begin_fitting_logical_walk(unsigned(keys.size() + extra.size()));
+        int paired = result.retry_signal;
+        if (paired >= 0 && signals[unsigned(paired)].input_register)
+            paired = signals[unsigned(paired)].paired_input;
+        const auto target =
+            paired < 0 ? pair_order.end() : std::find(pair_order.begin(), pair_order.end(), std::size_t(paired));
+        if (target == pair_order.end() || pair_cursor[unsigned(paired)] >= pair_lists[unsigned(paired)].size())
+            return result;
+        for (auto it = target; it != pair_order.end(); ++it)
+            pair_occupied[unsigned(assigned[*it])] = false;
+        if (!r.reverse_visit_costs.empty())
+            record_fitting_logical_revisit(r.reverse_visit_costs.at(unsigned(paired)));
+        assigned[unsigned(paired)] = int(pair_lists[unsigned(paired)][pair_cursor[unsigned(paired)]++]);
+        pair_occupied[unsigned(assigned[unsigned(paired)])] = true;
+        if (!fill_pairs(std::size_t(target - pair_order.begin()) + 1))
+            throw PhysicalPlacementFailure("input-register suffix pin placement retry");
     }
-    if (!search_output_candidates(r.output_order, global_outputs, operations, finish, r.reverse_visit_costs))
-        throw PhysicalPlacementFailure("MACH3/4 placement: node/input-source placement retry exhausted");
-    return r;
+}
+
+bool ModernPlacer::fill_pairs(std::size_t start)
+{
+    for (std::size_t position = start; position < pair_order.size(); ++position) {
+        const auto paired = pair_order[position];
+        const auto reg    = unsigned(pair_register[paired]);
+        auto& list        = pair_lists[paired];
+        list.clear();
+        pair_cursor[paired] = 0;
+        for (unsigned pin = 1; pin <= d.pins; ++pin) {
+            const int io = io_for_pin(pin);
+            if (io >= 0 && io / int(ios) == input_blocks[reg] && !pair_occupied[pin])
+                list.push_back(pin);
+        }
+        if (list.empty())
+            return false;
+        assigned[paired]                          = int(list[pair_cursor[paired]++]);
+        pair_occupied[unsigned(assigned[paired])] = true;
+    }
+    return true;
+}
+
+// Select a live feedback owner at the congested raw/registered input pair
+// using retained candidate availability.
+PlacementRouteFeedback ModernPlacer::input_mux_retry(const ModernPlacement& trial, const std::vector<bool>& movable) const
+{
+    PlacementRouteFeedback result;
+    for (std::size_t reg = 0; reg < signals.size(); ++reg)
+        if (signals[reg].input_register && signals[reg].feedback_live) {
+            const auto paired = std::size_t(signals[reg].paired_input);
+            if (!signals[paired].raw_input_live || trial.pins[paired] < 0)
+                continue;
+            const int io = io_for_pin(unsigned(trial.pins[paired]));
+            if (io < 0)
+                continue;
+            const unsigned b = unsigned(io) / ios, even = b * d.cells + 2 * (unsigned(io) % ios);
+            int owners[2] = {-1, -1};
+            for (auto i : r.output_order[b])
+                if (signals[i].feedback_live)
+                    for (unsigned side = 0; side < 2; ++side)
+                        if (r.cells[i] == int(even + side))
+                            owners[side] = int(i);
+            if (owners[0] >= 0 && owners[1] >= 0) {
+                int selected = -1;
+                if (signals[unsigned(owners[0])].fixed_cell >= 0 &&
+                    signals[unsigned(owners[1])].fixed_cell >= 0 && movable[paired])
+                    selected = int(paired);
+                else
+                    selected = congested_group_owner(trial, movable, b);
+                if (selected >= 0 && signals[unsigned(selected)].fixed_cell < 0 &&
+                    !movable[unsigned(selected)]) {
+                    const int alternate = releasing_owner(trial, movable, b, selected);
+                    if (alternate >= 0)
+                        selected = alternate;
+                }
+                result = {false, selected, true};
+                // When an explicit input-mux retry target has no retained candidate,
+                // scan the complete logical list without selecting other fallback owners.
+                // Record the walk before capturing the final consistent failed placement.
+                if (selected >= 0 && signals[unsigned(selected)].fixed_cell < 0 && !movable[unsigned(selected)])
+                    record_fitting_complete_logical_walk();
+                break;
+            }
+        }
+    return result;
+}
+
+// Walk input-mux groups backwards. Congested groups can borrow free
+// feedback capacity from an earlier group; advance that boundary owner
+// rather than necessarily an owner of the congested pair.
+int ModernPlacer::congested_group_owner(const ModernPlacement& trial, const std::vector<bool>& movable,
+                                        unsigned b) const
+{
+    int available = 0, feedback = 0;
+    bool congested = false;
+    for (unsigned group = ios; group-- > 0;) {
+        unsigned pad_members = 0, live_feedback = 0;
+        int candidate = -1;
+        for (std::size_t node = 0; node < signals.size(); ++node)
+            if (signals[node].input_register) {
+                const auto pad = std::size_t(signals[node].paired_input);
+                if (trial.pins[pad] != int(d.io_pins[b * ios + group]))
+                    continue;
+                pad_members += unsigned(signals[node].feedback_live) +
+                               unsigned(signals[pad].raw_input_live);
+            }
+        for (unsigned side = 0; side < 2; ++side)
+            for (auto id : r.output_order[b])
+                if (r.cells[id] == int(b * d.cells + 2 * group + side)) {
+                    live_feedback += unsigned(signals[id].feedback_live);
+                    if (candidate < 0 || (compare_fitter_signals(
+                                              keys[id], keys[unsigned(candidate)], false) > 0 &&
+                                          movable[id]))
+                        candidate = int(id);
+                }
+        congested |= live_feedback + pad_members > 3;
+        available += 3 - int(std::max(1u, pad_members));
+        feedback += int(live_feedback);
+        if (congested && available >= feedback && candidate >= 0)
+            return candidate;
+    }
+    return -1;
+}
+
+// An exhausted input-mux owner can release capacity by moving a
+// nonfeedback owner before the first congested group. Scan forward,
+// unlike the reverse boundary-owner traversal.
+int ModernPlacer::releasing_owner(const ModernPlacement& trial, const std::vector<bool>& movable, unsigned b,
+                                  int selected) const
+{
+    int alternate = -1, alternate_group = -1, total_live = 0;
+    bool before_congestion = true;
+    const auto limit =
+        std::find(global_outputs.begin(), global_outputs.end(), std::size_t(selected));
+    for (unsigned group = 0; group < ios; ++group) {
+        unsigned live = 0;
+        for (unsigned side = 0; side < 2; ++side)
+            for (auto id : r.output_order[b])
+                if (r.cells[id] == int(b * d.cells + 2 * group + side)) {
+                    live += unsigned(signals[id].feedback_live);
+                    if (before_congestion && signals[id].fixed_cell < 0 &&
+                        (!signals[id].buried || !signals[id].feedback_live) &&
+                        (alternate < 0 ||
+                         compare_fitter_signals(keys[id], keys[unsigned(alternate)], false) >
+                             0)) {
+                        alternate       = int(id);
+                        alternate_group = int(group);
+                    }
+                }
+        for (std::size_t node = 0; node < signals.size(); ++node)
+            if (signals[node].input_register) {
+                const auto pad = std::size_t(signals[node].paired_input);
+                if (trial.pins[pad] == int(d.io_pins[b * ios + group]))
+                    live += unsigned(signals[node].feedback_live) +
+                            unsigned(signals[pad].raw_input_live);
+            }
+        total_live += int(live);
+        if (live > 3)
+            before_congestion = false;
+        int exhausted = -1;
+        for (auto at = limit; at != global_outputs.begin();) {
+            const auto id = *--at;
+            if (output_block[id] != b)
+                continue;
+            if (alternate < 0) {
+                if (exhausted >= 0 &&
+                    compare_fitter_signals(keys[id], keys[unsigned(exhausted)], false) < 0)
+                    alternate = int(id);
+            } else if (!movable[unsigned(alternate)]) {
+                exhausted       = alternate;
+                alternate       = -1;
+                alternate_group = -1;
+            }
+            if (alternate >= 0 && alternate_group >= 0)
+                break;
+        }
+    }
+    if (total_live <= int(3 * ios) && alternate >= 0)
+        return alternate;
+    return -1;
+}
+
+PlacementRouteFeedback ModernPlacer::finish(const std::vector<bool>& can_move)
+{
+    const auto pins = r.pins, registers = r.input_registers, muxes = r.output_muxes;
+    const auto occupied = occupied_pins;
+    const auto result   = complete(can_move);
+    if (!result.success) {
+        r.pins            = pins;
+        r.input_registers = registers;
+        r.output_muxes    = muxes;
+        occupied_pins     = occupied;
+    }
+    return result;
+}
+}  // namespace
+
+ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<Mach111PlaceSignal>& signals,
+                                  Mach111PlaceOptions options, const ModernPlacementCallback& route_callback,
+                                  const ModernPlacementFailureCallback& failure_callback)
+{
+    if (!options.iteration) {
+        PartitionIterationState iteration(options.iterate_partition);
+        options.iteration = &iteration;
+        for (;;) {
+            FittingIterationCounters counters(d.blocks, options.iterate_partition);
+            const auto previous = iteration.completed;
+            try {
+                return place_mach_modern(d, signals, options, route_callback, failure_callback);
+            } catch (const PhysicalPlacementFailure&) {
+                if (!iteration.remaining || iteration.completed == previous)
+                    throw;
+            } catch (const RepartitionRequested&) {
+                if (!iteration.remaining || iteration.completed == previous)
+                    throw PhysicalPlacementFailure("z7502: physical fitting unsuccessful after partition retries");
+            }
+        }
+    }
+    ModernPlacer placer(d, signals, options, route_callback, failure_callback);
+    return placer.run();
 }
 }  // namespace machxl
