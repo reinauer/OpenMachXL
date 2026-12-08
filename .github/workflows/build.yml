@@ -27,8 +27,18 @@ jobs:
           - runner: macos-15-intel
             platform: macos-x86_64
             architecture: x86_64
+          - runner: windows-2022
+            platform: windows-x86_64
+            architecture: x86_64
+    defaults:
+      run:
+        shell: bash
 
     steps:
+      # Fixtures are compared byte for byte: keep their line endings.
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+
       - name: Check out source
         uses: actions/checkout@v7
 
@@ -41,12 +51,12 @@ jobs:
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 
       - name: Build
-        run: cmake --build build --parallel 3
+        run: cmake --build build --config Release --parallel 3
 
       # The excluded cases read DOS archives that are not in this repository.
       - name: Run self-contained regression tests
         run: |
-          ctest --test-dir build --output-on-failure --parallel 3 \
+          ctest --test-dir build --build-config Release --output-on-failure --parallel 3 \
             --exclude-regex '^(original_pla_equivalence|original_corpus_functions|native_automatic_fitter|complete_archive_compatibility)$'
 
       - name: Package
@@ -62,15 +72,22 @@ jobs:
           fi
           version="${version//\//-}"
           package="machxl-${version}-${PACKAGE_PLATFORM}"
-          cmake --install build --prefix "$PWD/package/$package"
+          cmake --install build --config Release --prefix "$PWD/package/$package"
           cp README.md "package/$package/"
           mkdir -p dist
-          tar -C package -czf "dist/$package.tar.gz" "$package"
-          tar -tzf "dist/$package.tar.gz"
+          if [[ "$PACKAGE_PLATFORM" == windows-* ]]; then
+            (cd package && 7z a -tzip "../dist/$package.zip" "$package")
+            7z l "dist/$package.zip"
+          else
+            tar -C package -czf "dist/$package.tar.gz" "$package"
+            tar -tzf "dist/$package.tar.gz"
+          fi
 
       - name: Upload binary archive
         uses: actions/upload-artifact@v7
         with:
           name: machxl-${{ matrix.platform }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
           if-no-files-found: error

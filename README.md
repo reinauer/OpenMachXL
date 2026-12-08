@@ -64,12 +64,14 @@ programmer that supports your device.
 
 Requirements:
 
-- A C99 and C++17 compiler, such as Clang or GCC.
+- A C99 and C++17 compiler, such as Clang, GCC or Visual Studio 2022.
 - CMake 3.16 or newer and Make, Ninja, or another CMake build tool.
 - Python 3.10 or newer to run the complete regression suite.
 
 On macOS, install the Xcode Command Line Tools and CMake. On Linux, install
-your distribution's C/C++ development tools and CMake. Espresso is included
+your distribution's C/C++ development tools and CMake. On Windows, use
+Visual Studio 2022 with its C++ tools, and add `--config Release` to the
+build and install commands. Espresso is included
 in the source tree and does not need to be installed separately.
 
 From the repository root:
@@ -105,7 +107,21 @@ make -C build/make install
 
 The default installation prefix is `/usr/local`. `CMAKE_INSTALL_BINDIR`
 controls the executable directory, and `DESTDIR` supports package staging.
-The Espresso copyright notice is installed in `share/licenses/machxl`.
+The BSD 2-Clause license and Espresso copyright notice are installed in
+`share/licenses/machxl`.
+
+### Use from another CMake project
+
+A project that ships the programs, for example as a git submodule, can
+build them with `add_subdirectory()`:
+
+```cmake
+add_subdirectory(third_party/openmachxl)
+install(TARGETS machfitr RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+```
+
+As a subproject OpenMACHXL defines no tests, install rules or format
+targets; `-DMACHXL_TESTS=ON` and `-DMACHXL_INSTALL=ON` turn them back on.
 
 After installation, check the version:
 

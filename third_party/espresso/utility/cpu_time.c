@@ -32,7 +32,7 @@
 #endif
 
 /* default */
-#if !defined(BSD) && !defined(UNIX10) && !defined(UNIX60) && !defined(UNIX100)
+#if !defined(IBMPC) && !defined(BSD) && !defined(UNIX10) && !defined(UNIX60) && !defined(UNIX100)
 #define BSD
 #endif
 

@@ -49,3 +49,10 @@ target_include_directories(machxl_espresso PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/espresso ${CMAKE_CURRENT_SOURCE_DIR}/utility)
 target_compile_definitions(machxl_espresso PUBLIC IBMPC)
 set_target_properties(machxl_espresso PROPERTIES C_STANDARD 99 C_STANDARD_REQUIRED ON)
+if(MSVC)
+  # MSVC defines __STDC__, which the sources test for prototypes and the
+  # standard headers, only in its C11 mode with /Zc:__STDC__.
+  set_target_properties(machxl_espresso PROPERTIES C_STANDARD 11)
+  target_compile_options(machxl_espresso PRIVATE /Zc:__STDC__)
+  target_compile_definitions(machxl_espresso PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()

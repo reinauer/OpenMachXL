@@ -17,14 +17,20 @@
 #include <math.h>
 #include "espresso.h"
 #include "signature.h"
+#ifndef _WIN32
 #include <sys/time.h>
 #include <sys/resource.h>
+#endif
 
 void set_time_limit(int seconds)
 {
+#ifdef _WIN32
+    (void)seconds; /* no CPU time limit */
+#else
     struct rlimit rlp_st, *rlp = &rlp_st;
     rlp->rlim_cur = seconds;
     setrlimit(RLIMIT_CPU, rlp);
+#endif
 }
 
 void print_cover(pset_family F, char * name)

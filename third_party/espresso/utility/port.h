@@ -155,9 +155,11 @@ extern int memcmp(), strcmp();
 #endif      /* lint */
 
 /* POSIX declarations are supplied by the platform headers. */
+#ifndef _WIN32
 #include <unistd.h>
 extern void srandom(unsigned int seed);
 extern long random(void);
+#endif
 
 /* assertion macro */
 
