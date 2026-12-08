@@ -59,8 +59,26 @@ DIES = {
     'MACH4192A': ('192/96', 'MACH465', 'mach4a/mach4192a', True),
     'MACH4193': ('192/96', 'MACH465', 'mach4/mach4193', False),    # 144 caBGA
     'MACH4193A': ('192/96', 'MACH465', 'mach4a/mach4193a', True),
+    'MACH4384': ('384', 'MACH465', 'mach4/mach4384', False),    # M4A3-384/192, 256 BGA
+    'MACH4384A': ('384', 'MACH465', 'mach4a/mach4384a', True),
+    'MACH4388': ('384', 'MACH465', 'mach4/mach4388', False),    # M4A3-384/192, 256 fpBGA
+    'MACH4388A': ('384', 'MACH465', 'mach4a/mach4388a', True),
+    'MACH4517': ('512', 'MACH465', 'mach4/mach4517', False),    # M4A3-512/256, 388 fpBGA
+    'MACH4517A': ('512', 'MACH465', 'mach4a/mach4517a', True),
+}
+# Dies whose blocks pair up around a shared CSM: die: (blocks, CSM muxes,
+# selects per mux, CSM column parity of each block).
+PAIRED = {
+    '192/96': (12, 34, 27, (0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0)),
+    '384': (24, 36, 48, (0, 1, 1, 0) * 6),
+    '512': (32, 36, 64, (0, 1, 1, 0) * 8),
 }
 WIDTH = 80          # fuses per row; columns 66-79 are the x field
+
+
+def block_name(block):
+    """Block names: A to P, then AX to PX on the 384 and 512 dies."""
+    return chr(65 + block % 16) + ('X' if block >= 16 else '')
 CLOCK_BITS = (3, 7, 9, 11)  # x-field bits of block clock configuration 0..3
 
 
@@ -87,36 +105,37 @@ def geometry(die):
             sections += [(f'Central Switch Matrix for BLOCK {chr(65 + b)}', base, 7, WIDTH),
                          (f'Non-CSM fuses for BLOCK {chr(65 + b)}', base + 7 * WIDTH, 90, WIDTH)]
         return blocks, sections, 6 * 97 * WIDTH, 90
-    if die == '192/96':
-        # Pairs of blocks share a CSM of 27 rows of 68 fuses (select j of
-        # mux m in row 26 - j, column 2m + the block's parity), followed
-        # by one body per block: 90 product rows of 68 fuses, the four
-        # clock bits and the 16 macrocell words. The block on the even
-        # column owns the first body.
-        parity = (0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0)
-        columns, selects, body = 68, 27, 90 * 68 + 4 + 16 * 14
+    if die in PAIRED:
+        # Pairs of blocks share a CSM of one row per select (select j of
+        # mux m in row selects - 1 - j, column 2m + the block's parity),
+        # followed by one body per block: 90 product rows, the four clock
+        # bits and the 16 macrocell words. The block on the even column
+        # owns the first body.
+        count, muxes, selects, parity = PAIRED[die]
+        columns = 2 * muxes
+        body = 90 * columns + 4 + 16 * 14
         pair = selects * columns + 2 * body
         sections = []
-        for q in range(6):
+        for q in range(count // 2):
             base = pair * q
             members = sorted((2 * q, 2 * q + 1), key=lambda b: parity[b])
-            sections.append((f'Central Switch Matrix for BLOCKS {chr(65 + 2 * q)} and {chr(66 + 2 * q)}', base,
-                             selects, columns))
+            sections.append((f'Central Switch Matrix for BLOCKS {block_name(2 * q)} and {block_name(2 * q + 1)}',
+                             base, selects, columns))
             for index, b in enumerate(members):
                 start = base + selects * columns + index * body
-                sections += [(f'Product Term Array for BLOCK {chr(65 + b)}', start, 90, columns),
-                             (f'Clock configuration for BLOCK {chr(65 + b)}', start + 90 * columns, 1, 4),
-                             (f'Macrocells for BLOCK {chr(65 + b)}', start + 90 * columns + 4, 16, 14)]
-        for b in range(12):
+                sections += [(f'Product Term Array for BLOCK {block_name(b)}', start, 90, columns),
+                             (f'Clock configuration for BLOCK {block_name(b)}', start + 90 * columns, 1, 4),
+                             (f'Macrocells for BLOCK {block_name(b)}', start + 90 * columns + 4, 16, 14)]
+        for b in range(count):
             base = pair * (b // 2)
-            start = base + selects * columns + (0 if parity[b] == 0 else 1) * body
+            start = base + selects * columns + parity[b] * body
             blocks.append(dict(
                 mux=[[base + (selects - 1 - s) * columns + 2 * m + parity[b] for s in range(selects)]
-                     for m in range(34)],
+                     for m in range(muxes)],
                 rows=[start + r * columns for r in range(90)],
                 cells=[start + 90 * columns + 4 + 14 * c for c in range(16)],
                 clock=[start + 90 * columns + k for k in range(4)]))
-        return blocks, sorted(sections, key=lambda s: s[1]), 6 * pair, 90
+        return blocks, sorted(sections, key=lambda s: s[1]), count // 2 * pair, 90
     if die == '64/32':
         # Two halves of 189 rows. Rows 0-8 of a half hold the CSMs of two
         # blocks (even columns, clock bits in row 0; odd columns, clock bits

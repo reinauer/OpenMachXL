@@ -1134,7 +1134,7 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
         // Choose an adjacent unused node for unowned product groups.
         for (unsigned b = 0; b < d.blocks; ++b) {
             auto& block = hw.blocks[b];
-            std::fill(block.mux_codes.begin(), block.mux_codes.end(), (std::uint64_t(1) << d.slots) - 1);
+            std::fill(block.mux_codes.begin(), block.mux_codes.end(), mux_select_mask(d.slots));
             for (unsigned local = 0; local < d.cells; ++local) {
                 const auto cell  = b * d.cells + local;
                 const auto owner = placement.product_group_owner[cell];
@@ -1871,11 +1871,19 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
         if (d.lattice_electrical) {
             if (design.dos_compatibility && d.legacy_electrical_count)
                 hw.legacy_electrical = true;
-            // A block goes to low power when none of its macrocells is in
-            // use, or every one in use asks for low power. An I/O cell
-            // whose output enable can be true gets a slow slew rate.
+            // A block goes to low power when none of its macrocells or I/O
+            // cells is in use, or every macrocell in use asks for low power.
+            // An I/O cell whose output enable can be true gets a slow slew
+            // rate.
+            std::vector<bool> io_block_used(d.blocks);
+            for (const auto pin : placement.pins) {
+                const auto at =
+                    pin > 0 ? std::find(d.io_pins.begin(), d.io_pins.end(), unsigned(pin)) : d.io_pins.end();
+                if (at != d.io_pins.end())
+                    io_block_used[unsigned(at - d.io_pins.begin()) / ios] = true;
+            }
             for (unsigned b = 0; b < d.blocks; ++b) {
-                bool low = true;
+                bool low = hw.low_power.empty() ? !io_block_used[b] : true;
                 for (unsigned c = 0; c < d.cells; ++c) {
                     const auto cell = b * d.cells + c;
                     if (hw.low_power.empty() ? bool(used[cell]) : !hw.low_power[cell])

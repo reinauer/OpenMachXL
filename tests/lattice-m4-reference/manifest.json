@@ -482,6 +482,102 @@
    }
   },
   {
+   "device": "MACH4384",
+   "name": "c465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4384/c465.pla": "578df08479f2246fe9b616b7ba24c3b5245c43fda1800037c73c059039ad9bec",
+    "MACH4384/c465.plc": "866003dbbb40ed2daff5c74add8f8bd52cba1a96b7e8013c004ffa3e03851a2e",
+    "MACH4384/c465.jed": "34ca2641f3408cc30e884888248f11ab953b431af1ebd66e643baa71c4c3e8c2"
+   }
+  },
+  {
+   "device": "MACH4384",
+   "name": "k465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4384/k465.pla": "a51101badfffbd4b84b148d69e1be18c1470c268fffcc17ebbe55a532b9d2a97",
+    "MACH4384/k465.plc": "6cabde956e5e408aacd947c52f42d6a21d968ff36cc20a5e76b39b509e23a17b",
+    "MACH4384/k465.jed": "a65b928fa53f5aefe25b71dc7ed626f48f54236e24239728ef204d476139075b"
+   }
+  },
+  {
+   "device": "MACH4384A",
+   "name": "c465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4384A/c465.pla": "c0e1e40b7c7596d440a6676777355b14dd31bf6e6effe5e113934c4e6dc8260f",
+    "MACH4384A/c465.plc": "6bc9086758201dd8c5bd96d395a22fb16ecfb30febedbe6f5c2503a22eb6a9e2",
+    "MACH4384A/c465.jed": "60964cd76d87c3b8fa28878b95da32bbe8f963ca6a5cdd68f995ff5f921721db"
+   }
+  },
+  {
+   "device": "MACH4384A",
+   "name": "k465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4384A/k465.pla": "387befff20f6191615a14d3b48ff733e406d346bf2837b23cf313530b57bd6d0",
+    "MACH4384A/k465.plc": "cd5bba1c0c9c23df400e6b2f5f5774b8fb31165276d2db4210c84f24cf9a6960",
+    "MACH4384A/k465.jed": "97ea9eeda6bc3f6f18867c867ed61635f648033086b9e57e399fac9c158b5baf"
+   }
+  },
+  {
+   "device": "MACH4388A",
+   "name": "c465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4388A/c465.pla": "cb389a94dcfd19829bac2357d153d17343ecc12d52148a66ede5dfa55a81168b",
+    "MACH4388A/c465.plc": "361ef88741f76d778c8367fb25e6bf3c3486cedf1dc074aaee867cc116bcc642",
+    "MACH4388A/c465.jed": "6cdcf09c157b6c13bb4291c5268d39ca18c81e362126f9b9ba5286b14d39d75d"
+   }
+  },
+  {
+   "device": "MACH4388A",
+   "name": "k465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4388A/k465.pla": "8b48a99f32d68d6a2550dcf575ed84792a18b8e7a84872a8581a99f6e891dc7d",
+    "MACH4388A/k465.plc": "82df241ca54259af6a73ef364fb0ad240426bff57c4689f4f3a9195ffb5e2306",
+    "MACH4388A/k465.jed": "c29598343668ddc23d2724a04964ff86ed3f04041a0bbbd3db1569add73b3c7e"
+   }
+  },
+  {
    "device": "MACH446",
    "name": "k445",
    "options": [
@@ -991,6 +1087,70 @@
     "MACH448A/r446.pla": "182b7c99afa6a3f520286c459da276c698ea8f8920f1f47f14f52eb53a233307",
     "MACH448A/r446.plc": "97e39a5403468d930ccfe03188df98f651ada2dcedc2d1c7c0b32272788c99d1",
     "MACH448A/r446.jed": "eefbfd560405dca9b191ec8e9bcc2fa0a00e4403ac3d53880757c8e8e4f38058"
+   }
+  },
+  {
+   "device": "MACH4517",
+   "name": "c465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4517/c465.pla": "00c19824a5359259291d47f30f9536062e3bc31a9504c99e86afc0c39d9a0c2e",
+    "MACH4517/c465.plc": "002b62a91eca50c0ea0401de6b4855b4e73c195f5a7a925f898fe603dcaeaf28",
+    "MACH4517/c465.jed": "07983a0c179354c45dd9684275465ed2e5a436d9d3db2e4866e491e6a20430c1"
+   }
+  },
+  {
+   "device": "MACH4517",
+   "name": "k465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4517/k465.pla": "e7ca7378114312dca84eb3abcfd3b299ffac0d3b085e5d1e573be15dccd02d7f",
+    "MACH4517/k465.plc": "7f44aa3efb761d91f0865c9f06b0b07f528f3009901866f907b670163bb74347",
+    "MACH4517/k465.jed": "028593f45d20611713d41430ed33b535f257698d7daef732bce1a86f2f8e5b13"
+   }
+  },
+  {
+   "device": "MACH4517A",
+   "name": "c465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4517A/c465.pla": "35fe9ccf9ee7f182bed4aedf342d61284817abd443f841a740b4288b1de27e52",
+    "MACH4517A/c465.plc": "aa07b2040b95b8bc71ea4b5c5de91e338c0b5fff31cb92bae906c9437861ec22",
+    "MACH4517A/c465.jed": "1d889ca424f3c4a2ae24f20dc4907997459f395b95aa4ce91513932891de35c8"
+   }
+  },
+  {
+   "device": "MACH4517A",
+   "name": "k465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4517A/k465.pla": "09fbe78a2eeb456fe1a45a16e2ffd3c6c2d8c8eb15ab6f7dc309014351e99343",
+    "MACH4517A/k465.plc": "57975ff39ddd0abe341279e32e325cbb7692e61246f325ae0fc490d52e7e111f",
+    "MACH4517A/k465.jed": "8f1677740eb3a31004805f52f57146bf655da7852f83862159cf6117bf0a11fc"
    }
   },
   {

@@ -90,6 +90,7 @@ const std::vector<MachDeviceLayout>& device_layout_table()
             item.pins              = die.pins;
             item.blocks            = die.blocks;
             item.slots             = die.slots;
+            item.muxes             = unsigned(die.mux_sources.size()) / die.slots;
             item.rows              = die.rows;
             item.fuse_count        = die.fuses;
             item.io_pins           = die.io_pins;
@@ -218,7 +219,7 @@ std::uint64_t MachDeviceLayout::mux_code(unsigned mux, unsigned slot) const
         return slot > 1 ? 2 * slot - 1 : slot;
     }
     if (one_hot)
-        return ((std::uint64_t(1) << slots) - 1) ^ (std::uint64_t(1) << slot);
+        return mux_select_mask(slots) ^ (std::uint64_t(1) << slot);
     if (device == "MACH211")
         return (slot & 1) * 8 + ((slot & 3) >> 1) + (slot & ~3u) - (slot >> 3) * 6;
     return slots == 12 && slot > 5 ? slot + 2 : slot;
@@ -334,7 +335,7 @@ FuseImage encode_mach_device(const MachDeviceLayout& d, const MachDevicePhysical
                                "physical block dimensions differ");
         for (unsigned mux = 0; mux < d.muxes; ++mux) {
             auto addresses = d.mux_addresses(b, mux);
-            require_valid_encoding(block.mux_codes[mux] < (std::uint64_t(1) << addresses.size()),
+            require_valid_encoding((block.mux_codes[mux] & ~mux_select_mask(unsigned(addresses.size()))) == 0,
                                    "encoded mux exceeds physical width");
             for (unsigned bit = 0; bit < addresses.size(); ++bit)
                 image.fuses.at(addresses[bit]) = (block.mux_codes[mux] >> bit) & 1;
