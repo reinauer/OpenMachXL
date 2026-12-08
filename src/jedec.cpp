@@ -1,5 +1,6 @@
 #include "jedec.hpp"
 #include "device_family.hpp"
+#include "device_mach5.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -29,9 +30,19 @@ std::string format_hex_word(unsigned value)
     return out.str();
 }
 
-void write_fuse_record(std::ostream& out, const std::vector<std::uint8_t>& fuses, std::size_t start, std::size_t count)
+// The frame from STX to ETX with its transmission checksum.
+std::string finish_transmission(const std::string& frame)
 {
-    out << 'L' << std::setw(5) << std::setfill('0') << start << ' ';
+    std::uint32_t transmission = 0;
+    for (unsigned char c : frame)
+        transmission += c;
+    return frame + format_hex_word(transmission) + "\r\n";
+}
+
+void write_fuse_record(std::ostream& out, const std::vector<std::uint8_t>& fuses, std::size_t start, std::size_t count,
+                       int digits = 5)
+{
+    out << 'L' << std::setw(digits) << std::setfill('0') << start << ' ';
     for (auto n = start; n < start + count; ++n)
         out << char('0' + fuses[n]);
     out << "*\r\n";
@@ -183,6 +194,91 @@ void write_mach111_records(std::ostream& out, const FuseImage& image)
     out << "NOTE  Power Down bits descending by block *\r\n"
            "NOTE    and by macrocell within blocks.*\r\n";
 }
+
+// DesignDirect's form of a MACH 5 file, after the first field: the part
+// and the placement as notes, the fuse counts, each block by its rows, its
+// macrocell words and its block word, then the clock selects and the level-3
+// fuses in lines of 64. The E field has two rows for each block, power and
+// slew, and a last row for the fuses of the whole device.
+void write_mach5_records(std::ostream& out, const FuseImage& image, std::uint16_t checksum)
+{
+    const auto* part = mach5_find_part(image.device_label);
+    if (!part || part->device != image.device)
+        throw std::invalid_argument("MACH 5 JEDEC layout requires the ordering part number of its device");
+    const auto& d = mach5_device_layout(image.device);
+    if (image.pin_count != d.pins || image.fuses.size() != d.fuse_count() ||
+        image.electrical.size() != d.electrical_count(part->family))
+        throw std::invalid_argument("JEDEC image differs from physical device dimensions");
+    if (image.security || image.has_test_vectors || !image.user_code.empty())
+        throw std::invalid_argument("MACH 5 JEDEC layout has no security, vector or binary user-code record");
+    validate_jedec_text_field(image.user_text);
+    // A signal can lie on an I/O pin, on a clock pin or in a macrocell.
+    for (std::size_t pin = 0; pin < image.pin_signals.size(); ++pin)
+        if (!image.pin_signals[pin].empty()) {
+            const auto kind = pin && pin <= d.pins ? d.pin(unsigned(pin)).kind : Mach5PinKind::Unconnected;
+            if (kind != Mach5PinKind::Io && kind != Mach5PinKind::Clock)
+                throw std::invalid_argument("MACH 5 signal on a pin that carries none");
+        }
+    for (auto node = std::size_t(Mach5DeviceLayout::cells_per_block) * d.blocks(); node < image.node_signals.size();
+         ++node)
+        if (!image.node_signals[node].empty())
+            throw std::invalid_argument("MACH 5 signal in a macrocell the device does not have");
+    const auto signal = [](const std::vector<std::string>& names, std::size_t index) -> const std::string* {
+        if (index >= names.size() || names[index].empty())
+            return nullptr;
+        validate_jedec_text_field(names[index]);
+        return &names[index];
+    };
+    const auto pin_note = [&](unsigned pin) {
+        if (const auto* name = signal(image.pin_signals, pin))
+            out << "NOTE PINS     " << *name << " : " << d.pin_name(pin) << "*\r\n";
+    };
+    out << "NOTE DEVICE AMD " << image.device_label << " *\r\n"
+        << "NOTE         Pin Assignments        *\r\n";
+    // Block by block the buried macrocells and then the pins, in the
+    // order of the macrocells; the clock pins follow the last block.
+    for (unsigned block = 0; block < d.blocks(); ++block) {
+        for (unsigned cell = 0; cell < Mach5DeviceLayout::cells_per_block; ++cell)
+            if (const auto* name = signal(image.node_signals, Mach5DeviceLayout::cells_per_block * block + cell))
+                out << "NOTE NODES     " << *name << " : S" << block / 4 << 'B' << char('a' + block % 4) << 'M' << cell
+                    << "    *\r\n";
+        for (unsigned pad = 0; pad < Mach5DeviceLayout::cells_per_block; ++pad)
+            if (const unsigned pin = d.pad_pin(block, pad))
+                pin_note(pin);
+    }
+    for (auto pin : d.clock_pins)
+        pin_note(pin);
+    for (const auto& note : image.notes) {
+        validate_jedec_text_field(note);
+        out << "NOTE " << note << "*\r\n";
+    }
+    out << "QP" << image.pin_count << "*\r\nQF" << image.fuses.size() << "*\r\nF0*\r\n";
+    // Addresses have five digits, or six on every line of the larger dies.
+    const int digits  = image.fuses.size() < 100000 ? 5 : 6;
+    const auto record = [&](std::size_t start, std::size_t count) {
+        write_fuse_record(out, image.fuses, start, count, digits);
+    };
+    for (unsigned block = 0; block < d.blocks(); ++block) {
+        for (unsigned row = 0; row < Mach5DeviceLayout::rows; ++row)
+            record(d.block_address(block) + row * Mach5DeviceLayout::row_width, Mach5DeviceLayout::row_width);
+        for (unsigned cell = 0; cell < Mach5DeviceLayout::cells_per_block; ++cell)
+            record(d.macrocell_address(block, cell), Mach5MacrocellWord::bits);
+        record(d.block_word_address(block), Mach5BlockWord::bits);
+    }
+    const auto level3 = d.level3_select_address(0, 0, 0);
+    record(d.clock_select_address(0, 0), level3 - d.clock_select_address(0, 0));
+    for (auto start = level3; start < image.fuses.size(); start += Mach5DeviceLayout::row_width)
+        record(start, std::min<std::size_t>(Mach5DeviceLayout::row_width, image.fuses.size() - start));
+    out << 'E';
+    const std::size_t block_rows = image.electrical.size() - image.electrical.size() % 18;
+    for (std::size_t n = 0; n < image.electrical.size(); ++n) {
+        if (n && (n >= block_rows ? n == block_rows : n % 18 == 0 || n % 18 == 2))
+            out << "\r\n ";
+        out << char('0' + image.electrical[n]);
+    }
+    out << "*\r\nC" << format_hex_word(checksum) << "*\r\nUA" << (image.user_text.empty() ? "--" : image.user_text)
+        << "*\r\n";
+}
 }  // namespace
 
 std::uint16_t fuse_checksum(const FuseImage& image)
@@ -207,7 +303,9 @@ std::string serialize_jedec(const FuseImage& image, const std::string& preamble)
     if (image.device.empty() || image.design.empty())
         throw std::invalid_argument("JEDEC device and design identifiers are required");
     validate_jedec_text_field(image.device);
-    if (!image.device_label.empty()) {
+    if (image.layout == JedecLayout::Mach5) {
+        validate_jedec_text_field(image.device_label);
+    } else if (!image.device_label.empty()) {
         validate_jedec_text_field(image.device_label);
         auto label = image.device_label;
         for (auto& c : label)
@@ -237,8 +335,14 @@ std::string serialize_jedec(const FuseImage& image, const std::string& preamble)
     if (!heading.empty() && heading.back() != '\n')
         heading += "\r\n";
     std::ostringstream frame;
-    frame << '\x02' << (image.device_label.empty() ? image.device : image.device_label) << "\r\n"
+    const bool mach5 = image.layout == JedecLayout::Mach5;
+    frame << '\x02' << (image.device_label.empty() || mach5 ? image.device : image.device_label) << "\r\n"
           << image.design << "*\r\n";
+    if (mach5) {
+        write_mach5_records(frame, image, checksum);
+        frame << '\x03';
+        return heading + finish_transmission(frame.str());
+    }
     if (image.has_test_vectors)
         frame << "QV" << std::setw(4) << std::setfill('0') << image.test_vectors.size() << "*\r\n";
     frame << "QP" << image.pin_count << "*\r\nQF" << image.fuses.size() << "*\r\n"
@@ -293,10 +397,6 @@ std::string serialize_jedec(const FuseImage& image, const std::string& preamble)
     if (!image.has_test_vectors)
         write_user_code();
     frame << '\x03';
-    auto text                  = frame.str();
-    std::uint32_t transmission = 0;
-    for (unsigned char c : text)
-        transmission += c;
-    return heading + text + format_hex_word(transmission) + "\r\n";
+    return heading + finish_transmission(frame.str());
 }
 }  // namespace machxl

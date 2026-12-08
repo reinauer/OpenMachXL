@@ -2,8 +2,9 @@
 """Validate and compare ASCII JEDEC fuse maps without third-party packages.
 
 Supports QF, F, L, binary E and C records. Notes and the initial free-text
-header do not affect comparison, except its MACH device identifier. All
-other records (including security and vectors)
+header do not affect comparison, except the header's MACH device identifier
+and the MACH 5 part number of a `NOTE DEVICE AMD` note, which takes its
+place. All other records (including security and vectors)
 must match in order after whitespace normalization; their device semantics
 are not interpreted. This is file comparison, not hardware equivalence.
 
@@ -91,6 +92,12 @@ def parse(data: bytes, *, max_fuses: int = 16_000_000) -> Jedec:
                 device = device_match[1]
             continue
         if record.startswith("N"):
+            # A MACH 5 file names its part in a note; its header is free
+            # text. The part number tells more than a device name: the
+            # meaning of the electrical fuses depends on the family.
+            part_match = re.fullmatch(r"NOTE\s+DEVICE\s+AMD\s+(M5(?:A|LV)?-\d+/\d+-\w+)", record)
+            if part_match:
+                device = part_match[1]
             continue
         if record.startswith("QF"):
             match = re.fullmatch(r"QF\s*(\d+)", record)
