@@ -1188,6 +1188,10 @@ class ModernCandidate
     void build_input_problem();
     InputPinAttempt attempt_routes(const std::vector<unsigned>& assigned);
     void capture_report(FuseImage& image, bool successful);
+    void report_node(FitterReportData& report, const Output& out);
+    std::string control_label(const char* kind, const std::string& key, const Output& out,
+                              const FitterReportNode& node, unsigned cell);
+    void report_block_routes(FitterReportData& report, FuseImage& image);
     void capture_failed_route();
     PlacementRouteFeedback failed_route_target() const;
     void apply_input_route();
@@ -2059,151 +2063,186 @@ void ModernCandidate::capture_report(FuseImage& image, bool successful)
     for (const auto& entry : outputs) {
         if (output_aliases.count(entry.first))
             continue;
-        const auto& out = entry.second;
-        FitterReportNode node;
-        node.name           = out.name;
-        node.input_register = input_registers.count(out.name) != 0;
-        if (node.input_register) {
-            const auto io = register_ios.at(out.name);
-            node.block    = int(io / ios);
-            node.cell     = int(io % ios);
-            node.number   = int(d.blocks * d.cells + io + 2);
-            node.pin      = int(pins.at(input_registers.at(out.name))->number);
-        } else {
-            const auto cell   = cells.at(out.name);
-            node.block        = int(cell / d.cells);
-            node.cell         = int(cell % d.cells);
-            node.number       = int(cell + 2);
-            node.pin          = pins.at(out.name)->node ? -1 : int(pins.at(out.name)->number);
-            node.asynchronous = !(modes[cell] & 512);
-            node.low_power    = !hw.low_power.empty() && hw.low_power[cell];
-            // The selected auxiliary input, not the source term count,
-            // distinguishes a product XOR input from grounded XOR input.
-            // Borrowing can move even a one-term equation into the OR leg.
-            node.xor_mode = (modes[cell] & 1) ? 'G' : 'P';
-            if (d.die == "MACH446")
-                node.power_annotation = mach446_power_annotation(
-                    cell, Mach446PowerRequest::source(low_power.count(out.name) != 0), hw, steering_owners);
-        }
-        node.implied              = !pins.at(out.name)->node;
-        node.paired               = node.pin >= 0;
-        node.explicit_output_pair = paired_pins.count(out.name) != 0;
-        // The macrocell of an output pair goes by the node's name
-        // when something reads the node or the node has a location,
-        // which it takes over from a pad that is fixed to a pin.
-        for (const auto& alias : output_aliases)
-            if (alias.second == out.name &&
-                (std::find(pla.inputs.begin(), pla.inputs.end(), alias.first) != pla.inputs.end() ||
-                 std::any_of(original_design.pins.begin(), original_design.pins.end(), [&](const Pin& p) {
-                     return p.name == alias.first && p.number != 0;
-                 }))) {
-                node.name    = alias.first;
-                node.implied = false;
-                break;
-            }
-        node.logic = out.function == "COM" ? 'C' : out.function == "T" ? 'T' : out.function == "G" ? 'L' : 'D';
-        // Report the external phase, including declared pin inversion.
-        // Buried nodes always report H.
-        node.negative = !pins.at(out.name)->node && (out.negative != pins.at(out.name)->inverted);
-        // An equation without products still occupies one grounded term.
-        node.product_terms =
-            node.input_register ? 0 : std::max<unsigned>(1, unsigned(pla.terms[out.column].size()));
-        if (xor_left.count(out.name))
-            node.xor_terms = unsigned(pla.terms[xor_left.at(out.name)].size());
-        if (!node.input_register)
-            report.blocks[unsigned(node.block)].product_terms += node.product_terms + node.xor_terms;
-        auto append_column = [&](unsigned column) {
-            for (const auto& term : pla.terms[column])
-                for (unsigned i = 0; i < term.size(); ++i)
-                    if (term[i] != '-' &&
-                        std::find(node.fanins.begin(), node.fanins.end(), pla.inputs[i]) == node.fanins.end())
-                        node.fanins.push_back(pla.inputs[i]);
-        };
-        append_column(out.column);
-        if (xor_left.count(out.name))
-            append_column(xor_left.at(out.name));
-        node.data_fanins = node.fanins;
-        for (const auto& control : controls[out.name]) {
-            if (control.first != "C" || (!node.input_register && local_clocks[cells.at(out.name)]))
-                append_column(control.second);
-            if (control.first == "C" && !node.input_register && local_clocks[cells.at(out.name)])
-                for (const auto& term : pla.terms[control.second])
-                    for (unsigned i = 0; i < term.size(); ++i)
-                        if (term[i] != '-')
-                            node.product_clock_fanins.push_back(pla.inputs[i]);
-            std::string key;
-            for (const auto& term : pla.terms[control.second])
-                key += term + ";";
-            if (control.first == "RE")
-                node.reset = key;
-            if (control.first == "PR")
-                node.preset = key;
-            if (control.first == "OE")
-                node.oe_expression = key;
-        }
-        if (out.function != "COM") {
-            if (node.input_register)
-                node.clock = "Ck" + std::to_string(input_clocks[register_ios.at(out.name)]);
-            else {
-                const auto cell = cells.at(out.name);
-                node.clock      = local_clocks[cell] ? "P"
-                                  : clock_indices[cell] > 0
-                                      ? "Ck" + std::to_string(clock_indices[cell])
-                                      : std::string(1, char('A' + node.block)) + std::to_string(node.cell);
-            }
-        }
-        if (!node.input_register) {
-            const auto cell    = cells.at(out.name);
-            auto control_label = [&](const char* kind, const std::string& key) {
-                if (key.empty()) {
-                    if (out.function == "COM")
-                        return std::string{};
-                    // A synchronous-mode register with neither a
-                    // reset nor a set equation takes the block's
-                    // terms: B0 resets, B1 presets. With one of the
-                    // two written, the other one is the block term
-                    // that the written one does not use.
-                    unsigned slot = kind == std::string("RE") ? 0 : 1;
-                    // A constant is written out as ground, and so
-                    // is the other one beside it.
-                    if (!(modes[cell] & 512) || controls[out.name].count(kind))
-                        return std::string("G");
-                    const char* written = controls[out.name].count("RE")   ? "RE"
-                                          : controls[out.name].count("PR") ? "PR"
-                                                                           : nullptr;
-                    if (written) {
-                        const auto column = controls[out.name].at(written);
-                        if (pla.terms[column].empty())
-                            return std::string("G");
-                        slot = 2;
-                        for (unsigned used = 0; used < 2; ++used)
-                            if (global_controls[node.block][used] >= 0 &&
-                                control_term(column) ==
-                                    control_term(unsigned(global_controls[node.block][used]))) {
-                                slot = 1 - used;
-                                break;
-                            }
-                    }
-                    if (slot < 2 && global_controls[node.block][slot] >= 0)
-                        return std::string("B") + std::to_string(slot);
-                    return std::string("G");
-                }
-                if (!(modes[cell] & 512))
-                    return std::string("P");
-                const auto column = controls[out.name].at(kind);
-                for (unsigned slot = 0; slot < 2; ++slot)
-                    if (global_controls[node.block][slot] >= 0 &&
-                        control_term(column) == control_term(unsigned(global_controls[node.block][slot])))
-                        return std::string("B") + std::to_string(slot);
-                return std::string{};
-            };
-            node.reset  = control_label("RE", node.reset);
-            node.preset = control_label("PR", node.preset);
-            if (node.negative && (options.external_best_polarity || out.function == "T"))
-                std::swap(node.reset, node.preset);
-        }
-        report.nodes.push_back(std::move(node));
+        report_node(report, entry.second);
     }
+    report_block_routes(report, image);
+    finalize_fitter_report_data(design, image, report);
+    for (auto& pin : report.pins)
+        pin.retained_clock = retained_clock_pins.count(pin.name) != 0;
+    if (successful && d.die == "MACH446")
+        report.estimated_static_icc_milliamps = corrected_mach446_icc(hw);
+    if (!successful) {
+        report.partitioned = report.partition_total = unsigned(report.nodes.size());
+        report.placed = report.placement_total = unsigned(report.nodes.size() + report.pins.size());
+        for (const auto& b : routed.blocks) {
+            report.routing_total += unsigned(b.signal_to_mux.size());
+            report.routed += unsigned(std::count_if(b.signal_to_mux.begin(), b.signal_to_mux.end(),
+                                                    [](int mux) { return mux >= 0; }));
+        }
+        for (auto input : unavailable_inputs)
+            for (bool used : fanout[input])
+                if (used)
+                    ++report.routing_total;
+        report.retained_image = std::make_shared<FuseImage>(image);
+    }
+    *fitting.report     = report;
+    image.fitter_report = std::move(report);
+}
+
+void ModernCandidate::report_node(FitterReportData& report, const Output& out)
+{
+    FitterReportNode node;
+    node.name           = out.name;
+    node.input_register = input_registers.count(out.name) != 0;
+    if (node.input_register) {
+        const auto io = register_ios.at(out.name);
+        node.block    = int(io / ios);
+        node.cell     = int(io % ios);
+        node.number   = int(d.blocks * d.cells + io + 2);
+        node.pin      = int(pins.at(input_registers.at(out.name))->number);
+    } else {
+        const auto cell   = cells.at(out.name);
+        node.block        = int(cell / d.cells);
+        node.cell         = int(cell % d.cells);
+        node.number       = int(cell + 2);
+        node.pin          = pins.at(out.name)->node ? -1 : int(pins.at(out.name)->number);
+        node.asynchronous = !(modes[cell] & 512);
+        node.low_power    = !hw.low_power.empty() && hw.low_power[cell];
+        // The selected auxiliary input, not the source term count,
+        // distinguishes a product XOR input from grounded XOR input.
+        // Borrowing can move even a one-term equation into the OR leg.
+        node.xor_mode = (modes[cell] & 1) ? 'G' : 'P';
+        if (d.die == "MACH446")
+            node.power_annotation = mach446_power_annotation(
+                cell, Mach446PowerRequest::source(low_power.count(out.name) != 0), hw, steering_owners);
+    }
+    node.implied              = !pins.at(out.name)->node;
+    node.paired               = node.pin >= 0;
+    node.explicit_output_pair = paired_pins.count(out.name) != 0;
+    // The macrocell of an output pair goes by the node's name
+    // when something reads the node or the node has a location,
+    // which it takes over from a pad that is fixed to a pin.
+    for (const auto& alias : output_aliases)
+        if (alias.second == out.name &&
+            (std::find(pla.inputs.begin(), pla.inputs.end(), alias.first) != pla.inputs.end() ||
+             std::any_of(original_design.pins.begin(), original_design.pins.end(), [&](const Pin& p) {
+                 return p.name == alias.first && p.number != 0;
+             }))) {
+            node.name    = alias.first;
+            node.implied = false;
+            break;
+        }
+    node.logic = out.function == "COM" ? 'C' : out.function == "T" ? 'T' : out.function == "G" ? 'L' : 'D';
+    // Report the external phase, including declared pin inversion.
+    // Buried nodes always report H.
+    node.negative = !pins.at(out.name)->node && (out.negative != pins.at(out.name)->inverted);
+    // An equation without products still occupies one grounded term.
+    node.product_terms =
+        node.input_register ? 0 : std::max<unsigned>(1, unsigned(pla.terms[out.column].size()));
+    if (xor_left.count(out.name))
+        node.xor_terms = unsigned(pla.terms[xor_left.at(out.name)].size());
+    if (!node.input_register)
+        report.blocks[unsigned(node.block)].product_terms += node.product_terms + node.xor_terms;
+    auto append_column = [&](unsigned column) {
+        for (const auto& term : pla.terms[column])
+            for (unsigned i = 0; i < term.size(); ++i)
+                if (term[i] != '-' &&
+                    std::find(node.fanins.begin(), node.fanins.end(), pla.inputs[i]) == node.fanins.end())
+                    node.fanins.push_back(pla.inputs[i]);
+    };
+    append_column(out.column);
+    if (xor_left.count(out.name))
+        append_column(xor_left.at(out.name));
+    node.data_fanins = node.fanins;
+    for (const auto& control : controls[out.name]) {
+        if (control.first != "C" || (!node.input_register && local_clocks[cells.at(out.name)]))
+            append_column(control.second);
+        if (control.first == "C" && !node.input_register && local_clocks[cells.at(out.name)])
+            for (const auto& term : pla.terms[control.second])
+                for (unsigned i = 0; i < term.size(); ++i)
+                    if (term[i] != '-')
+                        node.product_clock_fanins.push_back(pla.inputs[i]);
+        std::string key;
+        for (const auto& term : pla.terms[control.second])
+            key += term + ";";
+        if (control.first == "RE")
+            node.reset = key;
+        if (control.first == "PR")
+            node.preset = key;
+        if (control.first == "OE")
+            node.oe_expression = key;
+    }
+    if (out.function != "COM") {
+        if (node.input_register)
+            node.clock = "Ck" + std::to_string(input_clocks[register_ios.at(out.name)]);
+        else {
+            const auto cell = cells.at(out.name);
+            node.clock      = local_clocks[cell] ? "P"
+                              : clock_indices[cell] > 0
+                                  ? "Ck" + std::to_string(clock_indices[cell])
+                                  : std::string(1, char('A' + node.block)) + std::to_string(node.cell);
+        }
+    }
+    if (!node.input_register) {
+        const auto cell    = cells.at(out.name);
+        node.reset  = control_label("RE", node.reset, out, node, cell);
+        node.preset = control_label("PR", node.preset, out, node, cell);
+        if (node.negative && (options.external_best_polarity || out.function == "T"))
+            std::swap(node.reset, node.preset);
+    }
+    report.nodes.push_back(std::move(node));
+}
+
+// The label of a register's reset or preset in the report: P for its own
+// product, B0 or B1 for a block term, G for ground.
+std::string ModernCandidate::control_label(const char* kind, const std::string& key, const Output& out,
+                                           const FitterReportNode& node, unsigned cell)
+{
+    if (key.empty()) {
+        if (out.function == "COM")
+            return std::string{};
+        // A synchronous-mode register with neither a
+        // reset nor a set equation takes the block's
+        // terms: B0 resets, B1 presets. With one of the
+        // two written, the other one is the block term
+        // that the written one does not use.
+        unsigned slot = kind == std::string("RE") ? 0 : 1;
+        // A constant is written out as ground, and so
+        // is the other one beside it.
+        if (!(modes[cell] & 512) || controls[out.name].count(kind))
+            return std::string("G");
+        const char* written = controls[out.name].count("RE")   ? "RE"
+                              : controls[out.name].count("PR") ? "PR"
+                                                               : nullptr;
+        if (written) {
+            const auto column = controls[out.name].at(written);
+            if (pla.terms[column].empty())
+                return std::string("G");
+            slot = 2;
+            for (unsigned used = 0; used < 2; ++used)
+                if (global_controls[node.block][used] >= 0 &&
+                    control_term(column) ==
+                        control_term(unsigned(global_controls[node.block][used]))) {
+                    slot = 1 - used;
+                    break;
+                }
+        }
+        if (slot < 2 && global_controls[node.block][slot] >= 0)
+            return std::string("B") + std::to_string(slot);
+        return std::string("G");
+    }
+    if (!(modes[cell] & 512))
+        return std::string("P");
+    const auto column = controls[out.name].at(kind);
+    for (unsigned slot = 0; slot < 2; ++slot)
+        if (global_controls[node.block][slot] >= 0 &&
+            control_term(column) == control_term(unsigned(global_controls[node.block][slot])))
+            return std::string("B") + std::to_string(slot);
+    return std::string{};
+}
+
+void ModernCandidate::report_block_routes(FitterReportData& report, FuseImage& image)
+{
     for (unsigned b = 0; b < d.blocks; ++b) {
         for (unsigned i = 0; i < route_inputs[b].size(); ++i) {
             const auto input = route_inputs[b][i];
@@ -2236,27 +2275,6 @@ void ModernCandidate::capture_report(FuseImage& image, bool successful)
                 report.blocks[b].clocks.push_back({image.pin_signals[pin], int(clock), int(pin), negative});
             }
     }
-    finalize_fitter_report_data(design, image, report);
-    for (auto& pin : report.pins)
-        pin.retained_clock = retained_clock_pins.count(pin.name) != 0;
-    if (successful && d.die == "MACH446")
-        report.estimated_static_icc_milliamps = corrected_mach446_icc(hw);
-    if (!successful) {
-        report.partitioned = report.partition_total = unsigned(report.nodes.size());
-        report.placed = report.placement_total = unsigned(report.nodes.size() + report.pins.size());
-        for (const auto& b : routed.blocks) {
-            report.routing_total += unsigned(b.signal_to_mux.size());
-            report.routed += unsigned(std::count_if(b.signal_to_mux.begin(), b.signal_to_mux.end(),
-                                                    [](int mux) { return mux >= 0; }));
-        }
-        for (auto input : unavailable_inputs)
-            for (bool used : fanout[input])
-                if (used)
-                    ++report.routing_total;
-        report.retained_image = std::make_shared<FuseImage>(image);
-    }
-    *fitting.report     = report;
-    image.fitter_report = std::move(report);
 }
 
 void ModernCandidate::capture_failed_route()
