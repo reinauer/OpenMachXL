@@ -1,0 +1,225 @@
+{
+ "description": "Vantis DesignDirect R1.1.0.17 fitter results for the MACH 5 devices: M5, M5A and M5LV parts on the six dies, in every die and package that a design was fitted to. Each .JED is the JEDEC file DesignDirect wrote, unchanged, in the directory of its device; `part` is the ordering part number it names and `covers` what the case was chosen for. The native codec must decode every fuse of a file into the fields of the device and encode the fields to the same fuses, and the native JEDEC writer must write DesignDirect's bytes from the NOTE DEVICE line to the end of the user-code record. The text before the notes, with the tool's name and the date, is not compared.",
+ "cases": [
+  {
+   "device": "MACH128100",
+   "part": "M5-128/68-10YC",
+   "package": "100PQFP",
+   "name": "cks4",
+   "covers": "All four clock pins as logic signals, each read in one segment or in both.",
+   "sha256": {
+    "MACH128100/cks4.JED": "a9bb2f654bf2458c75fb4cc46123df9d40b42305b8911ccf38ae7e95a5c7e07d"
+   }
+  },
+  {
+   "device": "MACH128100",
+   "part": "M5-128/68-10YC",
+   "package": "100PQFP",
+   "name": "pwr5",
+   "covers": "The four power levels on five used blocks, in the codes of the M5 family; a register beside combinatorial macrocells; signals routed through level 3.",
+   "sha256": {
+    "MACH128100/pwr5.JED": "4226723fa06e33eb98d98d7d4f85bd46bea701875d8ccc76396f96c310c4d3bc"
+   }
+  },
+  {
+   "device": "MACH128101",
+   "part": "M5LV-128/68-5VC",
+   "package": "100TQFP",
+   "name": "c445",
+   "covers": "Combinatorial macrocells of up to four product terms, one with an inverted output.",
+   "sha256": {
+    "MACH128101/c445.JED": "beb65ac1de6968166598eccc6a309fc1bcb78dee7b2d50a3cd8a4836ac3229f2"
+   }
+  },
+  {
+   "device": "MACH128144",
+   "part": "M5LV-128/104-5VC",
+   "package": "144TQFP",
+   "name": "lle2",
+   "covers": "Latches with an active-low product-term enable.",
+   "sha256": {
+    "MACH128144/lle2.JED": "dc76f54143a7c6c5850ff41649b65d5409937aed8b003d0d767104e29cd6b3a2"
+   }
+  },
+  {
+   "device": "MACH128144",
+   "part": "M5-128/104-7YC",
+   "package": "144PQFP",
+   "name": "ptc3",
+   "covers": "Registers on two product-term clocks and on a pin clock in one block.",
+   "sha256": {
+    "MACH128144/ptc3.JED": "d5624561809c3417c2918b01cee890192cc2c1a4edc95fe676e4b0d151edbf57"
+   }
+  },
+  {
+   "device": "MACH128144",
+   "part": "M5-128/104-7YC",
+   "package": "144PQFP",
+   "name": "pwlo",
+   "covers": "Every used block at Low power, which leaves the turbo fuse at 0.",
+   "sha256": {
+    "MACH128144/pwlo.JED": "257617e07711cd3c8d780064adedffce403eeb4c6a30dea9a9e53bc8536951de"
+   }
+  },
+  {
+   "device": "MACH128144",
+   "part": "M5LV-128/104-5VC",
+   "package": "144TQFP",
+   "name": "pwr7",
+   "covers": "The four power levels on five used blocks, in the codes of the M5LV family.",
+   "sha256": {
+    "MACH128144/pwr7.JED": "eda0d2974c4844ebd73719d9a37a3f4e83675f186ff454dcaa475d616483eeec"
+   }
+  },
+  {
+   "device": "MACH128144",
+   "part": "M5-128/104-7YC",
+   "package": "144PQFP",
+   "name": "wd16",
+   "covers": "A combinatorial macrocell of 16 product terms: four clusters steered to it.",
+   "sha256": {
+    "MACH128144/wd16.JED": "c4c15148ded1616eeba7b15e9c74a911517b15a96b8282e4df1a6e7cb637462a"
+   }
+  },
+  {
+   "device": "MACH128160",
+   "part": "M5A-128/120-5YC",
+   "package": "160PQFP",
+   "name": "pwr9",
+   "covers": "The four power levels on five used blocks, in the codes of the M5A family.",
+   "sha256": {
+    "MACH128160/pwr9.JED": "9beb1e56ba2a712773f2b7b0e69cbee3bb2e55ee529ffd9afe0a24d41a245d3a"
+   }
+  },
+  {
+   "device": "MACH192144",
+   "part": "M5-192/104-7YC",
+   "package": "144PQFP",
+   "name": "c445",
+   "covers": "Combinatorial macrocells of up to four product terms on the die of three segments.",
+   "sha256": {
+    "MACH192144/c445.JED": "eb0717a41f34492f4b6a093f514c2634b4eaf0b7a8a60f97c46f102d885df5d9"
+   }
+  },
+  {
+   "device": "MACH192160",
+   "part": "M5A-192/120-5YC",
+   "package": "160PQFP",
+   "name": "pup2",
+   "covers": "The pull-up fuse of the M5A family; one output with slow slew beside fast ones; a register.",
+   "sha256": {
+    "MACH192160/pup2.JED": "6c44c0f2717798665b71f572279ee15cf2e34095703ee22ba1be89bde8700d76"
+   }
+  },
+  {
+   "device": "MACH192208",
+   "part": "M5-192/160-7YC",
+   "package": "208PQFP",
+   "name": "rd01",
+   "covers": "A random design of 78 macrocells in all 12 blocks: 25 registers, 42 buried macrocells in NOTE NODES lines, 74 pins and 180 array inputs routed through level 3.",
+   "sha256": {
+    "MACH192208/rd01.JED": "bd3a0f6096021e90e1d25d775ceb3c6f23ab025f30d5a12c6047c5a41f570f82"
+   }
+  },
+  {
+   "device": "MACH256144",
+   "part": "M5LV-256/104-5VC",
+   "package": "144TQFP",
+   "name": "c445",
+   "covers": "Combinatorial macrocells of up to four product terms on the die of four segments.",
+   "sha256": {
+    "MACH256144/c445.JED": "d15c6157b345c78061ebf2080d11fd2ae7d5407b35b23ed57e53992440447a29"
+   }
+  },
+  {
+   "device": "MACH256208",
+   "part": "M5-256/160-7YC",
+   "package": "208PQFP",
+   "name": "cen5",
+   "covers": "Three pin clocks in one block: two falling edges, each with a clock enable, and a rising edge.",
+   "sha256": {
+    "MACH256208/cen5.JED": "356d6dbabaf445ddfad91ef82cdc8e2b3b163de1139112390eb43fd1d8c761e7"
+   }
+  },
+  {
+   "device": "MACH256208",
+   "part": "M5A-256/160-5YC",
+   "package": "208PQFP",
+   "name": "sr3b",
+   "covers": "Three reset terms in one block, one of them also the preset of another register.",
+   "sha256": {
+    "MACH256208/sr3b.JED": "e56051fef1adf5a99ca70faeb2f9b0f0f761cd4a96a22b56fe8c43321afeda03"
+   }
+  },
+  {
+   "device": "MACH320160",
+   "part": "M5-320/120-7HC",
+   "package": "160PQFP",
+   "name": "c445",
+   "covers": "Combinatorial macrocells of up to four product terms on the die of five segments.",
+   "sha256": {
+    "MACH320160/c445.JED": "c196cadbca6394e37f9ae8e0c6255b500e9a0b2e714a7b80f3490c58f48c2fae"
+   }
+  },
+  {
+   "device": "MACH320208",
+   "part": "M5A-320/160-5HC",
+   "package": "208PQFP",
+   "name": "lrg5",
+   "covers": "An active-high latch beside registers on two pin clocks in one block; the latch enable is a clock pin read as a signal.",
+   "sha256": {
+    "MACH320208/lrg5.JED": "02e29d62ddb3d525d472a539c4baa0375db2dd4b30636c12b287be78aa4f0b39"
+   }
+  },
+  {
+   "device": "MACH320256",
+   "part": "M5LV-320/192-7AC",
+   "package": "256BGA",
+   "name": "t445",
+   "covers": "T flip-flops. A ball-grid package: the notes name balls.",
+   "sha256": {
+    "MACH320256/t445.JED": "ec97da5aea712f978c8d6a4e98689c9928b14627fdf06b15d0c77c30a327284b"
+   }
+  },
+  {
+   "device": "MACH384208",
+   "part": "M5LV-384/160-10HC",
+   "package": "208PQFP",
+   "name": "cks5",
+   "covers": "Two clock pins as logic signals, read in three of the six segments; one of them also clocks a register.",
+   "sha256": {
+    "MACH384208/cks5.JED": "b7263b4dbe1c6c08d3fc86e119385ba4e25fd9db4f5bf8629df154eb8bca0e1a"
+   }
+  },
+  {
+   "device": "MACH384240",
+   "part": "M5-384/184-7HC",
+   "package": "240PQFP",
+   "name": "o445",
+   "covers": "Outputs enabled by a product term.",
+   "sha256": {
+    "MACH384240/o445.JED": "d24d95e4b2fda3a850aac1e2646d51618844de4f84f91d92e0cf0e370b4d6fab"
+   }
+  },
+  {
+   "device": "MACH384256",
+   "part": "M5A-384/192-5AC",
+   "package": "256BGA",
+   "name": "l215",
+   "covers": "Active-high latches enabled from a clock pin. A ball-grid package.",
+   "sha256": {
+    "MACH384256/l215.JED": "15795da6aadd5e67bc29d192c169adf0d996df9d365d3c402177ea72a31d4e42"
+   }
+  },
+  {
+   "device": "MACH512352",
+   "part": "M5A-512/256-7AC",
+   "package": "352BGA",
+   "name": "rd13",
+   "covers": "A random design of 112 macrocells in 24 of the 32 blocks: 44 registers, 80 buried macrocells in NOTE NODES lines, 76 pins and 273 array inputs routed through level 3. A ball-grid package.",
+   "sha256": {
+    "MACH512352/rd13.JED": "6771b3cf5ae36a0ae98218edac33af233e19efc1c95817bc03577ea56b2b5161"
+   }
+  }
+ ]
+}
