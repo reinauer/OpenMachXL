@@ -39,6 +39,9 @@ struct MachDeviceLayout
     // MACH 4A part.
     bool lattice_electrical = false;
     bool pull_up            = false;
+    // The fitter follows the Lattice fitter where it differs from MACHFITR:
+    // on the Lattice parts, and on MACH446 unless --compatibility.
+    bool lattice_rules = false;
     // Size of the per-macrocell power record kept for the fitter.
     unsigned low_power_count = 0;
     // Electrical fuse count of MACHXL's per-macrocell form (MACH446 only),

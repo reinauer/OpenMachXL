@@ -1016,6 +1016,96 @@
    }
   },
   {
+   "device": "MACH446",
+   "name": "c445",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH446/c445.pla": "fad3fc6530d4a14870bcab27b5ff1c42f4fc3ef057e3827b0ac277a9dff81fdf",
+    "MACH446/c445.jed": "81ac2e8fe00e6b398737b411be6813db2f531f99ed80a3ce7d7c15cfe59aa92b"
+   }
+  },
+  {
+   "device": "MACH446",
+   "name": "c446",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH446/c446.pla": "db4a1f7ea9f66a1948188c7901f62f6fbf83b027016b199773a40cf9f9d8f040",
+    "MACH446/c446.jed": "0a18466e58ab8d26daf2055234924ac23a9f3346989960f98f46e0ecf2df7369"
+   }
+  },
+  {
+   "device": "MACH446",
+   "name": "r14451",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH446/r14451.pla": "50d5e90c6f4048bfad396e820b9aa9a9c2fcd38ef2d241cf865b096ea8ee9660",
+    "MACH446/r14451.jed": "14c45efad0ecf450d2c19dc97fda8cb45bbde98bce8f9218c0be35e69cfd5b00"
+   }
+  },
+  {
+   "device": "MACH446",
+   "name": "r14452",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH446/r14452.pla": "7d12c916b8ae7f84907e85e5a3bcbe401c082b086a3d7096444864dad189d26b",
+    "MACH446/r14452.jed": "16265fb48102285e34be3584fbb1f646e8a046f6ccbe168663e833e987598c55"
+   }
+  },
+  {
+   "device": "MACH446",
+   "name": "r14461",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH446/r14461.pla": "fc70f9a4b78ba746342677181d88ad3e38e1a85a35b0d69fbdfabdd672f815b8",
+    "MACH446/r14461.jed": "c6b7428cd4fdad801116f2dba544b25663fc81a2501c479100e23c3f0f78c5c6"
+   }
+  },
+  {
+   "device": "MACH446",
+   "name": "r14462",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH446/r14462.pla": "4d0ac30096ab21105256671064ed16ac8d5fadceec8e1f82e4ca8c2960f19c4e",
+    "MACH446/r14462.jed": "638a9afaa1210082e23db4688f8f2d95097a8af090a3542208ff12411daa57e1"
+   }
+  },
+  {
    "device": "MACH446A",
    "name": "k445",
    "options": [

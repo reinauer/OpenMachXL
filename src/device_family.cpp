@@ -38,12 +38,14 @@ const std::vector<MachDeviceLayout>& device_layout_table()
         }
         const auto lattice = [](MachDeviceLayout& item) {
             item.lattice_electrical      = true;
+            item.lattice_rules           = true;
             item.electrical_prefix_count = item.zero_hold_bit ? 1 : 0;
             item.electrical_count =
                 item.electrical_prefix_count + item.blocks * (1 + item.ios_per_block()) + (item.pull_up ? 1u : 0u);
         };
-        // MACH446 writes the Lattice form; MACHXL's per-macrocell form
-        // stays available for --compatibility.
+        // MACH446 writes the Lattice form and follows the Lattice fitter;
+        // MACHXL's per-macrocell form and MACHFITR's rules stay available
+        // for --compatibility.
         auto& mach446 = *std::find_if(data.begin(), data.end(), [](const auto& d) { return d.device == "MACH446"; });
         mach446.legacy_electrical_count = mach446.electrical_count;
         lattice(mach446);

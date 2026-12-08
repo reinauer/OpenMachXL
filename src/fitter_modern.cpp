@@ -36,6 +36,16 @@ struct Output
     bool inverted, negative;
 };
 
+// The device as the fitter sees it: MACHFITR's rules on MACH446 under
+// --compatibility.
+MachDeviceLayout fitting_layout(const Design& design)
+{
+    auto layout = mach_device_layout(design.device);
+    if (design.dos_compatibility && layout.device == "MACH446")
+        layout.lattice_rules = false;
+    return layout;
+}
+
 // One fit of a MACH3/4 layout: the design and its PLA as the preparation
 // stages below leave them, the signals the placer arranges and the image
 // of the first placement that routes. It holds pointers into its own
@@ -47,7 +57,8 @@ struct ModernFit
           options(options),
           fitting(fitting),
           design(original_design),
-          d(mach_device_layout(design.device)),
+          layout(fitting_layout(design)),
+          d(layout),
           mach355(d.die == "MACH355"),
           ios(mach355 ? 16 : 8)
     {
@@ -59,6 +70,7 @@ struct ModernFit
     const OptimizerOptions& options;
     FitterOptions& fitting;
     Design design;
+    const MachDeviceLayout layout;
     const MachDeviceLayout& d;
     const bool mach355;
     const unsigned ios;

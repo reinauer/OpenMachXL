@@ -1246,7 +1246,7 @@ bool ModernPlacer::assign_outputs(unsigned b)
         // The Lattice fitter offers I/O cells in the order of their output
         // slot, the I/O cell modulo 8. The orders differ only where the
         // output switch wraps around a block of 16 I/O cells.
-        if (ios == 16 && d.device != d.die)
+        if (ios == 16 && d.lattice_rules)
             std::stable_sort(result.begin(), result.end(), [](unsigned x, unsigned y) { return x % 8 < y % 8; });
         return result;
     };
@@ -1435,12 +1435,11 @@ PlacementRouteFeedback ModernPlacer::complete(const std::vector<bool>& can_move)
         throw PhysicalPlacementFailure("input-register pin placement retry");
     // The Lattice fitter offers floating inputs the dedicated input pins
     // first, then the clock pins, then the I/O pins; MACHFITR offers all
-    // in pin order. The Lattice parts are the devices that are not an
-    // original die.
+    // in pin order.
     std::vector<unsigned> input_pin_order;
     for (unsigned pin = 1; pin <= d.pins; ++pin)
         input_pin_order.push_back(pin);
-    if (d.device != d.die) {
+    if (d.lattice_rules) {
         const auto rank = [&](unsigned pin) { return io_for_pin(pin) >= 0 ? 2 : clock_pin(pin) ? 1 : 0; };
         std::stable_sort(input_pin_order.begin(), input_pin_order.end(),
                          [&](unsigned x, unsigned y) { return rank(x) < rank(y); });
