@@ -1882,6 +1882,17 @@
    }
   },
   {
+   "name": "r14462",
+   "pla": "r14462.pla",
+   "options": [],
+   "jedec": "r14462.jed",
+   "sha256": {
+    "r14462.pla": "4d0ac30096ab21105256671064ed16ac8d5fadceec8e1f82e4ca8c2960f19c4e",
+    "r14462.pld": "9b6a11aa9dea070cf58d86eafdacfaf87393bfba24f460ab76fa8163032a1544",
+    "r14462.jed": "58084530f1681ba59ec2a9db38c14677e7e813a518e5dcf0d232a7d693784a07"
+   }
+  },
+  {
    "name": "r14651",
    "pla": "r14651.pla",
    "options": [],
@@ -5071,11 +5082,6 @@
    "pla": "r12311.pla",
    "options": [],
    "reason": "native placement differs from DOS MACHFITR: the first output retry differs (DOS moves o22, native o32); with the outputs fixed at either fitter's final pins both write the same fuses"
-  },
-  {
-   "pla": "r14462.pla",
-   "options": [],
-   "reason": "native placement differs from DOS MACHFITR"
   },
   {
    "pla": "r14650.pla",

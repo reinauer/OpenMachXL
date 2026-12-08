@@ -1622,8 +1622,15 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
             if (signal != signals.end()) {
                 const auto at =
                     signal->input_register ? unsigned(signal->paired_input) : unsigned(signal - signals.begin());
-                logical_owner[i]                  = int(at);
-                input_problem.external_movable[i] = can_move[at];
+                logical_owner[i] = int(at);
+                // MACHFITR gives a registered pin output's feedback its own node
+                // signal, which its retry-owner scan never moves. The output can
+                // still be moved through a later owner.
+                const auto* pin                   = pins.at(pla.inputs[i]);
+                const bool register_feedback      = outputs.count(pla.inputs[i]) && !pin->node &&
+                                               outputs.at(pla.inputs[i]).function != "COM" &&
+                                               !paired_pins.count(pla.inputs[i]);
+                input_problem.external_movable[i] = can_move[at] && !register_feedback;
             }
         }
         for (auto at : placement.global_order)
