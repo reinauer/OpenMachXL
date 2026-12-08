@@ -1094,6 +1094,15 @@ FuseImage fit_family_prepared(const Design& original_design, const Pla& prepared
         for (unsigned input = 0; input < p.inputs.size(); ++input) {
             const auto& name = p.inputs[input];
             const auto owner = output_aliases.count(name) ? output_aliases.at(name) : name;
+            // A blocking owner is advanced only if its own record carries
+            // a cell candidate list (10e8:9cdc via 10c8:1da8). The node
+            // record behind a registered pad, or a node paired with a pin,
+            // has none: the pad record owns the candidates.
+            const auto feedback = output_indices.find(name);
+            if (output_aliases.count(name) ||
+                (feedback != output_indices.end() && !paired_pins.count(name) && !input_pairs.count(name) &&
+                 !pins.at(name)->node && registered[feedback->second]))
+                continue;
             if (placement_signals.count(owner))
                 input_problem.external_movable[input] = movable->at(placement_signals.at(owner));
         }
@@ -1312,6 +1321,22 @@ FuseImage fit_family_prepared(const Design& original_design, const Pla& prepared
         if (input_route.outer_signal >= 0) {
             const auto& name = p.inputs[unsigned(input_route.outer_signal)];
             target           = int(placement_signals.at(output_aliases.count(name) ? output_aliases.at(name) : name));
+        } else if (movable) {
+            // Without a movable blocker, retry the latest output of the
+            // first failed block that has another candidate (10e0:a07e
+            // scans signals of that block backwards). Other blocks keep
+            // their cells.
+            int failed = -1;
+            for (unsigned b = 0; b < input_route.blocks.size() && failed < 0; ++b)
+                if (input_route.blocks[b].unrouted)
+                    failed = int(b);
+            if (failed >= 0)
+                for (auto it = placement.global_order.rbegin(); it != placement.global_order.rend(); ++it)
+                    if (placement.cells[*it] >= 0 && placement.cells[*it] / int(d.cells) == failed &&
+                        movable->at(*it)) {
+                        target = int(*it);
+                        break;
+                    }
         }
         throw FamilyRouteRetry{target};
     }
