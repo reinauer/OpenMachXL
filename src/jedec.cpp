@@ -106,7 +106,7 @@ void write_device_family_records(std::ostream& out, const FuseImage& image)
         // Lattice dies: sections of whole fuse rows.
         for (const auto& section : d.fuse_sections) {
             out << "NOTE  " << section.note << " *\r\n";
-            write_multiline_fuse_record(out, image, section.start, section.rows, d.row_width);
+            write_multiline_fuse_record(out, image, section.start, section.rows, section.width);
         }
     } else if (d.legacy110) {
         for (unsigned b = 0; b < d.blocks; ++b)

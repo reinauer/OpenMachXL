@@ -53,6 +53,12 @@ DIES = {
     'MACH464A': ('64/32', 'MACH445', 'mach4a/mach464a', True),
     'MACH468': ('64/32', 'MACH445', 'mach4/mach468', False),    # 48 TQFP
     'MACH468A': ('64/32', 'MACH445', 'mach4a/mach468a', True),
+    'MACH496': ('96/48', 'MACH445', 'mach4/mach496', False),    # M4-96/48, 100 TQFP
+    'MACH496A': ('96/48', 'MACH445', 'mach4a/mach496a', True),
+    'MACH4192': ('192/96', 'MACH465', 'mach4/mach4192', False),    # M4-192/96, 144 TQFP
+    'MACH4192A': ('192/96', 'MACH465', 'mach4a/mach4192a', True),
+    'MACH4193': ('192/96', 'MACH465', 'mach4/mach4193', False),    # 144 caBGA
+    'MACH4193A': ('192/96', 'MACH465', 'mach4a/mach4193a', True),
 }
 WIDTH = 80          # fuses per row; columns 66-79 are the x field
 CLOCK_BITS = (3, 7, 9, 11)  # x-field bits of block clock configuration 0..3
@@ -61,8 +67,56 @@ CLOCK_BITS = (3, 7, 9, 11)  # x-field bits of block clock configuration 0..3
 def geometry(die):
     """Fuse addresses of a die: per block the mux select fuses
     [mux][select], the product rows, the macrocell words and the clock
-    bits, plus the JEDEC sections."""
+    bits, plus the JEDEC sections (note, start, rows, row width), the
+    fuse count and the number of product rows per block."""
     blocks = []
+    if die == '96/48':
+        # Each block is 97 rows: 7 CSM rows (selects 0-6 in row j on the
+        # even column, selects 7-13 in row 13 - j on the odd column; clock
+        # bits in row 0), then the 64/32 product array.
+        sections = []
+        for b in range(6):
+            base = 97 * WIDTH * b
+            rows = [base + (7 + r) * WIDTH for r in range(90)]
+            blocks.append(dict(
+                mux=[[base + (s if s < 7 else 13 - s) * WIDTH + 2 * m + (s >= 7) for s in range(14)]
+                     for m in range(33)],
+                rows=rows,
+                cells=[rows[11 * (c // 2) + 5 * (c % 2) + 5] + 66 for c in range(16)],
+                clock=[base + 66 + bit for bit in CLOCK_BITS]))
+            sections += [(f'Central Switch Matrix for BLOCK {chr(65 + b)}', base, 7, WIDTH),
+                         (f'Non-CSM fuses for BLOCK {chr(65 + b)}', base + 7 * WIDTH, 90, WIDTH)]
+        return blocks, sections, 6 * 97 * WIDTH, 90
+    if die == '192/96':
+        # Pairs of blocks share a CSM of 27 rows of 68 fuses (select j of
+        # mux m in row 26 - j, column 2m + the block's parity), followed
+        # by one body per block: 90 product rows of 68 fuses, the four
+        # clock bits and the 16 macrocell words. The block on the even
+        # column owns the first body.
+        parity = (0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0)
+        columns, selects, body = 68, 27, 90 * 68 + 4 + 16 * 14
+        pair = selects * columns + 2 * body
+        sections = []
+        for q in range(6):
+            base = pair * q
+            members = sorted((2 * q, 2 * q + 1), key=lambda b: parity[b])
+            sections.append((f'Central Switch Matrix for BLOCKS {chr(65 + 2 * q)} and {chr(66 + 2 * q)}', base,
+                             selects, columns))
+            for index, b in enumerate(members):
+                start = base + selects * columns + index * body
+                sections += [(f'Product Term Array for BLOCK {chr(65 + b)}', start, 90, columns),
+                             (f'Clock configuration for BLOCK {chr(65 + b)}', start + 90 * columns, 1, 4),
+                             (f'Macrocells for BLOCK {chr(65 + b)}', start + 90 * columns + 4, 16, 14)]
+        for b in range(12):
+            base = pair * (b // 2)
+            start = base + selects * columns + (0 if parity[b] == 0 else 1) * body
+            blocks.append(dict(
+                mux=[[base + (selects - 1 - s) * columns + 2 * m + parity[b] for s in range(selects)]
+                     for m in range(34)],
+                rows=[start + r * columns for r in range(90)],
+                cells=[start + 90 * columns + 4 + 14 * c for c in range(16)],
+                clock=[start + 90 * columns + k for k in range(4)]))
+        return blocks, sorted(sections, key=lambda s: s[1]), 6 * pair, 90
     if die == '64/32':
         # Two halves of 189 rows. Rows 0-8 of a half hold the CSMs of two
         # blocks (even columns, clock bits in row 0; odd columns, clock bits
@@ -79,11 +133,12 @@ def geometry(die):
                 rows=rows,
                 cells=[rows[11 * (c // 2) + 5 * (c % 2) + 5] + 66 for c in range(16)],
                 clock=[csm_half * half + 8 * parity * WIDTH + 66 + bit for bit in CLOCK_BITS]))
-        sections = [('Interleaved Central Switch Matrices for BLOCKS A and D', 0, 9),
-                    ('Non-CSM fuses for BLOCK A', 9 * WIDTH, 90), ('Non-CSM fuses for BLOCK B', 99 * WIDTH, 90),
-                    ('Interleaved Central Switch Matrices for BLOCKS B and C', half, 9),
-                    ('Non-CSM fuses for BLOCK C', half + 9 * WIDTH, 90),
-                    ('Non-CSM fuses for BLOCK D', half + 99 * WIDTH, 90)]
+        sections = [('Interleaved Central Switch Matrices for BLOCKS A and D', 0, 9, WIDTH),
+                    ('Non-CSM fuses for BLOCK A', 9 * WIDTH, 90, WIDTH),
+                    ('Non-CSM fuses for BLOCK B', 99 * WIDTH, 90, WIDTH),
+                    ('Interleaved Central Switch Matrices for BLOCKS B and C', half, 9, WIDTH),
+                    ('Non-CSM fuses for BLOCK C', half + 9 * WIDTH, 90, WIDTH),
+                    ('Non-CSM fuses for BLOCK D', half + 99 * WIDTH, 90, WIDTH)]
         return blocks, sections, 378 * WIDTH, 90
     assert die == '32/32'
     # Rows 0-5: CSMs of both blocks (A even, B odd columns; clock bits in
@@ -97,8 +152,9 @@ def geometry(die):
             rows=rows,
             cells=[rows[6 * c + 5] + 66 for c in range(16)],
             clock=[5 * b * WIDTH + 66 + bit for bit in CLOCK_BITS]))
-    sections = [('Interleaved Central Switch Matrices for BLOCKS A and B', 0, 6),
-                ('Non-CSM fuses for BLOCK A', 6 * WIDTH, 98), ('Non-CSM fuses for BLOCK B', 104 * WIDTH, 98)]
+    sections = [('Interleaved Central Switch Matrices for BLOCKS A and B', 0, 6, WIDTH),
+                ('Non-CSM fuses for BLOCK A', 6 * WIDTH, 98, WIDTH),
+                ('Non-CSM fuses for BLOCK B', 104 * WIDTH, 98, WIDTH)]
     return blocks, sections, 202 * WIDTH, 98
 
 
@@ -198,13 +254,19 @@ def main():
             clocks = clocks * 2
         blocks, sections, fuses, rows = geometry(die)
         slots = len(wiring[0])
-        assert len(wiring) == 33 and all(len(mux) == slots for mux in wiring), device
-        assert len(io_pins) == 32, device
+        assert len(wiring) == len(blocks[0]['mux']) and all(len(mux) == slots for mux in wiring), device
+        assert len(io_pins) % len(blocks) == 0, device
         owned = [a for blk in blocks for mux in blk['mux'] for a in mux]
-        owned += [r + c for blk in blocks for r in blk['rows'] for c in range(66)]
+        owned += [r + c for blk in blocks for r in blk['rows'] for c in range(2 * len(wiring))]
         owned += [w + bit for blk in blocks for w in blk['cells'] for bit in range(14)]
         owned += [a for blk in blocks for a in blk['clock']]
         assert len(owned) == len(set(owned)) and max(owned) < fuses, device
+        # The JEDEC sections write every fuse once, in order.
+        position = 0
+        for _, start, count, width in sections:
+            assert start == position, (device, start)
+            position += count * width
+        assert position == fuses, device
         def array(values):
             return '{' + ','.join(map(str, values)) + '}'
         flat = lambda key: [a for blk in blocks for item in blk[key] for a in (item if isinstance(item, list) else [item])]
@@ -212,7 +274,7 @@ def main():
                     f'{str(pull_up).lower()},{array(io_pins)},{array(dedicated)},{array(sources)},{array(clocks)},'
                     f'{array([s for mux in wiring for s in mux])},{array(flat("mux"))},{array(flat("rows"))},'
                     f'{array(flat("cells"))},{array(flat("clock"))},'
-                    f'{{{",".join(f"{{{chr(34)}{n}{chr(34)},{s},{r}}}" for n, s, r in sections)}}}}},')
+                    f'{{{",".join(f"{{{chr(34)}{n}{chr(34)},{s},{r},{w}}}" for n, s, r, w in sections)}}}}},')
         frontend.append(f'{{"{device}",{{{pins},"{" ".join(supply)}"}}}},')
     (ROOT / 'src/device_lattice_tables.inc').write_text('\n'.join(layouts) + '\n')
     (ROOT / 'src/device_lattice_dies.inc').write_text('\n'.join(dies) + '\n')

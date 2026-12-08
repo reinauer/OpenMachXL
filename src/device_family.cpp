@@ -120,7 +120,6 @@ const std::vector<MachDeviceLayout>& device_layout_table()
                 item.control_bit_addresses[b].assign(clocks, clocks + 4);
             }
             item.fuse_sections = die.sections;
-            item.row_width     = 80;
             // The original geometry fields do not describe these dies.
             item.block_bases.assign(item.blocks, 0);
             item.block_offsets.assign(item.blocks, 0);
