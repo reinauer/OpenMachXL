@@ -33,11 +33,12 @@ pull-up bit.
 | M4-256/128, M4A-256/128 | 256 BGA | MACH467, MACH467A | MACH465 |
 | M4A3-256/128 | 256 fpBGA | MACH470A; MACH470 without the pull-up bit | MACH465 |
 
-The smallest Lattice parts have dies of their own. The fitter treats the
-32/32 die like MACH355 (one macrocell per I/O cell, no input registers) and
-the 64/32 die like MACH445, with the dies' own switch matrices and fuse maps.
-Both have two clock pins: block clocks 2 and 3 come from the same pins as
-clocks 0 and 1.
+Other Lattice parts have dies of their own. The fitter uses each die's own
+switch matrices and fuse map with the rules of an original device: the
+32/32 die like MACH355 (one macrocell per I/O cell, no input registers), the
+64/32 and 96/48 dies like MACH445, the 192/96 die like MACH465. The 32/32
+and 64/32 dies have two clock pins: block clocks 2 and 3 come from the same
+pins as clocks 0 and 1.
 
 | Lattice part | Package | Device | Die |
 | --- | --- | --- | --- |
@@ -47,6 +48,9 @@ clocks 0 and 1.
 | M4-64/32, M4A-64/32 | 44 PLCC | MACH463, MACH463A | 64/32 |
 | M4-64/32, M4A-64/32 | 44 TQFP | MACH464, MACH464A | 64/32 |
 | M4-64/32, M4A-64/32 | 48 TQFP | MACH468, MACH468A | 64/32 |
+| M4-96/48, M4A-96/48 | 100 TQFP | MACH496, MACH496A | 96/48 |
+| M4-192/96, M4A-192/96 | 144 TQFP | MACH4192, MACH4192A | 192/96 |
+| M4A3-192/96 | 144 caBGA | MACH4193A; MACH4193 without the pull-up bit | 192/96 |
 
 Pins of the array packages are numbered by ball index, as in the Lattice
 device data. On the 256-ball BGA, inputs 393 and 394 follow the data sheet

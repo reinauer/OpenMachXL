@@ -2,6 +2,134 @@
  "description": "ispLEVER Classic 2.1 Machfitr results for the Lattice MACH 4 and 4A devices, fitted with its default options (MACHFITR +r +s x=524288 +c +g). Each .plc is the placement ispLEVER wrote, with node numbers converted to MACHFITR numbering (ispLEVER node QP+1+cell is cell+2, also in the Pair comments). The native fitter must write the same main and electrical fuses when given that placement.",
  "cases": [
   {
+   "device": "MACH4192",
+   "name": "c465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4192/c465.pla": "4fee44b6d947c409b4ec296b2f1e5f4868b2d5ddc28561673e529cc13023aa1f",
+    "MACH4192/c465.plc": "cfa2eab7e0f55f4292e264722b0487260185c11165b255c319c077d124fe97c8",
+    "MACH4192/c465.jed": "9894f6f8a2b58ccf3d7da95fa0db4d13fe8074262b7f618bd4cd0225e9487b34"
+   }
+  },
+  {
+   "device": "MACH4192",
+   "name": "o465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4192/o465.pla": "4bb8e57021e670c41ac1b817b27e0ca296808f02925dbaf1c281699416f44aa6",
+    "MACH4192/o465.plc": "b47abd7c494a7b0dd0ff745222a54f25e3b80dba029aaedfdbd168d4f5db3f46",
+    "MACH4192/o465.jed": "b47bddbbf45fc65b03dac2390ebbaf294a19c8955703402e70b46ce53830cc6f"
+   }
+  },
+  {
+   "device": "MACH4192A",
+   "name": "c465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4192A/c465.pla": "b1fdcb8c880881590f48f1b26bbcba1345a8296c5975492bf767d4656366048f",
+    "MACH4192A/c465.plc": "49ca5a588058e0f6eb46d03379bb9bc9d4cac4e8f3b1653ebbed801bb3ed9c95",
+    "MACH4192A/c465.jed": "5f2dd4c7613d712eccd72c7dde6e24f2ea56a2e44587736b775aeced6d41742e"
+   }
+  },
+  {
+   "device": "MACH4192A",
+   "name": "o465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4192A/o465.pla": "d74180a20274f7fcfaf87053f2e50880e51455b65adda4b4d581808dbceecf64",
+    "MACH4192A/o465.plc": "1320ceaeeaac09d071c7105cb9b8f2e6d46e1c1ae7d0812a9c0205342eb0b9d4",
+    "MACH4192A/o465.jed": "11150b454851c1086ae1b504825d82e644350c4d2f583b0a477241e2bc160ffc"
+   }
+  },
+  {
+   "device": "MACH4193",
+   "name": "k465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4193/k465.pla": "44129f78167bcdfa8ccda69810df2fe6324248c18a69ac4590974f13e12387f4",
+    "MACH4193/k465.plc": "738bd3c6b0061da5b2ca134c9b1767110b7a0da7cd0654b958ce943588d07f92",
+    "MACH4193/k465.jed": "6cad1c833e1a87c5da948a748f366a8fda47497a7fc83c74cbb684d3e9657745"
+   }
+  },
+  {
+   "device": "MACH4193",
+   "name": "r465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4193/r465.pla": "048c89a51f8124fa7ccc6a3dbcbe62c461f5555bd8af7de1c886bf3f84e13a01",
+    "MACH4193/r465.plc": "45dc0f607dc35ee671a294bd016de95f152ac463e5b6bc7e5266f32822196632",
+    "MACH4193/r465.jed": "1cc577cbd42ed710934232a142bf6472263dc687f3afe610db340b2e1038dd0a"
+   }
+  },
+  {
+   "device": "MACH4193A",
+   "name": "k465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4193A/k465.pla": "a4fc09aa0c19a90a29a50ceefa7e26d72288b9bc591e2e028fc0a7413bb8487f",
+    "MACH4193A/k465.plc": "ee6956978c253b9edf5d78cb297c5b9a43a4d62f1b096f5dbd83cabd5f568a1d",
+    "MACH4193A/k465.jed": "74477d546e77232b829e7035a2781099788173ace4aee37f74e65575acde993d"
+   }
+  },
+  {
+   "device": "MACH4193A",
+   "name": "r465",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4193A/r465.pla": "03097d810b989dfd4d26ca730cbc21f1343c4cb6c24b41d166dfe440e4c8dcda",
+    "MACH4193A/r465.plc": "6767eb78f2a088e1ded311f49a9ce201bc84e1c4e92550d9e07a84698abf2b5a",
+    "MACH4193A/r465.jed": "b6ceae20832dd091be08d148c10bdc51d4c415b11554683f2b40275037c3ed76"
+   }
+  },
+  {
    "device": "MACH432",
    "name": "k435",
    "options": [
@@ -1839,6 +1967,70 @@
     "MACH470A/r465.pla": "7bf48dabf424b966f0a3072af52a6c4e05a5dba8dd4a3326feff9bd3e4a4ddd2",
     "MACH470A/r465.plc": "5f3bc3bc2e273b1697edd1b556b62f7aa15f097ca10f339f153de29d6c9f42a7",
     "MACH470A/r465.jed": "2981ccc3c2e4439fed132d350afc727c768c265ebfc2a61a9e435d2f2e71fdc0"
+   }
+  },
+  {
+   "device": "MACH496",
+   "name": "c445",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH496/c445.pla": "e87aaa1bd2df816d8b687449730bb5e495248c4598ce059ccfb3d93a35817046",
+    "MACH496/c445.plc": "5a11da1229be1b13cdda966aa0853e429ad5727fc5248fb91311067b562faf4f",
+    "MACH496/c445.jed": "3eb8d905c12b039aa68e5a5b07d2d243809ea84535897e4f552e5b3e324d1e58"
+   }
+  },
+  {
+   "device": "MACH496",
+   "name": "k445",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH496/k445.pla": "ff24859079a0760352fbb99f552e463844e18403e64f1ca9e34e083b40aa3b02",
+    "MACH496/k445.plc": "4db5ed1b9726d7e6511cbc4950549f5cd2a11cc5528ad5ca3d634e7dbe675f3b",
+    "MACH496/k445.jed": "adad28617031c6d4ced005f7552eff7f5577765f5291364531e0bf62bfee1591"
+   }
+  },
+  {
+   "device": "MACH496A",
+   "name": "c445",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH496A/c445.pla": "ff4bc9dc172e577ca6c58f77d60ec8336840cf84f4a07acacc6e2989910f5d94",
+    "MACH496A/c445.plc": "6930df3489a85b83371c61d300c488c24a18c1d37946babc99629d5f1de5ddfc",
+    "MACH496A/c445.jed": "68de32520beae49fd740363ccafbb57e4e4b1f302e5218e6d24bf8bfcb0ee16f"
+   }
+  },
+  {
+   "device": "MACH496A",
+   "name": "k445",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH496A/k445.pla": "24238fecf3a8810308bbfddbea13d54c81da43e9e444b2b4bbfc6d15d0b9ac62",
+    "MACH496A/k445.plc": "9170f25fac1195c12a69cc0865918cc4e48f4b05aed66fba7eb7fc4a97894516",
+    "MACH496A/k445.jed": "ed73afd96abb3ca1b9c3a50815f92753c65ee6dff0cda4bc4a97b06c6d8f168e"
    }
   }
  ]

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <regex>
 #include <sstream>
 #include <stdexcept>
@@ -57,8 +58,19 @@ int main(int argc,char**argv) {
         check(std::all_of(visits.begin(), visits.end(),
                           [&](auto n) { return n == 1 || (n == 0 && d.explicit_addresses()); }),
               "physical map has overlaps or holes");
-        if (d.explicit_addresses())
-            check(spares == (d.blocks == 2 ? 2372 : 4380), "spare fuse count differs from the die");
+        if (d.explicit_addresses()) {
+            // Spare fuses of each die, and JEDEC sections that write every
+            // fuse once and in order.
+            const std::map<std::size_t, long> expected{{16160, 2372}, {30240, 4380}, {46560, 6780}, {87192, 0}};
+            check(expected.count(d.fuse_count) && spares == expected.at(d.fuse_count),
+                  "spare fuse count differs from the die");
+            std::size_t position = 0;
+            for (const auto& section : d.fuse_sections) {
+                check(section.start == position, "JEDEC sections leave a gap");
+                position += std::size_t(section.rows) * section.width;
+            }
+            check(position == d.fuse_count, "JEDEC sections differ from the fuse count");
+        }
         if(d.die!=name) {
             // Lattice packages and dies: no MACHXL reference exists.
             FuseImage image;image.device=name;image.pin_count=d.pins;image.fuses.resize(d.fuse_count);

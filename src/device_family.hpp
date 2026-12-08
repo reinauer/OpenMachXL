@@ -60,10 +60,9 @@ struct MachDeviceLayout
     {
         std::string note;
         std::size_t start;
-        unsigned rows;
+        unsigned rows, width;
     };
     std::vector<FuseSection> fuse_sections;
-    unsigned row_width = 0;
     bool explicit_addresses() const { return !mux_select_addresses.empty(); }
     unsigned ios_per_block() const { return unsigned(io_pins.size()) / blocks; }
     std::size_t block_control_bit(unsigned block, unsigned bit) const;
