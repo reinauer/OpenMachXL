@@ -250,6 +250,9 @@ a programming file:
   can supply placement constraints. On the Lattice parts, floating inputs
   get the dedicated input pins first, then the clock pins, then the I/O
   pins, as in the Lattice fitter; MACHFITR offers all pins in pin order.
+  On the 256/160-192 die, an output is offered the I/O cells its macrocell
+  reaches in the order of their output slot, the I/O cell modulo 8, as in
+  the Lattice fitter.
 - **Logic-block allocation:** partitions equations across blocks and assigns
   macrocells, buried nodes, and product terms. Product-term steering allows
   equations to use neighboring resources where the device supports it.

@@ -1118,6 +1118,11 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
             for (unsigned k = 0; k < (ios == 16 ? 8u : 4u); ++k)
                 result.push_back(ios == 16 ? (d.output_switch_wraps ? (local + 9 + k) % 16 : (local / 8) * 8 + k)
                                            : (local / 2 + 5 + k) % 8);
+            // The Lattice fitter offers I/O cells in the order of their output
+            // slot, the I/O cell modulo 8. The orders differ only where the
+            // output switch wraps around a block of 16 I/O cells.
+            if (ios == 16 && d.device != d.die)
+                std::stable_sort(result.begin(), result.end(), [](unsigned x, unsigned y) { return x % 8 < y % 8; });
             return result;
         };
         for (unsigned index = 0; index < io_outputs.size(); ++index) {
