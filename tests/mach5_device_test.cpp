@@ -588,9 +588,38 @@ int main()
     CHECK(mach5_find_part("M5-256/160-7YI") != nullptr);
     CHECK(mach5_find_part("M5-256/160", 'Y')->package == "208PQFP");
     CHECK(mach5_find_part("M5-256/160", 'V') == nullptr && mach5_find_part("M5-256/161", 'Y') == nullptr);
-    CHECK(mach5_find_part("M5-256/160") == nullptr && mach5_find_part("M5-256/160-YC") == nullptr);
+    CHECK(mach5_find_part("M5-256/160") == nullptr && mach5_find_part("M5-256/160-C") == nullptr);
     CHECK(mach5_find_part("M5-256/160-7Y") == nullptr && mach5_find_part("M5-256/160-7YX") == nullptr);
     CHECK(mach5_find_part("M5-256/160-7VC") == nullptr && mach5_find_part("") == nullptr);
+    // The speed can be left out.
+    CHECK(mach5_find_part("M5-256/160-YC") == mach5_find_part("M5-256/160-7YC"));
+
+    // A design names its part by the ordering part number, or by the device
+    // with A or LV behind it for the M5A or the M5LV part. A device name
+    // tells no speed. Letter case is ignored.
+    {
+        const auto numbered = mach5_select("m5a-192/120-5yc");
+        CHECK(numbered.part == mach5_find_part("M5A-192/120", 'Y') && numbered.number == "M5A-192/120-5YC");
+        const auto m5 = mach5_select("MACH128100");
+        CHECK(m5.part == mach5_find_part("M5-128/68", 'Y') && m5.number == "M5-128/68-YC");
+        const auto m5a = mach5_select("mach128100a");
+        CHECK(m5a.part == mach5_find_part("M5A-128/68", 'Y') && m5a.number == "M5A-128/68-YC");
+        const auto m5lv = mach5_select("MACH128101LV");
+        CHECK(m5lv.part == mach5_find_part("M5LV-128/68", 'V') && m5lv.number == "M5LV-128/68-VC");
+        // Two packages share MACH128144: the first part of the list is named.
+        CHECK(mach5_select("MACH128144LV").number == "M5LV-128/104-VC");
+        // No M5A part has the 208-pin package of the 192-macrocell die.
+        CHECK(!mach5_select("MACH192208A").part && mach5_select("MACH192208").part);
+        CHECK(!mach5_select("M5-256/160-7VC").part && !mach5_select("MACH131").part && !mach5_select("").part);
+        for (const auto& part : parts) {
+            const auto selected = mach5_select(part.type + "-7" + part.package_letter + "C");
+            CHECK(selected.part == &part && mach5_find_part(selected.number) == &part);
+            const char* suffix[] = {"", "A", "LV"};
+            const auto named     = mach5_select(part.device + suffix[static_cast<unsigned>(part.family)]);
+            CHECK(named.part && named.part->family == part.family && named.part->device == part.device);
+            CHECK(mach5_find_part(named.number) == named.part);
+        }
+    }
 
     std::cout << "MACH 5 device layout tests passed\n";
 }
