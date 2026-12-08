@@ -10,6 +10,10 @@ header is not compared; ispLEVER writes its own device names.
 
 ispLEVER writes no placement for the 64/64 parts. Their PLAs name the pins
 ispLEVER chose instead; it fits those PLAs to the same JEDEC files.
+
+Other cases without a placement test free placement: the native fitter
+fits the PLA that ispLEVER fitted without pins and must choose the same
+placement.
 """
 import hashlib
 import json

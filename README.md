@@ -252,7 +252,9 @@ a programming file:
   pins, as in the Lattice fitter; MACHFITR offers all pins in pin order.
 - **Logic-block allocation:** partitions equations across blocks and assigns
   macrocells, buried nodes, and product terms. Product-term steering allows
-  equations to use neighboring resources where the device supports it.
+  equations to use neighboring resources where the device supports it. On
+  the Lattice parts, the partition is improved in three rounds of moves and
+  pair exchanges, as in the Lattice fitter; MACHFITR runs one round.
 - **Signal routing:** connects inputs and feedback through the central switch
   matrix, retrying alternative placements and partitions when necessary.
 - **Clocks and controls:** allocates dedicated clocks, register controls,
