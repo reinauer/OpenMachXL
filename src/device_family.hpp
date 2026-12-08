@@ -44,7 +44,29 @@ struct MachDeviceLayout
     // Electrical fuse count of MACHXL's per-macrocell form (MACH446 only),
     // written under --compatibility and accepted when reading.
     unsigned legacy_electrical_count = 0;
+    // Lattice dies without an input register have no zero-hold-time bit,
+    // and list the slew bits of a block from I/O cell 0 up.
+    bool zero_hold_bit  = true;
+    bool slew_ascending = false;
+    // Explicit fuse addresses, for dies whose rows hold several fields:
+    // select fuse of each mux input [block][mux][slot], column 0 of each
+    // product row [block][row], first bit of each macrocell word
+    // [block][cell] and the four block clock bits [block][bit]. Fuses that
+    // none of them owns are spare and always 1.
+    std::vector<std::vector<std::vector<std::size_t>>> mux_select_addresses;
+    std::vector<std::vector<std::size_t>> product_row_addresses, macrocell_word_addresses, control_bit_addresses;
+    // JEDEC L sections of such dies, rows of `row_width` fuses.
+    struct FuseSection
+    {
+        std::string note;
+        std::size_t start;
+        unsigned rows;
+    };
+    std::vector<FuseSection> fuse_sections;
+    unsigned row_width = 0;
+    bool explicit_addresses() const { return !mux_select_addresses.empty(); }
     unsigned ios_per_block() const { return unsigned(io_pins.size()) / blocks; }
+    std::size_t block_control_bit(unsigned block, unsigned bit) const;
     unsigned macrocell_width(unsigned cell) const;
     unsigned source(unsigned block, unsigned mux, unsigned slot) const;
     std::uint64_t mux_code(unsigned mux, unsigned slot) const;

@@ -6,8 +6,10 @@ usage: generate_lattice_tables.py ISPLEVER_DAT_DIR
 ISPLEVER_DAT_DIR is ispLEVER's `dat` directory, which holds `mach4/` and
 `mach4a/` device files. Each package below shares the fuse map and wiring of
 a die that src/device_family_tables.inc already describes; only its pin
-tables are read here. The script writes src/device_lattice_tables.inc and
-src/frontend_lattice_devices.inc.
+tables are read here. Dies with their own fuse maps (DIES) also take their
+switch matrices from the device files and their fuse addresses from
+geometry(). The script writes src/device_lattice_tables.inc,
+src/device_lattice_dies.inc and src/frontend_lattice_devices.inc.
 """
 from pathlib import Path
 import re
@@ -32,6 +34,85 @@ PACKAGES = {
 # MACH467 takes its pins from the corrected MACH 4A file: the earlier file
 # exchanges the signal entries of balls C10 and D10 against its own pin
 # records, the BSDL models and the data sheet.
+
+
+# Dies with their own fuse maps: device: (die, rule die, device file,
+# MACH 4A pull-up bit). The rule die is the original device whose fitter
+# rules apply: the 64/32 die is built like MACH445, the 32/32 die (one
+# macrocell per I/O cell, no input register) like MACH355.
+DIES = {
+    'MACH432': ('32/32', 'MACH355', 'mach4/mach432', False),    # M4-32/32, 44 PLCC
+    'MACH432A': ('32/32', 'MACH355', 'mach4a/mach432a', True),
+    'MACH433': ('32/32', 'MACH355', 'mach4/mach433', False),    # 44 TQFP
+    'MACH433A': ('32/32', 'MACH355', 'mach4a/mach433a', True),
+    'MACH434': ('32/32', 'MACH355', 'mach4/mach434', False),    # 48 TQFP
+    'MACH434A': ('32/32', 'MACH355', 'mach4a/mach434a', True),
+    'MACH463': ('64/32', 'MACH445', 'mach4/mach463', False),    # M4-64/32, 44 PLCC
+    'MACH463A': ('64/32', 'MACH445', 'mach4a/mach463a', True),
+    'MACH464': ('64/32', 'MACH445', 'mach4/mach464', False),    # 44 TQFP
+    'MACH464A': ('64/32', 'MACH445', 'mach4a/mach464a', True),
+    'MACH468': ('64/32', 'MACH445', 'mach4/mach468', False),    # 48 TQFP
+    'MACH468A': ('64/32', 'MACH445', 'mach4a/mach468a', True),
+}
+WIDTH = 80          # fuses per row; columns 66-79 are the x field
+CLOCK_BITS = (3, 7, 9, 11)  # x-field bits of block clock configuration 0..3
+
+
+def geometry(die):
+    """Fuse addresses of a die: per block the mux select fuses
+    [mux][select], the product rows, the macrocell words and the clock
+    bits, plus the JEDEC sections."""
+    blocks = []
+    if die == '64/32':
+        # Two halves of 189 rows. Rows 0-8 of a half hold the CSMs of two
+        # blocks (even columns, clock bits in row 0; odd columns, clock bits
+        # in row 8); rows 9-98 and 99-188 the product arrays of two blocks,
+        # macrocell words in the x field of each cluster's last row.
+        half = 189 * WIDTH
+        # block: (CSM half, column parity, product half, second array)
+        place = {0: (0, 0, 0, 0), 1: (1, 0, 0, 1), 2: (1, 1, 1, 0), 3: (0, 1, 1, 1)}
+        for b in range(4):
+            csm_half, parity, pt_half, second = place[b]
+            rows = [pt_half * half + (9 + 90 * second + r) * WIDTH for r in range(90)]
+            blocks.append(dict(
+                mux=[[csm_half * half + s * WIDTH + 2 * m + parity for s in range(9)] for m in range(33)],
+                rows=rows,
+                cells=[rows[11 * (c // 2) + 5 * (c % 2) + 5] + 66 for c in range(16)],
+                clock=[csm_half * half + 8 * parity * WIDTH + 66 + bit for bit in CLOCK_BITS]))
+        sections = [('Interleaved Central Switch Matrices for BLOCKS A and D', 0, 9),
+                    ('Non-CSM fuses for BLOCK A', 9 * WIDTH, 90), ('Non-CSM fuses for BLOCK B', 99 * WIDTH, 90),
+                    ('Interleaved Central Switch Matrices for BLOCKS B and C', half, 9),
+                    ('Non-CSM fuses for BLOCK C', half + 9 * WIDTH, 90),
+                    ('Non-CSM fuses for BLOCK D', half + 99 * WIDTH, 90)]
+        return blocks, sections, 378 * WIDTH, 90
+    assert die == '32/32'
+    # Rows 0-5: CSMs of both blocks (A even, B odd columns; clock bits in
+    # rows 0 and 5). Rows 6-103 and 104-201: product arrays, 6 rows per
+    # macrocell (output enable, then the cluster), macrocell word in the
+    # x field of the cluster's last row, block reset and preset last.
+    for b in range(2):
+        rows = [(6 + 98 * b + r) * WIDTH for r in range(98)]
+        blocks.append(dict(
+            mux=[[s * WIDTH + 2 * m + b for s in range(6)] for m in range(33)],
+            rows=rows,
+            cells=[rows[6 * c + 5] + 66 for c in range(16)],
+            clock=[5 * b * WIDTH + 66 + bit for bit in CLOCK_BITS]))
+    sections = [('Interleaved Central Switch Matrices for BLOCKS A and B', 0, 6),
+                ('Non-CSM fuses for BLOCK A', 6 * WIDTH, 98), ('Non-CSM fuses for BLOCK B', 104 * WIDTH, 98)]
+    return blocks, sections, 202 * WIDTH, 98
+
+
+def muxes(text):
+    """The CSM input list of each mux, in select order."""
+    result = []
+    for line in text[text.index('muxes followed by signals going through the mux'):].split('\n')[1:]:
+        if 'JEDEC offsets' in line:
+            break
+        if '"Mux [' in line:
+            result.append([])
+        elif result and line.strip():
+            result[-1].extend(int(value) for value in line.split())
+    return result
 
 
 def section(text, title):
@@ -103,7 +184,38 @@ def main():
         layouts.append(f'{{"{device}","{die}",{pins},{str(pull_up).lower()},{array(io_pins)},{array(dedicated)},'
                        f'{array(sources)},{array(clocks)}}},')
         frontend.append(f'{{"{device}",{{{pins},"{" ".join(supply)}"}}}},')
+    dies = ['// Generated by tools/generate_lattice_tables.py from ispLEVER device files and the dies\' fuse maps.',
+            '// device, rule die, pins, blocks, mux inputs, rows, fuses, zero-hold bit, pull-up, I/O pins,',
+            '// dedicated pins, their sources, clock pins, mux inputs, select fuses, row and word addresses,',
+            '// clock bits, JEDEC sections']
+    for device, (die, rule, name, pull_up) in DIES.items():
+        path = data / f'{name}.dev'
+        pins, io_pins, dedicated, sources, clocks, supply = parse(path)
+        wiring = muxes(path.read_text(encoding='latin-1').replace('\r', ''))
+        # The small dies have four block clocks but two clock pins: GCLK2 is
+        # tied to the GCLK0 pin and GCLK3 to the GCLK1 pin.
+        if len(clocks) == 2:
+            clocks = clocks * 2
+        blocks, sections, fuses, rows = geometry(die)
+        slots = len(wiring[0])
+        assert len(wiring) == 33 and all(len(mux) == slots for mux in wiring), device
+        assert len(io_pins) == 32, device
+        owned = [a for blk in blocks for mux in blk['mux'] for a in mux]
+        owned += [r + c for blk in blocks for r in blk['rows'] for c in range(66)]
+        owned += [w + bit for blk in blocks for w in blk['cells'] for bit in range(14)]
+        owned += [a for blk in blocks for a in blk['clock']]
+        assert len(owned) == len(set(owned)) and max(owned) < fuses, device
+        def array(values):
+            return '{' + ','.join(map(str, values)) + '}'
+        flat = lambda key: [a for blk in blocks for item in blk[key] for a in (item if isinstance(item, list) else [item])]
+        dies.append(f'{{"{device}","{rule}",{pins},{len(blocks)},{slots},{rows},{fuses},{str(die != "32/32").lower()},'
+                    f'{str(pull_up).lower()},{array(io_pins)},{array(dedicated)},{array(sources)},{array(clocks)},'
+                    f'{array([s for mux in wiring for s in mux])},{array(flat("mux"))},{array(flat("rows"))},'
+                    f'{array(flat("cells"))},{array(flat("clock"))},'
+                    f'{{{",".join(f"{{{chr(34)}{n}{chr(34)},{s},{r}}}" for n, s, r in sections)}}}}},')
+        frontend.append(f'{{"{device}",{{{pins},"{" ".join(supply)}"}}}},')
     (ROOT / 'src/device_lattice_tables.inc').write_text('\n'.join(layouts) + '\n')
+    (ROOT / 'src/device_lattice_dies.inc').write_text('\n'.join(dies) + '\n')
     (ROOT / 'src/frontend_lattice_devices.inc').write_text('\n'.join(frontend) + '\n')
 
 

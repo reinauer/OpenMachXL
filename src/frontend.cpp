@@ -1654,7 +1654,7 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
             auto io = std::find(layout.io_pins.begin(), layout.io_pins.end(), pad.number);
             if (io == layout.io_pins.end())
                 return false;
-            const unsigned stride = design.device == "MACH355" ? 1 : 2;
+            const unsigned stride = mach_die(design.device) == "MACH355" ? 1 : 2;
             node.number           = 2 + stride * unsigned(io - layout.io_pins.begin());
             return true;
         }
@@ -1980,7 +1980,7 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
                             e.minimize = primary(p)->minimize;
                 }
             }
-    if (options.automatic_input_pairing && design.device.compare(0, 5, "MACH4") == 0)
+    if (options.automatic_input_pairing && mach_die(design.device).compare(0, 5, "MACH4") == 0)
         for (auto& p : design.pins)
             if (!p.node && !paired.count(p.name)) {
                 std::vector<Pin*> matches;
@@ -2253,7 +2253,7 @@ Design parse_design(const std::string& source, FrontendOptions options, const st
                 const auto& layout = mach_device_layout(design.device);
                 const auto maximum = key == "PIN" ? device->second.first
                                                   : layout.blocks * layout.cells + 1 +
-                                                        (design.device[4] == '4' ? layout.io_pins.size() : 0);
+                                                        (mach_die(design.device)[4] == '4' ? layout.io_pins.size() : 0);
                 for (const auto& item : numbers) {
                     const auto number = std::stoul(item.substr(2));
                     if (!number || number > maximum)

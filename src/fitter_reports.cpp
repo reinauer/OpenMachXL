@@ -84,8 +84,9 @@ std::string render_fitter_report(const std::string& device, const FitterReportDa
     const auto& layout = mach_device_layout(device);
     if (data.blocks.size() != layout.blocks)
         throw std::runtime_error("Fitter report block count mismatch");
-    const bool modern = layout.one_hot, dedicated_ir = device[4] == '4' || device == "MACH215";
-    const bool has_ir    = device[4] == '2' || device[4] == '4';
+    const auto die    = mach_die(device);
+    const bool modern = layout.one_hot, dedicated_ir = die[4] == '4' || device == "MACH215";
+    const bool has_ir    = die[4] == '2' || die[4] == '4';
     const bool has_power = (!modern && layout.electrical_count) || mach_die(device) == "MACH446";
     // Legacy failed search frames precede power-bit assembly and omit
     // the unobserved power column.
@@ -148,7 +149,7 @@ std::string render_fitter_report(const std::string& device, const FitterReportDa
         // node keeps the place it was given with its pad: directly ahead of it.
         // On a device with input registers a paired node that ends up in a
         // macrocell is listed with the other nodes.
-        const bool pairless = device[4] == '1' || device == "MACH355";
+        const bool pairless = device[4] == '1' || mach_die(device) == "MACH355";
         for (const auto& pad : data.optimized_design->pins) {
             if (!pairless || pad.node || pad.pair.empty())
                 continue;

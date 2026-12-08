@@ -102,7 +102,13 @@ void write_device_family_records(std::ostream& out, const FuseImage& image)
         for (unsigned cell = 0; cell < d.cells; ++cell)
             write_fuse_record(out, image.fuses, d.macrocell_address(b, cell), d.macrocell_width(cell));
     };
-    if (d.legacy110) {
+    if (!d.fuse_sections.empty()) {
+        // Lattice dies: sections of whole fuse rows.
+        for (const auto& section : d.fuse_sections) {
+            out << "NOTE  " << section.note << " *\r\n";
+            write_multiline_fuse_record(out, image, section.start, section.rows, d.row_width);
+        }
+    } else if (d.legacy110) {
         for (unsigned b = 0; b < d.blocks; ++b)
             products(b);
         for (unsigned b = 0; b < d.blocks; ++b)
