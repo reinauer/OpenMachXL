@@ -258,7 +258,11 @@ a programming file:
   the Lattice parts, the partition is improved in three rounds of moves and
   pair exchanges, as in the Lattice fitter; MACHFITR runs one round.
 - **Signal routing:** connects inputs and feedback through the central switch
-  matrix, retrying alternative placements and partitions when necessary.
+  matrix, retrying alternative placements and partitions when necessary. On
+  the Lattice dies with their own fuse maps, the routing order breaks ties
+  between signals on pins that the design or a saved placement fixes by die
+  I/O cell, and between signals on pins the fitter chose by their place in
+  the design, as in the Lattice fitter.
 - **Clocks and controls:** allocates dedicated clocks, register controls,
   output enables, and shared reset/preset terms according to the device.
 - **Device configuration:** generates fuse maps and checksums, including

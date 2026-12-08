@@ -1382,13 +1382,18 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
             key.type      = input_register ? 8 : outputs.count(name) ? (feedback ? 3 : 5) : clocks.count(name) ? 9 : 1;
             key.serial    = std::int16_t(feedback_ids.count(name) ? feedback_ids.at(name) : ids.at(name));
             key.fixed_pin = pin->node ? -1 : std::int16_t(pin->number - 1);
-            if (d.explicit_addresses() && !pin->node && !feedback_ids.count(name)) {
+            const auto original_declaration =
+                std::find_if(original.pins.begin(), original.pins.end(), [&](const auto& p) { return p.name == name; });
+            // A pin that the design or the saved placement fixes sorts by its
+            // die I/O cell, as in the Lattice fitter. A pin the fitter chose
+            // keeps the signal's serial, its place in the design.
+            const bool fixed_pin = original_declaration != original.pins.end() && original_declaration->number &&
+                                   !original_declaration->node;
+            if (d.explicit_addresses() && !pin->node && !feedback_ids.count(name) && fixed_pin) {
                 const auto io = std::find(d.io_pins.begin(), d.io_pins.end(), pin->number);
                 if (io != d.io_pins.end() && pin->number)
                     key.serial = std::int16_t(io - d.io_pins.begin());
             }
-            const auto original_declaration =
-                std::find_if(original.pins.begin(), original.pins.end(), [&](const auto& p) { return p.name == name; });
             key.fixed_node = pin->node && original_declaration != original.pins.end() && original_declaration->number
                                  ? std::int16_t(original_declaration->number + d.pins - 1)
                                  : -1;
