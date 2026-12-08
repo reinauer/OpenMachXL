@@ -1,0 +1,15 @@
+#AMD TITLE  t445
+#AMD DEVICE  M5LV-320/192-7AC
+#AMD PIN  6 q1:0 a0:0 a1:0 a2:0 q0:0 clk:0
+.i 6
+.o 6
+.type f
+.ilb  q1 a0 a1 a2 q0 clk
+.ob   q1.XORL_REG- q1.XORR_REG- q1.C q0.XORL_REG q0.XORR_REG q0.C
+.p 5
+---00- 100000
+1----- 010000
+-----1 001001
+-11--- 000100
+----1- 000010
+.e

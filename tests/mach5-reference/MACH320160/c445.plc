@@ -1,0 +1,247 @@
+; MACH 5 placement of c445, regenerated from c445.JED
+; DEVICE M5-320/120-7HC
+Pin 50 a2
+Pin 49 a3
+Pin 48 a4
+Pin 47 a5
+Pin 53 y3
+Pin 54 y2
+Pin 55 y0
+Pin 56 a0
+Pin 57 a1
+Pin 58 y1
+Power 1B High
+Slew y3 Fast
+Slew y2 Fast
+Slew y0 Fast
+Slew y1 Fast
+Cluster 1B 3 y3
+Cluster 1B 4 y2
+Cluster 1B 7 y0
+Cluster 1B 12 y1
+Term 1B 3.0 y3 0
+Term 1B 3.1 y3 1
+Term 1B 4.0 y2 0
+Term 1B 4.1 y2 1
+Term 1B 7.0 y0 0
+Term 1B 7.1 y0 1
+Term 1B 12.0 y1 0
+Term 1B 12.1 y1 1
+Term 1B 12.2 y1 2
+Term 1B 12.3 y1 3
+Input 1B 1 a3 113
+Input 1B 2 a5 115
+Input 1B 11 a2 112
+Input 1B 19 a4 26
+Input 1B 24 a0 Local
+Input 1B 27 a1 Local
+Feed 1 113 a3 Pad
+Feed 1 115 a5 Pad
+Feed 1 112 a2 Pad
+Feed 1 26 a4 Pad
+; What the fitter left in resources that no logic uses
+FillInput 0A 18 123
+FillInput 0A 19 126
+FillInput 0A 20 61
+FillInput 0A 23 61
+FillInput 0A 24 97
+FillInput 0A 27 52
+FillInput 0A 28 98
+FillInput 0A 29 100
+FillInput 0B 18 104
+FillInput 0B 19 106
+FillInput 0B 20 97
+FillInput 0B 23 100
+FillInput 0B 24 119
+FillInput 0B 27 52
+FillInput 0B 28 118
+FillInput 0B 29 106
+FillInput 0D 18 7
+FillInput 0D 19 126
+FillInput 0D 20 123
+FillInput 0D 23 106
+FillInput 0D 24 100
+FillInput 0D 27 11
+FillInput 0D 28 52
+FillInput 0D 29 104
+FillInput 1A 16 127
+FillInput 1A 17 60
+FillInput 1A 18 123
+FillInput 1A 19 126
+FillInput 1A 20 61
+FillInput 1A 21 107
+FillInput 1A 22 57
+FillInput 1A 23 61
+FillInput 1A 24 97
+FillInput 1A 25 52
+FillInput 1A 26 110
+FillInput 1A 27 52
+FillInput 1A 28 98
+FillInput 1A 29 100
+FillInput 1A 30 50
+FillInput 1A 31 51
+FillInput 1B 3 126
+FillInput 1B 4 124
+FillInput 1B 7 97
+FillInput 1B 12 100
+FillInput 1B 20 97
+FillInput 1B 23 100
+FillInput 1B 28 118
+FillInput 1D 18 7
+FillInput 1D 19 126
+FillInput 1D 20 123
+FillInput 1D 23 6
+FillInput 1D 24 107
+FillInput 1D 27 110
+FillInput 1D 28 52
+FillInput 1D 29 12
+FillInput 2A 16 127
+FillInput 2A 17 60
+FillInput 2A 18 123
+FillInput 2A 19 126
+FillInput 2A 20 61
+FillInput 2A 21 107
+FillInput 2A 22 57
+FillInput 2A 23 61
+FillInput 2A 24 97
+FillInput 2A 25 52
+FillInput 2A 26 110
+FillInput 2A 27 52
+FillInput 2A 28 98
+FillInput 2A 29 100
+FillInput 2A 30 50
+FillInput 2A 31 51
+FillInput 2B 19 106
+FillInput 2B 20 97
+FillInput 2B 23 100
+FillInput 2B 24 51
+FillInput 2B 27 52
+FillInput 2B 28 118
+FillInput 2D 18 7
+FillInput 2D 19 126
+FillInput 2D 20 123
+FillInput 2D 23 106
+FillInput 2D 24 107
+FillInput 2D 27 110
+FillInput 2D 28 52
+FillInput 2D 29 12
+FillInput 3A 18 123
+FillInput 3A 19 126
+FillInput 3A 20 61
+FillInput 3A 23 61
+FillInput 3A 24 97
+FillInput 3A 27 52
+FillInput 3A 28 98
+FillInput 3A 29 100
+FillInput 3B 18 104
+FillInput 3B 19 106
+FillInput 3B 20 97
+FillInput 3B 23 100
+FillInput 3B 24 119
+FillInput 3B 27 52
+FillInput 3B 28 118
+FillInput 3B 29 106
+FillInput 3D 18 7
+FillInput 3D 19 126
+FillInput 3D 20 123
+FillInput 3D 23 106
+FillInput 3D 24 100
+FillInput 3D 27 11
+FillInput 3D 28 52
+FillInput 3D 29 104
+FillInput 4A 19 126
+FillInput 4A 20 61
+FillInput 4A 23 61
+FillInput 4A 24 97
+FillInput 4A 27 52
+FillInput 4A 28 98
+FillInput 4B 19 106
+FillInput 4B 20 97
+FillInput 4B 23 105
+FillInput 4B 24 119
+FillInput 4B 27 52
+FillInput 4B 28 118
+FillSource 0A Cell 3 98
+FillSource 0A Cell 4 97
+FillSource 0A Cell 5 106
+FillSource 0A Cell 6 11
+FillSource 0A Cell 11 104
+FillSource 0A Cell 15 100
+FillSource 0A Pad 6 118
+FillSource 0A Pad 14 126
+FillSource 0A Pad 15 7
+FillSource 0B Cell 7 119
+FillSource 0C Cell 15 52
+FillSource 0C Pad 5 61
+FillSource 0C Pad 11 123
+FillSource 1A Cell 3 98
+FillSource 1A Cell 4 97
+FillSource 1A Cell 8 107
+FillSource 1A Cell 9 110
+FillSource 1A Cell 15 100
+FillSource 1B Cell 9 118
+FillSource 1B Pad 2 50
+FillSource 1B Pad 6 126
+FillSource 1B Pad 9 57
+FillSource 1B Pad 13 61
+FillSource 1C Cell 3 7
+FillSource 1C Cell 6 6
+FillSource 1C Cell 8 51
+FillSource 1C Cell 15 52
+FillSource 1C Pad 4 60
+FillSource 1C Pad 11 123
+FillSource 1C Pad 12 124
+FillSource 1C Pad 15 127
+FillSource 1D Cell 14 12
+FillSource 2A Cell 3 98
+FillSource 2A Cell 4 97
+FillSource 2A Cell 5 106
+FillSource 2A Cell 8 107
+FillSource 2A Cell 9 110
+FillSource 2A Cell 15 100
+FillSource 2B Cell 9 118
+FillSource 2B Pad 2 50
+FillSource 2B Pad 6 126
+FillSource 2B Pad 9 57
+FillSource 2B Pad 13 61
+FillSource 2C Cell 3 7
+FillSource 2C Cell 8 51
+FillSource 2C Cell 15 52
+FillSource 2C Pad 4 60
+FillSource 2C Pad 11 123
+FillSource 2C Pad 15 127
+FillSource 2D Cell 14 12
+FillSource 3A Cell 3 98
+FillSource 3A Cell 4 97
+FillSource 3A Cell 5 106
+FillSource 3A Cell 6 11
+FillSource 3A Cell 11 104
+FillSource 3A Cell 15 100
+FillSource 3A Pad 6 118
+FillSource 3A Pad 14 126
+FillSource 3A Pad 15 7
+FillSource 3B Cell 7 119
+FillSource 3C Cell 15 52
+FillSource 3C Pad 5 61
+FillSource 3C Pad 11 123
+FillSource 4A Cell 3 98
+FillSource 4A Cell 4 97
+FillSource 4A Cell 5 106
+FillSource 4A Cell 12 105
+FillSource 4A Pad 6 118
+FillSource 4A Pad 14 126
+FillSource 4B Cell 7 119
+FillSource 4B Pad 13 61
+FillSource 4C Cell 15 52
+FillCluster 1B 5 6
+FillCluster 1B 6 6
+FillCluster 1B 8 6
+FillCluster 1B 9 13
+FillCluster 1B 10 14
+FillRow 1B 3.2 0 1
+FillRow 1B 3.3 0 1
+FillRow 1B 4.2 0 1
+FillRow 1B 4.3 0 1
+FillRow 1B 7.2 0 1
+FillRow 1B 7.3 0 1
+FillTurbo On

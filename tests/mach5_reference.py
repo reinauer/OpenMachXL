@@ -9,7 +9,8 @@ must encode to the fuses they were read from, and the native file must equal
 DesignDirect's byte for byte from the NOTE DEVICE line to the end of the
 user-code record: the notes with the placement, the fuse counts, every L
 line, the E field, the fuse checksum and the user code. The free text before
-the notes is not compared; it names the tool and the date.
+the notes is not compared; it names the tool and the date. The .pla and
+.plc files of a case belong to tests/mach5_placed_fit.py.
 
 With JEDEC files as further arguments the same check runs on those files
 instead of the cases of the manifest.
@@ -37,7 +38,8 @@ else:
         for file, digest in case['sha256'].items():
             if hashlib.sha256((corpus / file).read_bytes()).hexdigest() != digest:
                 raise AssertionError(f'{file}: fixture changed')
-            cases.append((f"{case['part']} {case['name']}", corpus / file, case['part']))
+            if file.endswith('.JED'):
+                cases.append((f"{case['part']} {case['name']}", corpus / file, case['part']))
 
 
 def records(data):

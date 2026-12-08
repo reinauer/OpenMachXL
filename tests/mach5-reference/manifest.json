@@ -1,5 +1,5 @@
 {
- "description": "Vantis DesignDirect R1.1.0.17 fitter results for the MACH 5 devices: M5, M5A and M5LV parts on the six dies, in every die and package that a design was fitted to. Each .JED is the JEDEC file DesignDirect wrote, unchanged, in the directory of its device; `part` is the ordering part number it names and `covers` what the case was chosen for. The native codec must decode every fuse of a file into the fields of the device and encode the fields to the same fuses, and the native JEDEC writer must write DesignDirect's bytes from the NOTE DEVICE line to the end of the user-code record. The text before the notes, with the tool's name and the date, is not compared.",
+ "description": "Vantis DesignDirect R1.1.0.17 fitter results for the MACH 5 devices: M5, M5A and M5LV parts on the six dies, in every die and package that a design was fitted to. Each .JED is the JEDEC file DesignDirect wrote, unchanged, in the directory of its device; `part` is the ordering part number it names and `covers` what the case was chosen for. The native codec must decode every fuse of a file into the fields of the device and encode the fields to the same fuses, and the native JEDEC writer must write DesignDirect's bytes from the NOTE DEVICE line to the end of the user-code record. The text before the notes, with the tool's name and the date, is not compared. The .pla and the .plc beside each .JED are not DesignDirect's files: tools/mach5_placement.py regenerates them from the .JED. The .pla is the logic as the fuses hold it, which is the fitted logic and not the source of the design, and the .plc states every choice of the fit. The native fitter runs as `machfitr NAME.pla OPTION... +p NAME.plc` with the `options` of the case and must write the same bytes from the NOTE DEVICE line to the end of the user-code record.",
  "cases": [
   {
    "device": "MACH128100",
@@ -7,7 +7,10 @@
    "package": "100PQFP",
    "name": "cks4",
    "covers": "All four clock pins as logic signals, each read in one segment or in both.",
+   "options": [],
    "sha256": {
+    "MACH128100/cks4.pla": "70b0a6c14aa336e7862e14d7a62c343ceafef13f8ec7ae563caa69704ac1ea89",
+    "MACH128100/cks4.plc": "8ba42b958f8e065cb1ef90ab807d7ece03345dddcc6ced1f58bfce945563d2b4",
     "MACH128100/cks4.JED": "a9bb2f654bf2458c75fb4cc46123df9d40b42305b8911ccf38ae7e95a5c7e07d"
    }
   },
@@ -17,7 +20,10 @@
    "package": "100PQFP",
    "name": "pwr5",
    "covers": "The four power levels on five used blocks, in the codes of M5 parts on the dies of fewer than five segments; a register beside combinatorial macrocells; signals routed through level 3.",
+   "options": [],
    "sha256": {
+    "MACH128100/pwr5.pla": "63c5207a96d5f7d645a718a34e9485df3f235b3de94b6873c823d8785cf861a5",
+    "MACH128100/pwr5.plc": "c9d12ae681456fa64c3707fbd7b1a30056a350918a03c01e58aeffceae60cc0e",
     "MACH128100/pwr5.JED": "4226723fa06e33eb98d98d7d4f85bd46bea701875d8ccc76396f96c310c4d3bc"
    }
   },
@@ -27,7 +33,10 @@
    "package": "100TQFP",
    "name": "c445",
    "covers": "Combinatorial macrocells of up to four product terms, one with an inverted output.",
+   "options": [],
    "sha256": {
+    "MACH128101/c445.pla": "80fd78f5c2b58002e883fa19d74f2db4c312db64bf638191c3c0bfa110149c74",
+    "MACH128101/c445.plc": "5f44bcfc42dac0c5886d6e1d211dea0fac0dfe7a72bdc46fd6ccdd1ae9e625b5",
     "MACH128101/c445.JED": "beb65ac1de6968166598eccc6a309fc1bcb78dee7b2d50a3cd8a4836ac3229f2"
    }
   },
@@ -37,7 +46,10 @@
    "package": "144TQFP",
    "name": "lle2",
    "covers": "Latches with an active-low product-term enable.",
+   "options": [],
    "sha256": {
+    "MACH128144/lle2.pla": "94ac1f2dc13812af2421c95c47d1409c1a753cbdabf09bb6e984d76b2e935dba",
+    "MACH128144/lle2.plc": "698c95d7c34f44faf8edcdfa25b291d4170112b5424ac78c314a73c7fead2d18",
     "MACH128144/lle2.JED": "dc76f54143a7c6c5850ff41649b65d5409937aed8b003d0d767104e29cd6b3a2"
    }
   },
@@ -47,7 +59,10 @@
    "package": "144PQFP",
    "name": "ptc3",
    "covers": "Registers on two product-term clocks and on a pin clock in one block.",
+   "options": [],
    "sha256": {
+    "MACH128144/ptc3.pla": "89d06b0fc03404d95697923eb9f6887d80ba5c1e0cec79183252451273c7572f",
+    "MACH128144/ptc3.plc": "fe2fae26d3770c7790487d7627066dabf82ed6e6c6a47f1200f6853662ff2f0f",
     "MACH128144/ptc3.JED": "d5624561809c3417c2918b01cee890192cc2c1a4edc95fe676e4b0d151edbf57"
    }
   },
@@ -57,7 +72,10 @@
    "package": "144PQFP",
    "name": "pwlo",
    "covers": "Every used block at Low power, which leaves the turbo fuse at 0.",
+   "options": [],
    "sha256": {
+    "MACH128144/pwlo.pla": "ea974381a8b0a65dd49bb00b011d8f0997ed02c99be44e365edbd7d8e72122e6",
+    "MACH128144/pwlo.plc": "8fe566ee1e3a3a128e8c5decc67d65b73df26335400aaff6ae6bbc577f2299b5",
     "MACH128144/pwlo.JED": "257617e07711cd3c8d780064adedffce403eeb4c6a30dea9a9e53bc8536951de"
    }
   },
@@ -67,7 +85,10 @@
    "package": "144TQFP",
    "name": "pwr7",
    "covers": "The four power levels on five used blocks, in the codes of the M5LV family.",
+   "options": [],
    "sha256": {
+    "MACH128144/pwr7.pla": "6199fcfe0abee2c40ff267488213b30a19c689f2b650753fa87b4a855af66d82",
+    "MACH128144/pwr7.plc": "49e46358200a51b10b43865159c53a39fdd76bb25065fafd3dd53609a27693a0",
     "MACH128144/pwr7.JED": "eda0d2974c4844ebd73719d9a37a3f4e83675f186ff454dcaa475d616483eeec"
    }
   },
@@ -77,7 +98,10 @@
    "package": "144PQFP",
    "name": "wd16",
    "covers": "A combinatorial macrocell of 16 product terms: four clusters steered to it.",
+   "options": [],
    "sha256": {
+    "MACH128144/wd16.pla": "2e5086b5e102b429ec1e7bdbf9660e50b0401923c5b444dba6cfde80f07a3151",
+    "MACH128144/wd16.plc": "a14882c97bef21277294b159c8e56eae7f5b911249e0c88d89ebc3f9d5467cdb",
     "MACH128144/wd16.JED": "c4c15148ded1616eeba7b15e9c74a911517b15a96b8282e4df1a6e7cb637462a"
    }
   },
@@ -87,7 +111,10 @@
    "package": "160PQFP",
    "name": "pwr9",
    "covers": "The four power levels on five used blocks, in the codes of the M5A family.",
+   "options": [],
    "sha256": {
+    "MACH128160/pwr9.pla": "65808ddcb84947dc21318c8549750c9bbd9a88ed5704f719cf49dfa24b53db41",
+    "MACH128160/pwr9.plc": "6cea68b4b14f013611293b3cffa2dc713e891c2ae5969e3e68101160c5566668",
     "MACH128160/pwr9.JED": "9beb1e56ba2a712773f2b7b0e69cbee3bb2e55ee529ffd9afe0a24d41a245d3a"
    }
   },
@@ -97,7 +124,10 @@
    "package": "144PQFP",
    "name": "c445",
    "covers": "Combinatorial macrocells of up to four product terms on the die of three segments.",
+   "options": [],
    "sha256": {
+    "MACH192144/c445.pla": "0d259f95cf6d969e7810b0931aa1faa665f6828d86270aff30926ec90ad935b5",
+    "MACH192144/c445.plc": "c67b269ead3e2359b309bbb234f223d057aaf25ea1939540673e955050ea7321",
     "MACH192144/c445.JED": "eb0717a41f34492f4b6a093f514c2634b4eaf0b7a8a60f97c46f102d885df5d9"
    }
   },
@@ -107,7 +137,12 @@
    "package": "160PQFP",
    "name": "pup2",
    "covers": "The pull-up fuse of the M5A family; one output with slow slew beside fast ones; a register.",
+   "options": [
+    "+pu"
+   ],
    "sha256": {
+    "MACH192160/pup2.pla": "77a609f6cd3b2156fd045d9bc3b42b8bfb33752d6bd90676f2f08de3079b28d6",
+    "MACH192160/pup2.plc": "f0bbf465c22f4ab8f6f87e0e06e8864d7cba732080dd0ef69bf9173d05679292",
     "MACH192160/pup2.JED": "6c44c0f2717798665b71f572279ee15cf2e34095703ee22ba1be89bde8700d76"
    }
   },
@@ -117,7 +152,10 @@
    "package": "208PQFP",
    "name": "rd01",
    "covers": "A random design of 78 macrocells in all 12 blocks: 25 registers, 42 buried macrocells in NOTE NODES lines, 74 pins and 180 array inputs routed through level 3.",
+   "options": [],
    "sha256": {
+    "MACH192208/rd01.pla": "57735ac37c4aa020ee0024a407fbbb0701efc9015810a6c20cc99775bbf1da22",
+    "MACH192208/rd01.plc": "47f59b322b39f58c342de315426e0fdb22c2855d80406673636dd23aa7c650c7",
     "MACH192208/rd01.JED": "bd3a0f6096021e90e1d25d775ceb3c6f23ab025f30d5a12c6047c5a41f570f82"
    }
   },
@@ -127,7 +165,10 @@
    "package": "144TQFP",
    "name": "c445",
    "covers": "Combinatorial macrocells of up to four product terms on the die of four segments.",
+   "options": [],
    "sha256": {
+    "MACH256144/c445.pla": "3d60ad99cf48721fdc37e3062df6128afd82db4b1e5273c3d7cbc8c634e75dcc",
+    "MACH256144/c445.plc": "1d9c3800bc346cc592d7c5fe9838c9fb61de0c839a392738106120bf206c6269",
     "MACH256144/c445.JED": "d15c6157b345c78061ebf2080d11fd2ae7d5407b35b23ed57e53992440447a29"
    }
   },
@@ -137,7 +178,10 @@
    "package": "208PQFP",
    "name": "cen5",
    "covers": "Three pin clocks in one block: two falling edges, each with a clock enable, and a rising edge.",
+   "options": [],
    "sha256": {
+    "MACH256208/cen5.pla": "6017731811318263de88ca8e1b31e9be6d19f57ccb90322c91c43d2fb20dca5e",
+    "MACH256208/cen5.plc": "63ec1c81daf84753be89464a489186002786acf5a92ac5e58e76230c67b2af58",
     "MACH256208/cen5.JED": "356d6dbabaf445ddfad91ef82cdc8e2b3b163de1139112390eb43fd1d8c761e7"
    }
   },
@@ -147,7 +191,10 @@
    "package": "208PQFP",
    "name": "sr3b",
    "covers": "Three reset terms in one block, one of them also the preset of another register.",
+   "options": [],
    "sha256": {
+    "MACH256208/sr3b.pla": "733106bc21ae70f67e572c301d4584e36f17077d2a42f24f59bd35dd8633d07c",
+    "MACH256208/sr3b.plc": "ab390d7561e1325cd20c459c098b712e61055a9f4b4fa8df22354dd62c2a30be",
     "MACH256208/sr3b.JED": "e56051fef1adf5a99ca70faeb2f9b0f0f761cd4a96a22b56fe8c43321afeda03"
    }
   },
@@ -157,7 +204,10 @@
    "package": "160PQFP",
    "name": "c445",
    "covers": "Combinatorial macrocells of up to four product terms on the die of five segments.",
+   "options": [],
    "sha256": {
+    "MACH320160/c445.pla": "a2be71d973c3a2c48b26e88c02868cd9ed00aabfec7e114bddd3c635a4583b29",
+    "MACH320160/c445.plc": "9d34a8734da9f17944d6100cb2a9e71993879e411169797b08fbd7e0d074cb1c",
     "MACH320160/c445.JED": "c196cadbca6394e37f9ae8e0c6255b500e9a0b2e714a7b80f3490c58f48c2fae"
    }
   },
@@ -167,7 +217,10 @@
    "package": "208PQFP",
    "name": "fp01",
    "covers": "Medium high power on the one used block of an M5 part on the die of five segments, where M5 parts hold the two middle power levels in the codes of the other families.",
+   "options": [],
    "sha256": {
+    "MACH320208/fp01.pla": "09d15ee2a6381fc9011575ef142e4edfca3fcac4fed64fd893d384aa0318682d",
+    "MACH320208/fp01.plc": "abae066b0dac4e25bce2e46ff3760fec3d58e362376fd8364a3bc7fd655d5d8d",
     "MACH320208/fp01.JED": "ce2eb45f99bbd67813e9814bef1bac66fd3ca8a8724f13c9cee311123a2d47ea"
    }
   },
@@ -177,7 +230,10 @@
    "package": "208PQFP",
    "name": "lrg5",
    "covers": "An active-high latch beside registers on two pin clocks in one block; the latch enable is a clock pin read as a signal.",
+   "options": [],
    "sha256": {
+    "MACH320208/lrg5.pla": "0e165e06167f08e9c0930fe81eb201fc6caa320f3194424eea5df5e48b06979d",
+    "MACH320208/lrg5.plc": "6795ab0974f859f8aed64016ab6eaa472957b1fed1c55d4338de70df41db3194",
     "MACH320208/lrg5.JED": "02e29d62ddb3d525d472a539c4baa0375db2dd4b30636c12b287be78aa4f0b39"
    }
   },
@@ -187,7 +243,10 @@
    "package": "256BGA",
    "name": "t445",
    "covers": "T flip-flops. A ball-grid package: the notes name balls.",
+   "options": [],
    "sha256": {
+    "MACH320256/t445.pla": "2551c3616ba605745b29ac70bce174581fca616afb783a4224075e4e47f8097b",
+    "MACH320256/t445.plc": "eea3997440a754b2d7c0f4a344726d9d24de20f667d96237dff42f365039f1ad",
     "MACH320256/t445.JED": "ec97da5aea712f978c8d6a4e98689c9928b14627fdf06b15d0c77c30a327284b"
    }
   },
@@ -197,7 +256,10 @@
    "package": "208PQFP",
    "name": "cks5",
    "covers": "Two clock pins as logic signals, read in three of the six segments; one of them also clocks a register.",
+   "options": [],
    "sha256": {
+    "MACH384208/cks5.pla": "2a7e85eec48b09e5423dc8cd142e01c8f686bae35cd7260cf4cf9151202ed5bc",
+    "MACH384208/cks5.plc": "8667d2e80a0a90c07fecee5f4f786d9a4fbe949d1c29cfe44f8ae7981ea97a37",
     "MACH384208/cks5.JED": "b7263b4dbe1c6c08d3fc86e119385ba4e25fd9db4f5bf8629df154eb8bca0e1a"
    }
   },
@@ -207,7 +269,10 @@
    "package": "240PQFP",
    "name": "o445",
    "covers": "Outputs enabled by a product term.",
+   "options": [],
    "sha256": {
+    "MACH384240/o445.pla": "4a02fa2d608310a303b45c15afb285cbe70c31dc1e7716de8139d481af7dbbef",
+    "MACH384240/o445.plc": "cc99475ebcdd3ff4ea46a1e21cddf365ec2060d7d774ca9cf3f85ffe1c67606e",
     "MACH384240/o445.JED": "d24d95e4b2fda3a850aac1e2646d51618844de4f84f91d92e0cf0e370b4d6fab"
    }
   },
@@ -217,7 +282,10 @@
    "package": "256BGA",
    "name": "l215",
    "covers": "Active-high latches enabled from a clock pin. A ball-grid package.",
+   "options": [],
    "sha256": {
+    "MACH384256/l215.pla": "11482179b27fba82f49c06a77718df08766447ca5b4ebcf424c21894c5355990",
+    "MACH384256/l215.plc": "8addfccaebc1aecbc521ee6b3ff1d7343212883f7181c50b16a16da8f879432c",
     "MACH384256/l215.JED": "15795da6aadd5e67bc29d192c169adf0d996df9d365d3c402177ea72a31d4e42"
    }
   },
@@ -227,7 +295,10 @@
    "package": "352BGA",
    "name": "rd13",
    "covers": "A random design of 112 macrocells in 24 of the 32 blocks: 44 registers, 80 buried macrocells in NOTE NODES lines, 76 pins and 273 array inputs routed through level 3. A ball-grid package.",
+   "options": [],
    "sha256": {
+    "MACH512352/rd13.pla": "27cee8fa563b048cdfee1c082ea211097d8324a06b5a11b2dbd86f3981790408",
+    "MACH512352/rd13.plc": "a3ec5b9cf9bc741af99e8a492f5be9d88d1f7cf079fbbdc312b356bab807776c",
     "MACH512352/rd13.JED": "6771b3cf5ae36a0ae98218edac33af233e19efc1c95817bc03577ea56b2b5161"
    }
   }

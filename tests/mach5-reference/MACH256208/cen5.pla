@@ -1,0 +1,19 @@
+#AMD TITLE  cen5
+#AMD DEVICE  M5-256/160-7YC
+#AMD PIN  10 d0:0 q2:0 q0:0 e0:0 d1:0 q1:0 e1:0 ck0:0 ck1:0 ck2:0
+.i 7
+.o 11
+.type f
+.ilb  d0 e0 d1 e1 ck0 ck1 ck2
+.ob   q2.XORL_REG q2.XORR_REG q2.C q0.XORL_REG q0.XORR_REG q0.C q0.CE
+      q1.XORL_REG q1.XORR_REG q1.C q1.CE
+.p 8
+1-1---- 10000000000
+------1 00100000000
+1------ 00010000000
+----0-- 00000100000
+-1----- 00000010000
+--1---- 00000001000
+-----0- 00000000010
+---1--- 00000000001
+.e

@@ -1,0 +1,16 @@
+#AMD TITLE  cks5
+#AMD DEVICE  M5LV-384/160-10HC
+#AMD PIN  9 q0:0 d0:0 a:0 y0:0 b:0 y1:0 y2:0 g2:0 g3:0
+.i 5
+.o 8
+.type f
+.ilb  d0 a b g2 g3
+.ob   q0.XORL_REG q0.XORR_REG q0.C y0.XORL y0.XORR y1.XORL y1.XORR y2
+.p 6
+1---- 10000000
+---1- 00100000
+-1-1- 00010000
+--1-1 00000100
+-10-- 00000001
+---11 00000001
+.e

@@ -1,0 +1,13 @@
+#AMD TITLE  l215
+#AMD DEVICE  M5A-384/192-5AC
+#AMD PIN  6 a0:0 a1:0 q0:0 a2:0 q1:0 clk:0
+.i 5
+.o 6
+.type f
+.ilb  a0 a1 q0 a2 clk
+.ob   q0.XORL_G q0.XORR_G q0.C q1.XORL_G- q1.XORR_G- q1.C
+.p 3
+11--- 100000
+----1 001001
+--00- 000100
+.e

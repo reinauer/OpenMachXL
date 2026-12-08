@@ -1,0 +1,1927 @@
+; MACH 5 placement of rd13, regenerated from rd13.JED
+; DEVICE M5A-512/256-7AC
+Pin C25 i0_1
+Pin D25 o0_3
+Pin H24 i0_14
+Pin H25 o0_15
+Pin M24 o3_4
+Pin L25 i3_6
+Pin K26 o3_9
+Pin K25 i3_10
+Pin AA23 i4_3
+Pin Y23 o4_6
+Pin Y24 o4_8
+Pin P24 i7_1
+Pin P23 i7_2
+Pin T25 o7_8
+Pin T23 o7_12
+Pin AD19 o8_5
+Pin AD20 o8_8
+Pin AE21 i8_9
+Pin AD21 i8_10
+Pin AD17 f9_0
+Pin AC16 o9_3
+Pin AE16 i9_5
+Pin AD15 o9_8
+Pin AC14 i9_11
+Pin AF14 f9_14
+Pin AD13 f9_15
+Pin AC8 o12_2
+Pin AE7 o12_3
+Pin AF6 i12_5
+Pin AC6 i12_10
+Pin AE8 f13_0
+Pin AE9 i13_2
+Pin AC10 o13_3
+Pin AD10 i13_4
+Pin AF10 o13_6
+Pin AF12 f13_14
+Pin AE13 f13_15
+Pin AA4 i16_4
+Pin AC1 o16_6
+Pin Y1 i16_13
+Pin W3 o16_14
+Pin R4 i19_3
+Pin U3 o19_11
+Pin V2 i19_13
+Pin V3 o19_14
+Pin E4 o20_0
+Pin H3 i20_10
+Pin G2 i20_14
+Pin H2 o20_15
+Pin M4 i23_7
+Pin L2 o23_8
+Pin L4 o23_12
+Pin J2 i23_13
+Pin C9 i24_2
+Pin C6 i24_10
+Pin B5 o24_12
+Pin C5 o24_13
+Pin C10 f25_0
+Pin D11 o25_3
+Pin A11 i25_6
+Pin B12 i25_9
+Pin C13 o25_12
+Pin A13 f25_14
+Pin C14 f25_15
+Pin C19 o28_1
+Pin A23 i28_10
+Pin C22 i28_11
+Pin B23 o28_13
+Pin B19 f29_0
+Pin D17 i29_4
+Pin B17 o29_6
+Pin B16 i29_10
+Pin C15 o29_12
+Pin A15 f29_14
+Pin B14 f29_15
+Pin N24 clk
+Node 35 n2_1
+Node 36 n2_2
+Node 38 n2_4
+Node 39 n2_5
+Node 41 n2_7
+Node 43 n2_9
+Node 44 n2_10
+Node 45 n2_11
+Node 46 n2_12
+Node 49 n2_15
+Node 100 n6_2
+Node 101 n6_3
+Node 102 n6_4
+Node 103 n6_5
+Node 105 n6_7
+Node 109 n6_11
+Node 110 n6_12
+Node 111 n6_13
+Node 112 n6_14
+Node 113 n6_15
+Node 162 n10_0
+Node 163 n10_1
+Node 166 n10_4
+Node 167 n10_5
+Node 168 n10_6
+Node 169 n10_7
+Node 170 n10_8
+Node 171 n10_9
+Node 174 n10_12
+Node 177 n10_15
+Node 226 n14_0
+Node 228 n14_2
+Node 231 n14_5
+Node 232 n14_6
+Node 233 n14_7
+Node 234 n14_8
+Node 235 n14_9
+Node 239 n14_13
+Node 240 n14_14
+Node 241 n14_15
+Node 290 n18_0
+Node 294 n18_4
+Node 295 n18_5
+Node 296 n18_6
+Node 298 n18_8
+Node 299 n18_9
+Node 300 n18_10
+Node 301 n18_11
+Node 302 n18_12
+Node 305 n18_15
+Node 354 n22_0
+Node 357 n22_3
+Node 359 n22_5
+Node 360 n22_6
+Node 361 n22_7
+Node 362 n22_8
+Node 363 n22_9
+Node 364 n22_10
+Node 365 n22_11
+Node 367 n22_13
+Node 418 n26_0
+Node 420 n26_2
+Node 421 n26_3
+Node 422 n26_4
+Node 423 n26_5
+Node 424 n26_6
+Node 426 n26_8
+Node 430 n26_12
+Node 431 n26_13
+Node 432 n26_14
+Node 482 n30_0
+Node 483 n30_1
+Node 485 n30_3
+Node 487 n30_5
+Node 490 n30_8
+Node 491 n30_9
+Node 493 n30_11
+Node 494 n30_12
+Node 496 n30_14
+Node 497 n30_15
+Power 0A High
+Power 0C High
+Power 0D High
+Power 1A High
+Power 1C High
+Power 1D High
+Power 2A High
+Power 2B High
+Power 2C High
+Power 3A High
+Power 3B High
+Power 3C High
+Power 4A High
+Power 4C High
+Power 4D High
+Power 5A High
+Power 5C High
+Power 5D High
+Power 6A High
+Power 6B High
+Power 6C High
+Power 7A High
+Power 7B High
+Power 7C High
+Slew o0_3 Fast
+Slew o0_15 Fast
+Slew n2_1 Fast
+Slew n2_2 Fast
+Slew n2_4 Fast
+Slew n2_5 Fast
+Slew n2_7 Fast
+Slew n2_9 Fast
+Slew n2_10 Fast
+Slew n2_11 Fast
+Slew n2_12 Fast
+Slew n2_15 Fast
+Slew o3_4 Fast
+Slew o3_9 Fast
+Slew o4_6 Fast
+Slew o4_8 Fast
+Slew n6_2 Fast
+Slew n6_3 Fast
+Slew n6_4 Fast
+Slew n6_5 Fast
+Slew n6_7 Fast
+Slew n6_11 Fast
+Slew n6_12 Fast
+Slew n6_13 Fast
+Slew n6_14 Fast
+Slew n6_15 Fast
+Slew o7_8 Fast
+Slew o7_12 Fast
+Slew o8_5 Fast
+Slew o8_8 Fast
+Slew o9_3 Fast
+Slew o9_8 Fast
+Slew n10_0 Fast
+Slew n10_1 Fast
+Slew n10_4 Fast
+Slew n10_5 Fast
+Slew n10_6 Fast
+Slew n10_7 Fast
+Slew n10_8 Fast
+Slew n10_9 Fast
+Slew n10_12 Fast
+Slew n10_15 Fast
+Slew o12_2 Fast
+Slew o12_3 Fast
+Slew o13_3 Fast
+Slew o13_6 Fast
+Slew n14_0 Fast
+Slew n14_2 Fast
+Slew n14_5 Fast
+Slew n14_6 Fast
+Slew n14_7 Fast
+Slew n14_8 Fast
+Slew n14_9 Fast
+Slew n14_13 Fast
+Slew n14_14 Fast
+Slew n14_15 Fast
+Slew o16_6 Fast
+Slew o16_14 Fast
+Slew n18_0 Fast
+Slew n18_4 Fast
+Slew n18_5 Fast
+Slew n18_6 Fast
+Slew n18_8 Fast
+Slew n18_9 Fast
+Slew n18_10 Fast
+Slew n18_11 Fast
+Slew n18_12 Fast
+Slew n18_15 Fast
+Slew o19_11 Fast
+Slew o19_14 Fast
+Slew o20_0 Fast
+Slew o20_15 Fast
+Slew n22_0 Fast
+Slew n22_3 Fast
+Slew n22_5 Fast
+Slew n22_6 Fast
+Slew n22_7 Fast
+Slew n22_8 Fast
+Slew n22_9 Fast
+Slew n22_10 Fast
+Slew n22_11 Fast
+Slew n22_13 Fast
+Slew o23_8 Fast
+Slew o23_12 Fast
+Slew o24_12 Fast
+Slew o24_13 Fast
+Slew o25_3 Fast
+Slew o25_12 Fast
+Slew n26_0 Fast
+Slew n26_2 Fast
+Slew n26_3 Fast
+Slew n26_4 Fast
+Slew n26_5 Fast
+Slew n26_6 Fast
+Slew n26_8 Fast
+Slew n26_12 Fast
+Slew n26_13 Fast
+Slew n26_14 Fast
+Slew o28_1 Fast
+Slew o28_13 Fast
+Slew o29_6 Fast
+Slew o29_12 Fast
+Slew n30_0 Fast
+Slew n30_1 Fast
+Slew n30_3 Fast
+Slew n30_5 Fast
+Slew n30_8 Fast
+Slew n30_9 Fast
+Slew n30_11 Fast
+Slew n30_12 Fast
+Slew n30_14 Fast
+Slew n30_15 Fast
+PinClock 0A 2 clk
+PinClock 0C 2 clk
+PinClock 0D 2 clk
+PinClock 1A 2 clk
+PinClock 1C 2 clk
+PinClock 2A 2 clk
+PinClock 2B 2 clk
+PinClock 2C 2 clk
+PinClock 3A 2 clk
+PinClock 3C 2 clk
+PinClock 4A 2 clk
+PinClock 4C 2 clk
+PinClock 4D 2 clk
+PinClock 5A 2 clk
+PinClock 5C 2 clk
+PinClock 5D 2 clk
+PinClock 6A 2 clk
+PinClock 6B 2 clk
+PinClock 6C 2 clk
+PinClock 7B 2 clk
+PinClock 7C 2 clk
+Clock 0A 2 o0_15
+Clock 0C 2 n2_1
+Clock 0C 2 n2_2
+Clock 0C 2 n2_5
+Clock 0C 2 n2_11
+Clock 0C 2 n2_15
+Clock 0D 2 o3_4
+Clock 1A 2 o4_8
+Clock 1C 2 n6_4
+Clock 1C 2 n6_11
+Clock 1C 2 n6_12
+Clock 1C 2 n6_13
+Clock 1C 2 n6_15
+Clock 2A 2 o8_5
+Clock 2A 2 o8_8
+Clock 2B 2 o9_8
+Clock 2C 2 n10_1
+Clock 2C 2 n10_4
+Clock 2C 2 n10_7
+Clock 3A 2 o12_2
+Clock 3A 2 o12_3
+Clock 3C 2 n14_5
+Clock 3C 2 n14_7
+Clock 4A 2 o16_14
+Clock 4C 2 n18_4
+Clock 4C 2 n18_9
+Clock 4C 2 n18_11
+Clock 4C 2 n18_12
+Clock 4D 2 o19_11
+Clock 5A 2 o20_0
+Clock 5C 2 n22_8
+Clock 5C 2 n22_9
+Clock 5D 2 o23_12
+Clock 6A 2 o24_13
+Clock 6B 2 o25_3
+Clock 6C 2 n26_0
+Clock 6C 2 n26_6
+Clock 6C 2 n26_13
+Clock 7B 2 o29_6
+Clock 7B 2 o29_12
+Clock 7C 2 n30_0
+Clock 7C 2 n30_3
+Clock 7C 2 n30_11
+Clock 7C 2 n30_14
+Cluster 0A 3 o0_3
+Cluster 0A 15 o0_15
+Cluster 0D 4 o3_4
+Cluster 0D 9 o3_9
+Cluster 1A 6 o4_6
+Cluster 1A 8 o4_8
+Cluster 1D 8 o7_8
+Cluster 1D 12 o7_12
+Cluster 2A 5 o8_5
+Cluster 2A 8 o8_8
+Cluster 2B 3 o9_3
+Cluster 2B 8 o9_8
+Cluster 3A 2 o12_2
+Cluster 3A 3 o12_3
+Cluster 3B 3 o13_3
+Cluster 3B 6 o13_6
+Cluster 4A 6 o16_6
+Cluster 4A 14 o16_14
+Cluster 4D 11 o19_11
+Cluster 4D 14 o19_14
+Cluster 5A 0 o20_0
+Cluster 5A 15 o20_15
+Cluster 5D 8 o23_8
+Cluster 5D 12 o23_12
+Cluster 6A 12 o24_12
+Cluster 6A 13 o24_13
+Cluster 6B 3 o25_3
+Cluster 6B 12 o25_12
+Cluster 7A 1 o28_1
+Cluster 7A 13 o28_13
+Cluster 7B 6 o29_6
+Cluster 7B 12 o29_12
+Term 0A 3.0 o0_3 0
+Term 0A 3.1 o0_3 1
+Term 0A 15.0 o0_15 0
+Term 0A 15.1 o0_15 1
+Term 0D 4.0 o3_4 0
+Term 0D 4.1 o3_4 1
+Term 0D 9.0 o3_9 0
+Term 0D 9.1 o3_9 1
+Term 1A 6.0 o4_6 0
+Term 1A 6.1 o4_6 1
+Term 1A 8.0 o4_8 0
+Term 1A 8.1 o4_8 1
+Term 1D 8.0 o7_8 0
+Term 1D 8.1 o7_8 1
+Term 1D 12.0 o7_12 0
+Term 1D 12.1 o7_12 1
+Term 2A 5.0 o8_5 0
+Term 2A 5.1 o8_5 1
+Term 2A 8.0 o8_8 0
+Term 2A 8.1 o8_8 1
+Term 2B 3.0 o9_3 0
+Term 2B 3.1 o9_3 1
+Term 2B 8.0 o9_8 0
+Term 2B 8.1 o9_8 1
+Term 3A 2.0 o12_2 0
+Term 3A 2.1 o12_2 1
+Term 3A 3.0 o12_3 0
+Term 3A 3.1 o12_3 1
+Term 3B 3.0 o13_3 0
+Term 3B 3.1 o13_3 1
+Term 3B 6.0 o13_6 0
+Term 3B 6.1 o13_6 1
+Term 4A 6.0 o16_6 0
+Term 4A 6.1 o16_6 1
+Term 4A 14.0 o16_14 0
+Term 4A 14.1 o16_14 1
+Term 4D 11.0 o19_11 0
+Term 4D 11.1 o19_11 1
+Term 4D 14.0 o19_14 0
+Term 4D 14.1 o19_14 1
+Term 5A 0.0 o20_0 0
+Term 5A 0.1 o20_0 1
+Term 5A 15.0 o20_15 0
+Term 5A 15.1 o20_15 1
+Term 5D 8.0 o23_8 0
+Term 5D 8.1 o23_8 1
+Term 5D 12.0 o23_12 0
+Term 5D 12.1 o23_12 1
+Term 6A 12.0 o24_12 0
+Term 6A 12.1 o24_12 1
+Term 6A 13.0 o24_13 0
+Term 6A 13.1 o24_13 1
+Term 6B 3.0 o25_3 0
+Term 6B 3.1 o25_3 1
+Term 6B 12.0 o25_12 0
+Term 6B 12.1 o25_12 1
+Term 7A 1.0 o28_1 0
+Term 7A 1.1 o28_1 1
+Term 7A 13.0 o28_13 0
+Term 7A 13.1 o28_13 1
+Term 7B 6.0 o29_6 0
+Term 7B 6.1 o29_6 1
+Term 7B 12.0 o29_12 0
+Term 7B 12.1 o29_12 1
+Input 0A 0 f25_0 89
+Input 0A 2 f13_15 121
+Input 0A 29 f29_15 40
+Input 0A 11 n14_5 122
+Input 0A 15 n10_4 17
+Input 0A 1 n30_1 25
+Input 0A 6 n26_6 108
+Input 0A 30 n26_4 111
+Input 0A 5 f9_14 33
+Input 0A 9 n14_7 57
+Input 0A 16 n18_9 5
+Input 0A 24 n6_14 15
+Input 0C 14 i16_4 92
+Input 0C 22 i29_10 65
+Input 0C 18 f13_0 37
+Input 0C 0 i9_5 91
+Input 0C 17 f29_0 97
+Input 0C 31 i19_13 49
+Input 0C 26 f29_15 40
+Input 0C 30 i19_3 1
+Input 0C 12 i13_4 93
+Input 0C 29 i28_11 64
+Input 0C 15 i20_14 101
+Input 0C 11 i24_2 124
+Input 0C 1 i13_2 125
+Input 0C 8 f25_14 67
+Input 0D 0 n22_5 107
+Input 0D 11 n22_6 35
+Input 0D 13 n10_0 100
+Input 0D 12 n6_5 4
+Input 0D 16 n6_12 99
+Input 0D 27 n10_7 102
+Input 0D 1 n6_15 38
+Input 0D 4 f13_14 116
+Input 0D 10 n30_9 31
+Input 0D 19 n2_15 12
+Input 0D 30 n10_15 36
+Input 0D 26 n22_9 11
+Input 1A 5 n6_3 7
+Input 1A 19 f29_0 96
+Input 1A 18 n14_2 0
+Input 1A 4 n2_12 44
+Input 1A 31 n26_5 109
+Input 1A 7 n30_11 113
+Input 1A 2 n22_11 18
+Input 1A 16 n22_0 36
+Input 1A 27 n10_5 34
+Input 1A 1 n14_14 3
+Input 1A 13 n30_3 56
+Input 1A 21 n22_3 101
+Input 1C 31 f9_14 47
+Input 1C 4 i19_13 50
+Input 1C 23 i7_2 90
+Input 1C 26 i16_13 15
+Input 1C 16 i13_4 66
+Input 1C 9 f25_15 98
+Input 1C 24 i25_9 104
+Input 1C 21 i29_4 71
+Input 1C 29 f25_0 72
+Input 1C 18 i28_11 64
+Input 1C 8 i28_10 123
+Input 1C 17 i8_9 107
+Input 1C 5 f13_0 55
+Input 1C 20 f13_15 97
+Input 1D 19 n14_6 12
+Input 1D 24 n2_2 8
+Input 1D 25 n6_4 45
+Input 1D 12 n30_0 122
+Input 1D 15 n18_5 53
+Input 1D 20 n18_10 103
+Input 1D 17 n10_1 10
+Input 1D 23 n2_1 39
+Input 1D 30 n2_10 49
+Input 1D 3 n6_11 43
+Input 1D 11 n18_15 35
+Input 1D 14 n10_6 117
+Input 2A 0 f25_14 89
+Input 2A 12 n18_8 2
+Input 2A 8 f25_15 119
+Input 2A 3 n14_13 48
+Input 2A 16 n26_0 46
+Input 2A 23 f9_0 120
+Input 2A 18 n30_14 0
+Input 2A 1 f13_0 53
+Input 2A 17 n6_13 37
+Input 2A 19 n2_9 96
+Input 2A 26 n26_13 45
+Input 2A 28 n14_15 98
+Input 2B 0 n6_7 125
+Input 2B 8 n14_0 101
+Input 2B 17 f29_14 47
+Input 2B 26 n26_2 55
+Input 2B 4 n14_8 8
+Input 2B 27 n26_3 6
+Input 2B 1 n14_9 11
+Input 2B 11 n10_12 10
+Input 2B 31 f9_15 Local
+Input 2B 25 n18_6 41
+Input 2B 3 n10_9 14
+Input 2B 14 n18_4 56
+Input 2C 18 i23_7 25
+Input 2C 26 i12_5 15
+Input 2C 4 i3_10 50
+Input 2C 14 f13_14 103
+Input 2C 28 i25_6 69
+Input 2C 15 i29_10 95
+Input 2C 0 i9_11 91
+Input 2C 7 i7_2 94
+Input 2C 1 i16_4 87
+Input 2C 6 i20_10 31
+Input 2C 5 i8_10 90
+Input 2C 20 i28_11 71
+Input 2C 25 i7_1 3
+Input 2C 13 i0_14 13
+Input 3A 3 n10_8 62
+Input 3A 10 n26_12 49
+Input 3A 25 n2_4 52
+Input 3A 14 n6_2 50
+Input 3A 19 n30_5 63
+Input 3A 26 n2_11 15
+Input 3A 20 n2_7 43
+Input 3A 2 n22_13 121
+Input 3A 17 n22_7 42
+Input 3A 15 n30_8 106
+Input 3A 24 n2_5 97
+Input 3A 4 n22_8 60
+Input 3B 1 n10_4 26
+Input 3B 11 f25_0 77
+Input 3B 15 n14_5 98
+Input 3B 19 n18_12 45
+Input 3B 4 n30_1 16
+Input 3B 17 n18_11 107
+Input 3B 14 n18_0 99
+Input 3B 2 n26_14 115
+Input 3B 30 n26_8 46
+Input 3B 6 n30_12 118
+Input 3B 16 n30_15 40
+Input 3B 22 n22_10 1
+Input 3C 27 f29_14 53
+Input 3C 25 i19_3 3
+Input 3C 6 i13_2 122
+Input 3C 28 i20_10 5
+Input 3C 16 f9_15 36
+Input 3C 20 f29_0 109
+Input 3C 0 f29_15 37
+Input 3C 2 i23_7 10
+Input 3C 3 i20_14 120
+Input 3C 14 i9_11 82
+Input 3C 17 i12_5 29
+Input 3C 23 i12_10 90
+Input 3C 11 i0_1 124
+Input 3C 5 f25_0 77
+Input 4A 10 f9_14 49
+Input 4A 11 n22_6 38
+Input 4A 19 n26_4 96
+Input 4A 1 n6_12 117
+Input 4A 7 n10_0 113
+Input 4A 21 n22_5 107
+Input 4A 2 n14_7 51
+Input 4A 5 f29_15 33
+Input 4A 6 f13_15 108
+Input 4A 9 n26_6 124
+Input 4A 20 n18_9 14
+Input 4A 8 n6_14 3
+Input 4C 14 f9_15 35
+Input 4C 25 f13_14 105
+Input 4C 9 i28_10 98
+Input 4C 17 f29_0 97
+Input 4C 4 i29_4 75
+Input 4C 6 i4_3 73
+Input 4C 13 i8_9 121
+Input 4C 28 i16_13 5
+Input 4C 11 i25_9 116
+Input 4C 18 i7_1 25
+Input 4C 22 i29_10 65
+Input 4C 30 i3_6 44
+Input 4C 21 i8_10 89
+Input 4C 31 i9_5 84
+Input 4D 2 n10_5 41
+Input 4D 5 n2_15 29
+Input 4D 20 n22_9 13
+Input 4D 8 n22_3 126
+Input 4D 14 n22_0 48
+Input 4D 21 n22_11 9
+Input 4D 13 n6_5 1
+Input 4D 19 n10_7 102
+Input 4D 7 f13_14 105
+Input 4D 3 n6_15 43
+Input 4D 9 n10_15 54
+Input 4D 29 n30_9 12
+Input 5A 5 n30_3 33
+Input 5A 15 n14_14 17
+Input 5A 26 n30_11 110
+Input 5A 14 n2_12 50
+Input 5A 23 n26_5 120
+Input 5A 13 n6_3 26
+Input 5A 10 n2_10 49
+Input 5A 20 n14_2 1
+Input 5A 7 f29_0 113
+Input 5A 0 n6_11 58
+Input 5A 1 n10_1 25
+Input 5A 3 n2_1 45
+Input 5C 3 i0_14 28
+Input 5C 6 f25_0 73
+Input 5C 2 f29_0 113
+Input 5C 24 f25_15 114
+Input 5C 0 i19_13 61
+Input 5C 9 i29_10 81
+Input 5C 13 f13_14 121
+Input 5C 27 f9_15 41
+Input 5C 23 i24_10 104
+Input 5C 28 i3_6 54
+Input 5C 19 i7_1 9
+Input 5C 22 i20_10 2
+Input 5C 15 i8_9 101
+Input 5C 21 i9_5 89
+Input 5D 20 n14_6 4
+Input 5D 9 n2_2 7
+Input 5D 19 n14_15 102
+Input 5D 6 n30_14 16
+Input 5D 12 n2_9 122
+Input 5D 15 n26_13 53
+Input 5D 4 n10_6 116
+Input 5D 17 n18_15 44
+Input 5D 13 n18_10 100
+Input 5D 10 n6_4 42
+Input 5D 11 n30_0 115
+Input 5D 24 n18_5 34
+Input 6A 2 f25_14 94
+Input 6A 13 n18_4 56
+Input 6A 18 f25_15 103
+Input 6A 11 n14_9 29
+Input 6A 22 n18_6 37
+Input 6A 17 n10_9 11
+Input 6A 10 n14_13 49
+Input 6A 14 n6_13 63
+Input 6A 6 f13_0 59
+Input 6A 3 n26_0 48
+Input 6A 28 n18_8 9
+Input 6A 23 f9_0 99
+Input 6B 14 f9_15 34
+Input 6B 26 f29_14 43
+Input 6B 7 n10_12 27
+Input 6B 2 n6_7 115
+Input 6B 20 n26_3 7
+Input 6B 18 n14_0 104
+Input 6B 16 n22_13 108
+Input 6B 19 n14_8 4
+Input 6B 23 n26_2 40
+Input 6B 3 n30_8 116
+Input 6B 10 n22_7 38
+Input 6B 4 n2_7 62
+Input 6C 1 i7_2 74
+Input 6C 31 i8_9 117
+Input 6C 8 i16_4 67
+Input 6C 17 i20_14 107
+Input 6C 14 i28_10 121
+Input 6C 10 i8_10 88
+Input 6C 5 i0_1 123
+Input 6C 19 f9_14 45
+Input 6C 4 i9_5 75
+Input 6C 13 i29_4 83
+Input 6C 24 i24_2 114
+Input 6C 26 i23_7 19
+Input 6C 0 i13_2 120
+Input 6C 22 i3_6 35
+Input 7A 1 n2_5 102
+Input 7A 13 n10_8 56
+Input 7A 4 n22_8 44
+Input 7A 10 n2_4 49
+Input 7A 17 n30_5 42
+Input 7A 24 n26_12 35
+Input 7A 22 n22_10 8
+Input 7A 6 n6_2 59
+Input 7A 21 n2_11 10
+Input 7A 12 n26_14 114
+Input 7A 15 n30_12 106
+Input 7A 25 n30_15 52
+Input 7B 12 n18_12 58
+Input 7B 19 n30_1 4
+Input 7B 11 n10_4 22
+Input 7B 4 n18_11 124
+Input 7B 10 n18_0 103
+Input 7B 26 n26_8 55
+Input 7B 5 f13_15 127
+Input 7B 6 n18_9 12
+Input 7B 14 n14_7 34
+Input 7B 2 f25_0 80
+Input 7B 24 n14_5 119
+Input 7B 31 f29_15 Local
+Input 7C 16 i25_9 111
+Input 7C 11 f9_15 48
+Input 7C 1 i7_2 87
+Input 7C 22 i16_13 2
+Input 7C 2 i0_1 113
+Input 7C 12 i19_3 23
+Input 7C 8 i13_2 123
+Input 7C 9 f9_0 98
+Input 7C 0 i28_11 91
+Input 7C 3 i13_4 82
+Input 7C 5 i29_10 90
+Input 7C 7 i23_13 94
+Input 7C 15 i16_4 95
+Input 7C 27 i7_1 7
+Feed 6 80 f25_0 Pad
+Feed 3 103 f13_15 Pad
+Feed 7 63 f29_15 Pad
+Feed 3 98 n14_5 Cell
+Feed 2 5 n10_4 Cell
+Feed 7 4 n30_1 Cell
+Feed 6 102 n26_6 Cell
+Feed 6 101 n26_4 Cell
+Feed 2 62 f9_14 Pad
+Feed 3 55 n14_7 Cell
+Feed 4 14 n18_9 Cell
+Feed 1 9 n6_14 Cell
+Feed 4 81 i16_4 Pad
+Feed 7 90 i29_10 Pad
+Feed 3 48 f13_0 Pad
+Feed 2 85 i9_5 Pad
+Feed 7 120 f29_0 Pad
+Feed 4 61 i19_13 Pad
+Feed 4 19 i19_3 Pad
+Feed 3 84 i13_4 Pad
+Feed 7 91 i28_11 Pad
+Feed 5 126 i20_14 Pad
+Feed 6 114 i24_2 Pad
+Feed 3 122 i13_2 Pad
+Feed 6 94 f25_14 Pad
+Feed 5 98 n22_5 Cell
+Feed 5 46 n22_6 Cell
+Feed 2 104 n10_0 Cell
+Feed 1 2 n6_5 Cell
+Feed 1 106 n6_12 Cell
+Feed 2 111 n10_7 Cell
+Feed 1 52 n6_15 Cell
+Feed 3 102 f13_14 Pad
+Feed 7 14 n30_9 Cell
+Feed 0 12 n2_15 Cell
+Feed 2 52 n10_15 Cell
+Feed 5 14 n22_9 Cell
+Feed 1 7 n6_3 Cell
+Feed 3 0 n14_2 Cell
+Feed 0 50 n2_12 Cell
+Feed 6 98 n26_5 Cell
+Feed 7 99 n30_11 Cell
+Feed 5 3 n22_11 Cell
+Feed 5 48 n22_0 Cell
+Feed 2 42 n10_5 Cell
+Feed 3 9 n14_14 Cell
+Feed 7 47 n30_3 Cell
+Feed 5 103 n22_3 Cell
+Feed 1 90 i7_2 Pad
+Feed 4 5 i16_13 Pad
+Feed 6 103 f25_15 Pad
+Feed 6 97 i25_9 Pad
+Feed 7 84 i29_4 Pad
+Feed 7 122 i28_10 Pad
+Feed 2 121 i8_9 Pad
+Feed 3 6 n14_6 Cell
+Feed 0 0 n2_2 Cell
+Feed 1 45 n6_4 Cell
+Feed 7 104 n30_0 Cell
+Feed 4 42 n18_5 Cell
+Feed 4 109 n18_10 Cell
+Feed 2 4 n10_1 Cell
+Feed 0 44 n2_1 Cell
+Feed 0 53 n2_10 Cell
+Feed 1 43 n6_11 Cell
+Feed 4 52 n18_15 Cell
+Feed 2 102 n10_6 Cell
+Feed 4 11 n18_8 Cell
+Feed 3 41 n14_13 Cell
+Feed 6 48 n26_0 Cell
+Feed 2 120 f9_0 Pad
+Feed 7 9 n30_14 Cell
+Feed 1 41 n6_13 Cell
+Feed 0 110 n2_9 Cell
+Feed 6 41 n26_13 Cell
+Feed 3 108 n14_15 Cell
+Feed 1 111 n6_7 Cell
+Feed 3 104 n14_0 Cell
+Feed 7 62 f29_14 Pad
+Feed 6 40 n26_2 Cell
+Feed 3 11 n14_8 Cell
+Feed 6 7 n26_3 Cell
+Feed 3 14 n14_9 Cell
+Feed 2 10 n10_12 Cell
+Feed 4 46 n18_6 Cell
+Feed 2 14 n10_9 Cell
+Feed 4 45 n18_4 Cell
+Feed 5 23 i23_7 Pad
+Feed 3 29 i12_5 Pad
+Feed 0 58 i3_10 Pad
+Feed 6 86 i25_6 Pad
+Feed 2 91 i9_11 Pad
+Feed 5 2 i20_10 Pad
+Feed 2 90 i8_10 Pad
+Feed 1 17 i7_1 Pad
+Feed 0 6 i0_14 Pad
+Feed 2 51 n10_8 Cell
+Feed 6 50 n26_12 Cell
+Feed 0 45 n2_4 Cell
+Feed 1 40 n6_2 Cell
+Feed 7 42 n30_5 Cell
+Feed 0 3 n2_11 Cell
+Feed 0 55 n2_7 Cell
+Feed 5 96 n22_13 Cell
+Feed 5 55 n22_7 Cell
+Feed 7 107 n30_8 Cell
+Feed 0 98 n2_5 Cell
+Feed 5 51 n22_8 Cell
+Feed 4 50 n18_12 Cell
+Feed 4 99 n18_11 Cell
+Feed 4 104 n18_0 Cell
+Feed 6 105 n26_14 Cell
+Feed 6 51 n26_8 Cell
+Feed 7 106 n30_12 Cell
+Feed 7 52 n30_15 Cell
+Feed 5 13 n22_10 Cell
+Feed 2 63 f9_15 Pad
+Feed 3 90 i12_10 Pad
+Feed 0 113 i0_1 Pad
+Feed 1 83 i4_3 Pad
+Feed 0 54 i3_6 Pad
+Feed 6 122 i24_10 Pad
+Feed 5 69 i23_13 Pad
+Drive 54 f25_0 6 80
+Drive 151 f13_15 3 103
+Drive 153 f29_15 7 63
+Drive 99 n14_5 3 98
+Drive 112 n10_4 2 5
+Drive 16 n30_1 7 4
+Drive 171 n26_6 6 102
+Drive 135 n26_4 6 101
+Drive 177 f9_14 2 62
+Drive 105 n14_7 3 55
+Drive 36 n18_9 4 14
+Drive 120 n6_14 1 9
+Drive 62 i16_4 4 81
+Drive 162 i29_10 7 90
+Drive 73 f13_0 3 48
+Drive 150 i9_5 2 85
+Drive 87 f29_0 7 120
+Drive 65 i19_13 4 61
+Drive 48 i19_3 4 19
+Drive 90 i13_4 3 84
+Drive 38 i28_11 7 91
+Drive 139 i20_14 5 126
+Drive 35 i24_2 6 114
+Drive 59 i13_2 3 122
+Drive 126 f25_14 6 94
+Drive 71 n22_5 5 98
+Drive 89 n22_6 5 46
+Drive 143 n10_0 2 104
+Drive 72 n6_5 1 2
+Drive 67 n6_12 1 106
+Drive 83 n10_7 2 111
+Drive 21 n6_15 1 52
+Drive 91 f13_14 3 102
+Drive 180 n30_9 7 14
+Drive 129 n10_15 2 52
+Drive 136 n22_9 5 14
+Drive 60 n14_2 3 0
+Drive 149 n2_12 0 50
+Drive 31 n26_5 6 98
+Drive 3 n30_11 7 99
+Drive 124 n22_11 5 3
+Drive 81 n22_0 5 48
+Drive 41 n10_5 2 42
+Drive 28 n14_14 3 9
+Drive 49 n30_3 7 47
+Drive 183 n22_3 5 103
+Drive 84 i16_13 4 5
+Drive 23 f25_15 6 103
+Drive 155 i25_9 6 97
+Drive 34 i29_4 7 84
+Drive 147 i28_10 7 122
+Drive 131 i8_9 2 121
+Drive 44 n14_6 3 6
+Drive 8 n2_2 0 0
+Drive 127 n30_0 7 104
+Drive 61 n18_5 4 42
+Drive 39 n18_10 4 109
+Drive 148 n10_1 2 4
+Drive 113 n2_1 0 44
+Drive 181 n2_10 0 53
+Drive 93 n18_15 4 52
+Drive 187 n10_6 2 102
+Drive 24 n18_8 4 11
+Drive 77 n14_13 3 41
+Drive 25 n26_0 6 48
+Drive 40 n30_14 7 9
+Drive 101 n6_13 1 41
+Drive 51 n2_9 0 110
+Drive 125 n26_13 6 41
+Drive 111 n14_15 3 108
+Drive 115 n6_7 1 111
+Drive 43 n14_0 3 104
+Drive 185 f29_14 7 62
+Drive 57 n26_2 6 40
+Drive 144 n14_8 3 11
+Drive 132 n26_3 6 7
+Drive 156 n14_9 3 14
+Drive 165 n18_6 4 46
+Drive 161 n18_4 4 45
+Drive 164 i23_7 5 23
+Drive 172 i12_5 3 29
+Drive 117 i3_10 0 58
+Drive 142 i25_6 6 86
+Drive 122 i7_2 1 90
+Drive 32 i20_10 5 2
+Drive 116 i7_1 1 17
+Drive 100 i0_14 0 6
+Drive 1 n10_8 2 51
+Drive 13 n26_12 6 50
+Drive 133 n2_4 0 45
+Drive 45 n6_2 1 40
+Drive 169 n30_5 7 42
+Drive 128 n2_11 0 3
+Drive 141 n2_7 0 55
+Drive 103 n22_13 5 96
+Drive 157 n22_7 5 55
+Drive 95 n30_8 7 107
+Drive 79 n2_5 0 98
+Drive 29 n22_8 5 51
+Drive 173 n18_12 4 50
+Drive 119 n18_11 4 99
+Drive 107 n18_0 4 104
+Drive 63 n26_14 6 105
+Drive 121 n26_8 6 51
+Drive 175 n30_12 7 106
+Drive 9 n30_15 7 52
+Drive 140 n22_10 5 13
+Drive 37 f9_15 2 63
+Drive 22 i9_11 2 91
+Drive 75 i0_1 0 113
+Drive 46 i4_3 1 83
+Drive 145 i3_6 0 54
+Drive 10 i8_10 2 90
+Drive 12 n2_15 0 12
+Drive 68 n6_3 1 7
+Drive 189 n6_11 1 43
+Drive 55 i24_10 6 122
+Drive 33 n6_4 1 45
+Drive 92 n10_9 2 14
+Drive 11 f9_0 2 120
+Drive 56 n10_12 2 10
+Drive 158 i23_13 5 69
+Listen 0 89 f25_0 54
+Listen 0 121 f13_15 151
+Listen 0 40 f29_15 153
+Listen 0 122 n14_5 99
+Listen 0 17 n10_4 112
+Listen 0 25 n30_1 16
+Listen 0 108 n26_6 171
+Listen 0 111 n26_4 135
+Listen 0 33 f9_14 177
+Listen 0 57 n14_7 105
+Listen 0 5 n18_9 36
+Listen 0 15 n6_14 120
+Listen 0 92 i16_4 62
+Listen 0 65 i29_10 162
+Listen 0 37 f13_0 73
+Listen 0 91 i9_5 150
+Listen 0 97 f29_0 87
+Listen 0 49 i19_13 65
+Listen 0 1 i19_3 48
+Listen 0 93 i13_4 90
+Listen 0 64 i28_11 38
+Listen 0 101 i20_14 139
+Listen 0 124 i24_2 35
+Listen 0 125 i13_2 59
+Listen 0 67 f25_14 126
+Listen 0 107 n22_5 71
+Listen 0 35 n22_6 89
+Listen 0 100 n10_0 143
+Listen 0 4 n6_5 72
+Listen 0 99 n6_12 67
+Listen 0 102 n10_7 83
+Listen 0 38 n6_15 21
+Listen 0 116 f13_14 91
+Listen 0 31 n30_9 180
+Listen 0 36 n10_15 129
+Listen 0 11 n22_9 136
+Listen 1 96 f29_0 87
+Listen 1 0 n14_2 60
+Listen 1 44 n2_12 149
+Listen 1 109 n26_5 31
+Listen 1 113 n30_11 3
+Listen 1 18 n22_11 124
+Listen 1 36 n22_0 81
+Listen 1 34 n10_5 41
+Listen 1 3 n14_14 28
+Listen 1 56 n30_3 49
+Listen 1 101 n22_3 183
+Listen 1 47 f9_14 177
+Listen 1 50 i19_13 65
+Listen 1 15 i16_13 84
+Listen 1 66 i13_4 90
+Listen 1 98 f25_15 23
+Listen 1 104 i25_9 155
+Listen 1 71 i29_4 34
+Listen 1 72 f25_0 54
+Listen 1 64 i28_11 38
+Listen 1 123 i28_10 147
+Listen 1 107 i8_9 131
+Listen 1 55 f13_0 73
+Listen 1 97 f13_15 151
+Listen 1 12 n14_6 44
+Listen 1 8 n2_2 8
+Listen 1 122 n30_0 127
+Listen 1 53 n18_5 61
+Listen 1 103 n18_10 39
+Listen 1 10 n10_1 148
+Listen 1 39 n2_1 113
+Listen 1 49 n2_10 181
+Listen 1 35 n18_15 93
+Listen 1 117 n10_6 187
+Listen 2 89 f25_14 126
+Listen 2 2 n18_8 24
+Listen 2 119 f25_15 23
+Listen 2 48 n14_13 77
+Listen 2 46 n26_0 25
+Listen 2 0 n30_14 40
+Listen 2 53 f13_0 73
+Listen 2 37 n6_13 101
+Listen 2 96 n2_9 51
+Listen 2 45 n26_13 125
+Listen 2 98 n14_15 111
+Listen 2 125 n6_7 115
+Listen 2 101 n14_0 43
+Listen 2 47 f29_14 185
+Listen 2 55 n26_2 57
+Listen 2 8 n14_8 144
+Listen 2 6 n26_3 132
+Listen 2 11 n14_9 156
+Listen 2 41 n18_6 165
+Listen 2 56 n18_4 161
+Listen 2 25 i23_7 164
+Listen 2 15 i12_5 172
+Listen 2 50 i3_10 117
+Listen 2 103 f13_14 91
+Listen 2 69 i25_6 142
+Listen 2 95 i29_10 162
+Listen 2 94 i7_2 122
+Listen 2 87 i16_4 62
+Listen 2 31 i20_10 32
+Listen 2 71 i28_11 38
+Listen 2 3 i7_1 116
+Listen 2 13 i0_14 100
+Listen 3 62 n10_8 1
+Listen 3 49 n26_12 13
+Listen 3 52 n2_4 133
+Listen 3 50 n6_2 45
+Listen 3 63 n30_5 169
+Listen 3 15 n2_11 128
+Listen 3 43 n2_7 141
+Listen 3 121 n22_13 103
+Listen 3 42 n22_7 157
+Listen 3 106 n30_8 95
+Listen 3 97 n2_5 79
+Listen 3 60 n22_8 29
+Listen 3 26 n10_4 112
+Listen 3 77 f25_0 54
+Listen 3 45 n18_12 173
+Listen 3 16 n30_1 16
+Listen 3 107 n18_11 119
+Listen 3 99 n18_0 107
+Listen 3 115 n26_14 63
+Listen 3 46 n26_8 121
+Listen 3 118 n30_12 175
+Listen 3 40 n30_15 9
+Listen 3 1 n22_10 140
+Listen 3 53 f29_14 185
+Listen 3 3 i19_3 48
+Listen 3 5 i20_10 32
+Listen 3 36 f9_15 37
+Listen 3 109 f29_0 87
+Listen 3 37 f29_15 153
+Listen 3 10 i23_7 164
+Listen 3 120 i20_14 139
+Listen 3 82 i9_11 22
+Listen 3 124 i0_1 75
+Listen 4 49 f9_14 177
+Listen 4 38 n22_6 89
+Listen 4 96 n26_4 135
+Listen 4 117 n6_12 67
+Listen 4 113 n10_0 143
+Listen 4 107 n22_5 71
+Listen 4 51 n14_7 105
+Listen 4 33 f29_15 153
+Listen 4 108 f13_15 151
+Listen 4 124 n26_6 171
+Listen 4 3 n6_14 120
+Listen 4 35 f9_15 37
+Listen 4 105 f13_14 91
+Listen 4 98 i28_10 147
+Listen 4 97 f29_0 87
+Listen 4 75 i29_4 34
+Listen 4 73 i4_3 46
+Listen 4 121 i8_9 131
+Listen 4 116 i25_9 155
+Listen 4 25 i7_1 116
+Listen 4 65 i29_10 162
+Listen 4 44 i3_6 145
+Listen 4 89 i8_10 10
+Listen 4 84 i9_5 150
+Listen 4 41 n10_5 41
+Listen 4 29 n2_15 12
+Listen 4 13 n22_9 136
+Listen 4 126 n22_3 183
+Listen 4 48 n22_0 81
+Listen 4 9 n22_11 124
+Listen 4 1 n6_5 72
+Listen 4 102 n10_7 83
+Listen 4 43 n6_15 21
+Listen 4 54 n10_15 129
+Listen 4 12 n30_9 180
+Listen 5 33 n30_3 49
+Listen 5 17 n14_14 28
+Listen 5 110 n30_11 3
+Listen 5 50 n2_12 149
+Listen 5 120 n26_5 31
+Listen 5 26 n6_3 68
+Listen 5 49 n2_10 181
+Listen 5 1 n14_2 60
+Listen 5 113 f29_0 87
+Listen 5 58 n6_11 189
+Listen 5 25 n10_1 148
+Listen 5 45 n2_1 113
+Listen 5 28 i0_14 100
+Listen 5 73 f25_0 54
+Listen 5 114 f25_15 23
+Listen 5 61 i19_13 65
+Listen 5 81 i29_10 162
+Listen 5 121 f13_14 91
+Listen 5 41 f9_15 37
+Listen 5 104 i24_10 55
+Listen 5 54 i3_6 145
+Listen 5 9 i7_1 116
+Listen 5 101 i8_9 131
+Listen 5 89 i9_5 150
+Listen 5 4 n14_6 44
+Listen 5 7 n2_2 8
+Listen 5 102 n14_15 111
+Listen 5 16 n30_14 40
+Listen 5 122 n2_9 51
+Listen 5 53 n26_13 125
+Listen 5 116 n10_6 187
+Listen 5 44 n18_15 93
+Listen 5 100 n18_10 39
+Listen 5 42 n6_4 33
+Listen 5 115 n30_0 127
+Listen 5 34 n18_5 61
+Listen 6 56 n18_4 161
+Listen 6 29 n14_9 156
+Listen 6 37 n18_6 165
+Listen 6 11 n10_9 92
+Listen 6 49 n14_13 77
+Listen 6 63 n6_13 101
+Listen 6 59 f13_0 73
+Listen 6 9 n18_8 24
+Listen 6 99 f9_0 11
+Listen 6 34 f9_15 37
+Listen 6 43 f29_14 185
+Listen 6 27 n10_12 56
+Listen 6 115 n6_7 115
+Listen 6 104 n14_0 43
+Listen 6 108 n22_13 103
+Listen 6 4 n14_8 144
+Listen 6 116 n30_8 95
+Listen 6 38 n22_7 157
+Listen 6 62 n2_7 141
+Listen 6 74 i7_2 122
+Listen 6 117 i8_9 131
+Listen 6 67 i16_4 62
+Listen 6 107 i20_14 139
+Listen 6 121 i28_10 147
+Listen 6 88 i8_10 10
+Listen 6 123 i0_1 75
+Listen 6 45 f9_14 177
+Listen 6 75 i9_5 150
+Listen 6 83 i29_4 34
+Listen 6 19 i23_7 164
+Listen 6 120 i13_2 59
+Listen 6 35 i3_6 145
+Listen 7 102 n2_5 79
+Listen 7 56 n10_8 1
+Listen 7 44 n22_8 29
+Listen 7 49 n2_4 133
+Listen 7 35 n26_12 13
+Listen 7 8 n22_10 140
+Listen 7 59 n6_2 45
+Listen 7 10 n2_11 128
+Listen 7 114 n26_14 63
+Listen 7 58 n18_12 173
+Listen 7 22 n10_4 112
+Listen 7 124 n18_11 119
+Listen 7 103 n18_0 107
+Listen 7 55 n26_8 121
+Listen 7 127 f13_15 151
+Listen 7 12 n18_9 36
+Listen 7 34 n14_7 105
+Listen 7 80 f25_0 54
+Listen 7 119 n14_5 99
+Listen 7 111 i25_9 155
+Listen 7 48 f9_15 37
+Listen 7 87 i7_2 122
+Listen 7 2 i16_13 84
+Listen 7 113 i0_1 75
+Listen 7 23 i19_3 48
+Listen 7 123 i13_2 59
+Listen 7 98 f9_0 11
+Listen 7 82 i13_4 90
+Listen 7 94 i23_13 158
+Listen 7 95 i16_4 62
+Listen 7 7 i7_1 116
+; What the fitter left in resources that no logic uses
+FillInput 0A 3 48
+FillInput 0A 17 60
+FillInput 0A 18 123
+FillInput 0A 19 126
+FillInput 0A 20 61
+FillInput 0A 21 73
+FillInput 0A 22 76
+FillInput 0A 23 61
+FillInput 0A 25 52
+FillInput 0A 26 83
+FillInput 0A 27 52
+FillInput 0A 28 85
+FillInput 0A 31 51
+FillInput 0C 2 76
+FillInput 0C 4 126
+FillInput 0C 5 60
+FillInput 0C 7 21
+FillInput 0C 9 126
+FillInput 0C 10 20
+FillInput 0D 9 60
+FillInput 0D 17 10
+FillInput 0D 18 10
+FillInput 0D 20 123
+FillInput 0D 21 9
+FillInput 0D 22 72
+FillInput 0D 23 73
+FillInput 0D 24 8
+FillInput 0D 25 83
+FillInput 0D 28 73
+FillInput 0D 29 23
+FillInput 0D 31 76
+FillInput 1A 6 108
+FillInput 1A 8 119
+FillInput 1A 17 60
+FillInput 1A 20 61
+FillInput 1A 22 57
+FillInput 1A 23 61
+FillInput 1A 24 80
+FillInput 1A 25 82
+FillInput 1A 26 110
+FillInput 1A 28 85
+FillInput 1A 29 100
+FillInput 1A 30 87
+FillInput 1C 2 54
+FillInput 1C 3 119
+FillInput 1C 7 57
+FillInput 1C 11 61
+FillInput 1C 12 85
+FillInput 1C 13 60
+FillInput 1C 14 82
+FillInput 1C 15 87
+FillInput 1D 8 27
+FillInput 1D 16 57
+FillInput 1D 18 62
+FillInput 1D 21 5
+FillInput 1D 22 6
+FillInput 1D 26 108
+FillInput 1D 27 110
+FillInput 1D 28 87
+FillInput 1D 29 87
+FillInput 1D 31 13
+FillInput 2A 5 67
+FillInput 2A 20 61
+FillInput 2A 21 107
+FillInput 2A 22 57
+FillInput 2A 24 97
+FillInput 2A 25 82
+FillInput 2A 27 81
+FillInput 2A 29 100
+FillInput 2A 30 78
+FillInput 2A 31 80
+FillInput 2B 16 108
+FillInput 2B 18 65
+FillInput 2B 19 106
+FillInput 2B 20 97
+FillInput 2B 21 67
+FillInput 2B 22 99
+FillInput 2B 23 100
+FillInput 2B 24 109
+FillInput 2B 28 108
+FillInput 2B 29 78
+FillInput 2B 30 107
+FillInput 2C 8 67
+FillInput 2C 9 81
+FillInput 2C 12 99
+FillInput 3A 16 127
+FillInput 3A 18 123
+FillInput 3A 21 73
+FillInput 3A 22 57
+FillInput 3A 23 65
+FillInput 3A 27 81
+FillInput 3A 28 85
+FillInput 3A 29 100
+FillInput 3A 30 87
+FillInput 3A 31 51
+FillInput 3B 3 57
+FillInput 3B 18 65
+FillInput 3B 20 110
+FillInput 3B 21 111
+FillInput 3B 23 100
+FillInput 3B 24 51
+FillInput 3B 25 111
+FillInput 3B 26 110
+FillInput 3B 27 117
+FillInput 3B 28 64
+FillInput 3B 29 114
+FillInput 3B 31 113
+FillInput 3C 7 127
+FillInput 3C 8 123
+FillInput 3C 9 81
+FillInput 3C 13 13
+FillInput 3C 15 87
+FillInput 4A 14 63
+FillInput 4A 16 127
+FillInput 4A 17 60
+FillInput 4A 18 123
+FillInput 4A 22 57
+FillInput 4A 23 120
+FillInput 4A 24 76
+FillInput 4A 25 82
+FillInput 4A 26 110
+FillInput 4A 27 34
+FillInput 4A 28 34
+FillInput 4A 29 100
+FillInput 4A 30 87
+FillInput 4A 31 79
+FillInput 4C 0 120
+FillInput 4C 5 60
+FillInput 4C 8 123
+FillInput 4C 10 100
+FillInput 4C 12 23
+FillInput 4C 15 87
+FillInput 4D 11 0
+FillInput 4D 16 127
+FillInput 4D 17 110
+FillInput 4D 18 7
+FillInput 4D 22 6
+FillInput 4D 23 6
+FillInput 4D 24 34
+FillInput 4D 25 18
+FillInput 4D 26 72
+FillInput 4D 27 110
+FillInput 4D 28 87
+FillInput 4D 30 18
+FillInput 4D 31 76
+FillInput 5A 16 127
+FillInput 5A 17 60
+FillInput 5A 18 123
+FillInput 5A 19 79
+FillInput 5A 21 107
+FillInput 5A 22 57
+FillInput 5A 24 97
+FillInput 5A 25 52
+FillInput 5A 27 52
+FillInput 5A 28 85
+FillInput 5A 29 86
+FillInput 5A 30 87
+FillInput 5A 31 79
+FillInput 5C 5 60
+FillInput 5C 7 127
+FillInput 5C 8 123
+FillInput 5C 10 86
+FillInput 5C 11 86
+FillInput 5D 8 27
+FillInput 5D 16 127
+FillInput 5D 18 10
+FillInput 5D 21 79
+FillInput 5D 22 97
+FillInput 5D 23 6
+FillInput 5D 25 18
+FillInput 5D 26 11
+FillInput 5D 27 79
+FillInput 5D 28 52
+FillInput 5D 29 87
+FillInput 5D 30 18
+FillInput 5D 31 86
+FillInput 6A 12 54
+FillInput 6A 16 127
+FillInput 6A 19 126
+FillInput 6A 20 61
+FillInput 6A 21 73
+FillInput 6A 24 76
+FillInput 6A 25 52
+FillInput 6A 26 110
+FillInput 6A 27 52
+FillInput 6A 29 100
+FillInput 6A 30 87
+FillInput 6A 31 79
+FillInput 6B 12 100
+FillInput 6B 17 96
+FillInput 6B 21 111
+FillInput 6B 22 42
+FillInput 6B 24 119
+FillInput 6B 25 111
+FillInput 6B 27 52
+FillInput 6B 28 118
+FillInput 6B 29 106
+FillInput 6B 30 112
+FillInput 6B 31 113
+FillInput 6C 2 54
+FillInput 6C 3 52
+FillInput 6C 6 73
+FillInput 6C 12 23
+FillInput 7A 16 74
+FillInput 7A 18 73
+FillInput 7A 19 126
+FillInput 7A 20 61
+FillInput 7A 23 61
+FillInput 7A 26 74
+FillInput 7A 27 81
+FillInput 7A 28 85
+FillInput 7A 29 100
+FillInput 7A 30 50
+FillInput 7A 31 51
+FillInput 7B 16 108
+FillInput 7B 17 96
+FillInput 7B 18 65
+FillInput 7B 20 110
+FillInput 7B 21 67
+FillInput 7B 22 71
+FillInput 7B 23 74
+FillInput 7B 25 50
+FillInput 7B 27 117
+FillInput 7B 28 108
+FillInput 7B 29 78
+FillInput 7B 30 112
+FillInput 7C 14 69
+FillSource 0A Cell 0 8
+FillSource 0A Cell 1 23
+FillSource 0A Cell 4 9
+FillSource 0A Cell 11 72
+FillSource 0A Cell 12 73
+FillSource 0A Cell 13 21
+FillSource 0A Cell 14 76
+FillSource 0B Pad 0 48
+FillSource 0B Pad 3 123
+FillSource 0B Pad 4 52
+FillSource 0B Pad 5 85
+FillSource 0B Pad 6 126
+FillSource 0B Pad 12 60
+FillSource 0B Pad 13 61
+FillSource 0C Cell 8 51
+FillSource 0C Pad 4 20
+FillSource 0D Cell 5 10
+FillSource 0D Cell 8 83
+FillSource 1A Cell 2 13
+FillSource 1A Cell 9 110
+FillSource 1A Cell 14 108
+FillSource 1A Cell 15 100
+FillSource 1B Cell 7 119
+FillSource 1B Pad 0 80
+FillSource 1B Pad 2 82
+FillSource 1B Pad 5 85
+FillSource 1B Pad 6 54
+FillSource 1B Pad 7 87
+FillSource 1B Pad 9 57
+FillSource 1B Pad 12 60
+FillSource 1B Pad 13 61
+FillSource 1B Pad 14 62
+FillSource 1C Cell 6 6
+FillSource 1C Pad 11 27
+FillSource 1D Cell 2 5
+FillSource 2A Cell 2 65
+FillSource 2A Cell 4 97
+FillSource 2A Cell 6 67
+FillSource 2A Cell 9 78
+FillSource 2A Cell 13 109
+FillSource 2A Cell 14 108
+FillSource 2A Cell 15 100
+FillSource 2B Cell 5 106
+FillSource 2B Cell 11 107
+FillSource 2C Cell 11 99
+FillSource 2C Pad 1 57
+FillSource 2C Pad 5 61
+FillSource 2D Cell 5 82
+FillSource 2D Cell 11 80
+FillSource 2D Cell 12 81
+FillSource 3A Cell 1 111
+FillSource 3A Cell 4 64
+FillSource 3A Cell 9 110
+FillSource 3A Cell 12 73
+FillSource 3A Cell 15 100
+FillSource 3B Cell 10 117
+FillSource 3B Cell 12 114
+FillSource 3B Cell 13 65
+FillSource 3B Cell 14 113
+FillSource 3C Cell 10 13
+FillSource 3C Pad 1 57
+FillSource 3C Pad 11 123
+FillSource 3C Pad 15 127
+FillSource 3D Cell 1 87
+FillSource 3D Cell 12 81
+FillSource 3D Cell 13 85
+FillSource 3D Pad 3 51
+FillSource 4A Cell 1 79
+FillSource 4A Cell 5 18
+FillSource 4A Cell 9 110
+FillSource 4A Cell 11 72
+FillSource 4A Cell 15 100
+FillSource 4B Cell 5 34
+FillSource 4B Cell 15 76
+FillSource 4B Pad 0 120
+FillSource 4B Pad 2 82
+FillSource 4B Pad 3 123
+FillSource 4B Pad 7 127
+FillSource 4B Pad 9 57
+FillSource 4B Pad 12 60
+FillSource 4B Pad 15 63
+FillSource 4C Cell 2 0
+FillSource 4C Cell 3 7
+FillSource 4C Pad 7 23
+FillSource 4D Cell 1 87
+FillSource 4D Cell 10 6
+FillSource 5A Cell 1 79
+FillSource 5A Cell 3 10
+FillSource 5A Cell 4 97
+FillSource 5A Cell 5 18
+FillSource 5A Cell 6 11
+FillSource 5A Cell 8 107
+FillSource 5B Pad 3 123
+FillSource 5B Pad 4 52
+FillSource 5B Pad 5 85
+FillSource 5B Pad 6 86
+FillSource 5B Pad 7 127
+FillSource 5B Pad 9 57
+FillSource 5B Pad 12 60
+FillSource 5C Pad 11 27
+FillSource 5D Cell 1 87
+FillSource 5D Cell 10 6
+FillSource 6A Cell 0 96
+FillSource 6A Cell 1 79
+FillSource 6A Cell 5 106
+FillSource 6A Cell 9 110
+FillSource 6A Cell 14 76
+FillSource 6A Cell 15 100
+FillSource 6B Cell 0 112
+FillSource 6B Cell 7 119
+FillSource 6B Cell 9 118
+FillSource 6B Cell 14 73
+FillSource 6C Cell 7 111
+FillSource 6C Cell 9 54
+FillSource 6C Cell 15 52
+FillSource 6C Pad 1 113
+FillSource 6C Pad 5 61
+FillSource 6C Pad 7 23
+FillSource 6C Pad 14 126
+FillSource 6C Pad 15 127
+FillSource 6D Cell 1 87
+FillSource 6D Cell 5 42
+FillSource 7A Cell 0 96
+FillSource 7A Cell 2 65
+FillSource 7A Cell 5 74
+FillSource 7A Cell 6 67
+FillSource 7A Cell 7 71
+FillSource 7A Cell 9 110
+FillSource 7A Cell 12 73
+FillSource 7A Cell 14 108
+FillSource 7A Cell 15 100
+FillSource 7B Cell 0 112
+FillSource 7B Cell 4 69
+FillSource 7B Cell 9 78
+FillSource 7B Cell 10 117
+FillSource 7C Pad 5 61
+FillSource 7C Pad 14 126
+FillSource 7D Cell 12 81
+FillSource 7D Cell 13 85
+FillSource 7D Pad 2 50
+FillSource 7D Pad 3 51
+FillCluster 0A 11 14
+FillCluster 0A 12 14
+FillCluster 0A 13 14
+FillCluster 0A 14 14
+FillCluster 0C 3 3
+FillCluster 0C 4 3
+FillCluster 0C 5 3
+FillCluster 0C 6 3
+FillCluster 0C 7 3
+FillCluster 0C 8 6
+FillCluster 0C 9 13
+FillCluster 0C 10 14
+FillCluster 0C 11 14
+FillCluster 0C 12 14
+FillCluster 0C 13 14
+FillCluster 0C 14 14
+FillCluster 0C 15 14
+FillCluster 1C 3 6
+FillCluster 1C 4 6
+FillCluster 1C 5 6
+FillCluster 1C 6 6
+FillCluster 1C 7 6
+FillCluster 1C 8 6
+FillCluster 1C 9 6
+FillCluster 1C 10 10
+FillCluster 1C 11 10
+FillCluster 1C 12 10
+FillCluster 1C 13 10
+FillCluster 1C 14 10
+FillCluster 2C 3 3
+FillCluster 2C 4 3
+FillCluster 2C 5 3
+FillCluster 2C 6 3
+FillCluster 2C 7 3
+FillCluster 2C 8 11
+FillCluster 2C 9 13
+FillCluster 2C 10 14
+FillCluster 2C 11 14
+FillCluster 2C 12 14
+FillCluster 2C 13 14
+FillCluster 2C 14 14
+FillCluster 2C 15 14
+FillCluster 3C 3 3
+FillCluster 3C 4 3
+FillCluster 3C 5 3
+FillCluster 3C 6 3
+FillCluster 3C 7 3
+FillCluster 3C 8 11
+FillCluster 3C 9 11
+FillCluster 3C 10 11
+FillCluster 3C 11 11
+FillCluster 3C 12 11
+FillCluster 3C 13 11
+FillCluster 3C 14 11
+FillCluster 3C 15 11
+FillCluster 4C 11 14
+FillCluster 4C 12 14
+FillCluster 4C 13 14
+FillCluster 4C 14 14
+FillCluster 4C 15 14
+FillCluster 5A 11 14
+FillCluster 5A 12 14
+FillCluster 5A 13 14
+FillCluster 5A 14 14
+FillCluster 5C 3 4
+FillCluster 5C 4 4
+FillCluster 5C 5 4
+FillCluster 5C 6 4
+FillCluster 5C 7 4
+FillCluster 5C 8 12
+FillCluster 5C 9 12
+FillCluster 5C 10 14
+FillCluster 7C 11 13
+FillCluster 7C 12 13
+FillCluster 7C 13 13
+FillCluster 7C 14 13
+FillCluster 7C 15 13
+FillRow 0A RI0 0 1
+FillRow 0A 3.2 0 1
+FillRow 0A 3.3 0 1
+FillRow 0A 15.2 0 1
+FillRow 0A 15.3 0 1
+FillRow 0C RI0 0 1
+FillRow 0D RI0 0 1
+FillRow 0D 4.2 0 1
+FillRow 0D 4.3 0 1
+FillRow 0D 9.2 0 1
+FillRow 0D 9.3 0 1
+FillRow 1A RI0 0 1
+FillRow 1A 6.2 0 1
+FillRow 1A 6.3 0 1
+FillRow 1A 8.2 0 1
+FillRow 1A 8.3 0 1
+FillRow 1C RI0 0 1
+FillRow 1C 15.1 0 1
+FillRow 1C 15.2 0 1
+FillRow 1C 15.3 0 1
+FillRow 1D 8.2 0 1
+FillRow 1D 8.3 0 1
+FillRow 1D 12.2 0 1
+FillRow 1D 12.3 0 1
+FillRow 2A RI0 0 1
+FillRow 2A 5.2 0 1
+FillRow 2A 5.3 0 1
+FillRow 2A 8.2 0 1
+FillRow 2A 8.3 0 1
+FillRow 2B RI0 0 1
+FillRow 2B 3.2 0 1
+FillRow 2B 3.3 0 1
+FillRow 2B 8.2 0 1
+FillRow 2B 8.3 0 1
+FillRow 2C RI0 0 1
+FillRow 3A RI0 0 1
+FillRow 3A 2.2 0 1
+FillRow 3A 2.3 0 1
+FillRow 3A 3.2 0 1
+FillRow 3A 3.3 0 1
+FillRow 3B 3.2 0 1
+FillRow 3B 3.3 0 1
+FillRow 3B 6.2 0 1
+FillRow 3B 6.3 0 1
+FillRow 3C RI0 0 1
+FillRow 4A RI0 0 1
+FillRow 4A 6.2 0 1
+FillRow 4A 6.3 0 1
+FillRow 4A 14.2 0 1
+FillRow 4A 14.3 0 1
+FillRow 4C RI0 0 1
+FillRow 4D RI0 0 1
+FillRow 4D 11.2 0 1
+FillRow 4D 11.3 0 1
+FillRow 4D 14.2 0 1
+FillRow 4D 14.3 0 1
+FillRow 5A RI0 0 1
+FillRow 5A 0.2 0 1
+FillRow 5A 0.3 0 1
+FillRow 5A 15.2 0 1
+FillRow 5A 15.3 0 1
+FillRow 5C RI0 0 1
+FillRow 5D RI0 0 1
+FillRow 5D 8.2 0 1
+FillRow 5D 8.3 0 1
+FillRow 5D 12.2 0 1
+FillRow 5D 12.3 0 1
+FillRow 6A RI0 0 1
+FillRow 6A 12.2 0 1
+FillRow 6A 12.3 0 1
+FillRow 6A 13.2 0 1
+FillRow 6A 13.3 0 1
+FillRow 6B RI0 0 1
+FillRow 6B 3.2 0 1
+FillRow 6B 3.3 0 1
+FillRow 6B 12.2 0 1
+FillRow 6B 12.3 0 1
+FillRow 6C RI0 0 1
+FillRow 7A 1.2 0 1
+FillRow 7A 1.3 0 1
+FillRow 7A 13.2 0 1
+FillRow 7A 13.3 0 1
+FillRow 7B RI0 0 1
+FillRow 7B 6.2 0 1
+FillRow 7B 6.3 0 1
+FillRow 7B 12.2 0 1
+FillRow 7B 12.3 0 1
+FillRow 7C RI0 0 1
+FillSetReset o0_15 RI0 Reset
+FillSetReset n2_1 RI0 Reset
+FillSetReset n2_2 RI0 Reset
+FillSetReset n2_5 RI0 Reset
+FillSetReset n2_11 RI0 Reset
+FillSetReset n2_15 RI0 Reset
+FillSetReset o3_4 RI0 Reset
+FillSetReset o4_8 RI0 Reset
+FillSetReset n6_4 RI0 Reset
+FillSetReset n6_11 RI0 Reset
+FillSetReset n6_12 RI0 Reset
+FillSetReset n6_13 RI0 Reset
+FillSetReset n6_15 RI0 Reset
+FillSetReset o8_5 RI0 Reset
+FillSetReset o8_8 RI0 Reset
+FillSetReset o9_8 RI0 Reset
+FillSetReset n10_1 RI0 Reset
+FillSetReset n10_4 RI0 Reset
+FillSetReset n10_7 RI0 Reset
+FillSetReset o12_2 RI0 Reset
+FillSetReset o12_3 RI0 Reset
+FillSetReset n14_5 RI0 Reset
+FillSetReset n14_7 RI0 Reset
+FillSetReset o16_14 RI0 Reset
+FillSetReset n18_4 RI0 Reset
+FillSetReset n18_9 RI0 Reset
+FillSetReset n18_11 RI0 Reset
+FillSetReset n18_12 RI0 Reset
+FillSetReset o19_11 RI0 Reset
+FillSetReset o20_0 RI0 Reset
+FillSetReset n22_8 RI0 Reset
+FillSetReset n22_9 RI0 Reset
+FillSetReset o23_12 RI0 Reset
+FillSetReset o24_13 RI0 Reset
+FillSetReset o25_3 RI0 Reset
+FillSetReset n26_0 RI0 Reset
+FillSetReset n26_6 RI0 Reset
+FillSetReset n26_13 RI0 Reset
+FillSetReset o29_6 RI0 Reset
+FillSetReset o29_12 RI0 Reset
+FillSetReset n30_0 RI0 Reset
+FillSetReset n30_3 RI0 Reset
+FillSetReset n30_11 RI0 Reset
+FillSetReset n30_14 RI0 Reset
+FillPinClock 0A 0 1
+FillPinClock 0A 1 1
+FillPinClock 0B 0 1
+FillPinClock 0B 1 1
+FillPinClock 0B 2 1
+FillPinClock 0C 0 1
+FillPinClock 0C 1 1
+FillPinClock 0D 0 1
+FillPinClock 0D 1 1
+FillPinClock 1A 0 1
+FillPinClock 1A 1 1
+FillPinClock 1B 0 1
+FillPinClock 1B 1 1
+FillPinClock 1B 2 1
+FillPinClock 1C 0 1
+FillPinClock 1C 1 1
+FillPinClock 1D 0 1
+FillPinClock 1D 1 1
+FillPinClock 1D 2 1
+FillPinClock 2A 0 1
+FillPinClock 2A 1 1
+FillPinClock 2B 0 1
+FillPinClock 2B 1 1
+FillPinClock 2C 0 1
+FillPinClock 2C 1 1
+FillPinClock 2D 0 1
+FillPinClock 2D 1 1
+FillPinClock 2D 2 1
+FillPinClock 3A 0 1
+FillPinClock 3A 1 1
+FillPinClock 3B 0 1
+FillPinClock 3B 1 1
+FillPinClock 3B 2 1
+FillPinClock 3C 0 1
+FillPinClock 3C 1 1
+FillPinClock 3D 0 1
+FillPinClock 3D 1 1
+FillPinClock 3D 2 1
+FillPinClock 4A 0 1
+FillPinClock 4A 1 1
+FillPinClock 4B 0 1
+FillPinClock 4B 1 1
+FillPinClock 4B 2 1
+FillPinClock 4C 0 1
+FillPinClock 4C 1 1
+FillPinClock 4D 0 1
+FillPinClock 4D 1 1
+FillPinClock 5A 0 1
+FillPinClock 5A 1 1
+FillPinClock 5B 0 1
+FillPinClock 5B 1 1
+FillPinClock 5B 2 1
+FillPinClock 5C 0 1
+FillPinClock 5C 1 1
+FillPinClock 5D 0 1
+FillPinClock 5D 1 1
+FillPinClock 6A 0 1
+FillPinClock 6A 1 1
+FillPinClock 6B 0 1
+FillPinClock 6B 1 1
+FillPinClock 6C 0 1
+FillPinClock 6C 1 1
+FillPinClock 6D 0 1
+FillPinClock 6D 1 1
+FillPinClock 6D 2 1
+FillPinClock 7A 0 1
+FillPinClock 7A 1 1
+FillPinClock 7A 2 1
+FillPinClock 7B 0 1
+FillPinClock 7B 1 1
+FillPinClock 7C 0 1
+FillPinClock 7C 1 1
+FillPinClock 7D 0 1
+FillPinClock 7D 1 1
+FillPinClock 7D 2 1
+FillTurbo On
