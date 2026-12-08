@@ -1,0 +1,18 @@
+#AMD TITLE  fp01
+#AMD DEVICE  M5-320/160-7HC
+#AMD PIN  9 y2:0 q0:0 y3:0 a:0 b:0 y0:0 y1:0 c:0 clk:0
+.i 4
+.o 10
+.type f
+.ilb  a b c clk
+.ob   y2.XORL y2.XORR q0.XORL_REG q0.XORR_REG q0.C y3.XORL y3.XORR y0.XORL
+      y0.XORR y1
+.p 7
+-11- 1000000000
+1-1- 0010000000
+---1 0000100000
+0-1- 0000010000
+11-- 0000000100
+10-- 0000000001
+--1- 0000000001
+.e

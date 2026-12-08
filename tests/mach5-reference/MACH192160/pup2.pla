@@ -1,0 +1,18 @@
+#AMD TITLE  pup2
+#AMD DEVICE  M5A-192/120-5YC
+#AMD PIN  9 y3:0 c:0 y1:0 a:0 q0:0 y0:0 y2:0 b:0 clk:0
+.i 4
+.o 10
+.type f
+.ilb  c a b clk
+.ob   y3.XORL y3.XORR y1 q0.XORL_REG q0.XORR_REG q0.C y0.XORL y0.XORR y2.XORL
+      y2.XORR
+.p 7
+10-- 1000000000
+-10- 0010000000
+1--- 0010000000
+11-- 0001000000
+---1 0000010000
+-11- 0000001000
+1-1- 0000000010
+.e

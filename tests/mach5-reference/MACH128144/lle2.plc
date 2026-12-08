@@ -1,0 +1,193 @@
+; MACH 5 placement of lle2, regenerated from lle2.JED
+; DEVICE M5LV-128/104-5VC
+Pin 129 a
+Pin 130 b
+Pin 131 l1
+Pin 132 g0
+Pin 133 g1
+Pin 134 c
+Pin 139 l0
+Power 0A High
+Slew l1 Fast
+Slew l0 Fast
+Control 0A RI2 l1.C
+Control 0A RI2 l0.C
+Input 0A 10 l0 Local
+Input 0A 21 c Local
+Input 0A 19 g0 Local
+Input 0A 20 g1 Local
+Input 0A 16 a Local
+Input 0A 17 b Local
+; What the fitter left in resources that no logic uses
+FillInput 0A 2 121
+FillInput 0A 18 73
+FillInput 0A 22 57
+FillInput 0A 23 120
+FillInput 0A 24 97
+FillInput 0A 26 110
+FillInput 0A 27 52
+FillInput 0A 28 98
+FillInput 0A 29 100
+FillInput 0A 30 50
+FillInput 0B 17 107
+FillInput 0B 18 104
+FillInput 0B 19 106
+FillInput 0B 20 97
+FillInput 0B 21 111
+FillInput 0B 22 104
+FillInput 0B 23 100
+FillInput 0B 24 119
+FillInput 0B 26 110
+FillInput 0B 27 52
+FillInput 0B 28 118
+FillInput 0B 29 106
+FillInput 0C 17 97
+FillInput 0C 18 98
+FillInput 0C 19 9
+FillInput 0C 20 97
+FillInput 0C 21 73
+FillInput 0C 22 2
+FillInput 0C 23 104
+FillInput 0C 24 104
+FillInput 0C 26 52
+FillInput 0C 27 106
+FillInput 0C 28 5
+FillInput 0C 29 110
+FillInput 0D 16 57
+FillInput 0D 17 110
+FillInput 0D 18 7
+FillInput 0D 19 111
+FillInput 0D 20 4
+FillInput 0D 21 9
+FillInput 0D 22 121
+FillInput 0D 23 73
+FillInput 0D 24 100
+FillInput 0D 26 50
+FillInput 0D 27 110
+FillInput 0D 28 73
+FillInput 0D 29 104
+FillInput 0D 30 111
+FillInput 1A 16 127
+FillInput 1A 17 75
+FillInput 1A 18 73
+FillInput 1A 19 126
+FillInput 1A 20 72
+FillInput 1A 21 73
+FillInput 1A 22 57
+FillInput 1A 23 120
+FillInput 1A 24 97
+FillInput 1A 26 110
+FillInput 1A 27 75
+FillInput 1A 28 72
+FillInput 1A 29 100
+FillInput 1A 30 50
+FillInput 1B 17 107
+FillInput 1B 18 104
+FillInput 1B 19 72
+FillInput 1B 20 75
+FillInput 1B 21 111
+FillInput 1B 22 104
+FillInput 1B 23 100
+FillInput 1B 24 119
+FillInput 1B 26 110
+FillInput 1B 27 117
+FillInput 1B 28 118
+FillInput 1B 29 114
+FillInput 1C 17 97
+FillInput 1C 18 107
+FillInput 1C 19 9
+FillInput 1C 20 97
+FillInput 1C 21 73
+FillInput 1C 22 2
+FillInput 1C 23 104
+FillInput 1C 24 75
+FillInput 1C 26 15
+FillInput 1C 27 114
+FillInput 1C 28 5
+FillInput 1C 29 72
+FillInput 1D 16 127
+FillInput 1D 17 75
+FillInput 1D 18 7
+FillInput 1D 19 126
+FillInput 1D 20 4
+FillInput 1D 21 9
+FillInput 1D 22 72
+FillInput 1D 23 73
+FillInput 1D 24 100
+FillInput 1D 26 72
+FillInput 1D 27 110
+FillInput 1D 28 73
+FillInput 1D 29 104
+FillInput 1D 30 111
+FillSource 0A Cell 1 111
+FillSource 0A Cell 3 98
+FillSource 0A Cell 4 97
+FillSource 0A Cell 5 106
+FillSource 0A Cell 8 107
+FillSource 0A Cell 9 110
+FillSource 0A Cell 11 104
+FillSource 0A Cell 12 73
+FillSource 0A Cell 15 100
+FillSource 0A Pad 9 121
+FillSource 0A Pad 15 7
+FillSource 0B Cell 7 119
+FillSource 0B Cell 9 118
+FillSource 0B Pad 0 120
+FillSource 0B Pad 9 57
+FillSource 0C Cell 1 4
+FillSource 0C Cell 4 5
+FillSource 0C Cell 5 2
+FillSource 0C Cell 12 50
+FillSource 0C Cell 14 9
+FillSource 0C Cell 15 52
+FillSource 1A Cell 1 111
+FillSource 1A Cell 4 97
+FillSource 1A Cell 7 15
+FillSource 1A Cell 8 75
+FillSource 1A Cell 9 110
+FillSource 1A Cell 11 72
+FillSource 1A Cell 12 73
+FillSource 1A Cell 15 100
+FillSource 1A Pad 15 127
+FillSource 1B Cell 2 104
+FillSource 1B Cell 7 119
+FillSource 1B Cell 9 118
+FillSource 1B Cell 10 117
+FillSource 1B Cell 11 107
+FillSource 1B Cell 12 114
+FillSource 1B Pad 0 120
+FillSource 1B Pad 9 57
+FillSource 1C Cell 1 4
+FillSource 1C Cell 3 7
+FillSource 1C Cell 4 5
+FillSource 1C Cell 5 2
+FillSource 1C Cell 12 50
+FillSource 1C Cell 14 9
+FillSource 1C Pad 14 126
+FillRow 0A CK3 0 1
+FillLatchClock l1 2
+FillLatchClock l0 2
+FillPinClock 0A 0 1
+FillPinClock 0A 1 1
+FillPinClock 0B 0 1
+FillPinClock 0B 1 1
+FillPinClock 0B 2 1
+FillPinClock 0C 0 1
+FillPinClock 0C 1 1
+FillPinClock 0C 2 1
+FillPinClock 0D 0 1
+FillPinClock 0D 1 1
+FillPinClock 0D 2 1
+FillPinClock 1A 0 1
+FillPinClock 1A 1 1
+FillPinClock 1A 2 1
+FillPinClock 1B 0 1
+FillPinClock 1B 1 1
+FillPinClock 1B 2 1
+FillPinClock 1C 0 1
+FillPinClock 1C 1 1
+FillPinClock 1C 2 1
+FillPinClock 1D 0 1
+FillPinClock 1D 1 1
+FillPinClock 1D 2 1
+FillTurbo On

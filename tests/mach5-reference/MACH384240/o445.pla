@@ -1,0 +1,17 @@
+#AMD TITLE  o445
+#AMD DEVICE  M5-384/184-7HC
+#AMD PIN  9 oe:0 a0:0 y3:0 a1:0 y2:0 a2:0 y0:0 y1:0 a3:0
+.i 5
+.o 11
+.type f
+.ilb  oe a0 a1 a2 a3
+.ob   y3 y3.OE y2.XORL y2.XORR y2.OE y0.XORL y0.XORR y0.OE y1.XORL- y1.XORR-
+      y1.OE
+.p 6
+-1--0 10000000000
+-0--1 10000000000
+1---- 01001001001
+----0 00100000000
+-11-- 00000100000
+--00- 00000000100
+.e

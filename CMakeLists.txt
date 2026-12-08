@@ -234,6 +234,8 @@ if(MACHXL_TESTS AND BUILD_TESTING)
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/lattice_m4_reference.py $<TARGET_FILE:machfitr>)
     add_test(NAME mach5_jedec_roundtrip
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5_reference.py $<TARGET_FILE:mach5_fixture>)
+    add_test(NAME mach5_placed_fit
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5_placed_fit.py $<TARGET_FILE:machfitr>)
     add_test(NAME native_modern_fitter
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/modern_fitter_reference.py $<TARGET_FILE:machxl>)
     add_test(NAME original_blizzard_helpers
