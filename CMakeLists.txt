@@ -71,9 +71,7 @@ add_library(machxl_frontend src/logic.cpp src/frontend.cpp src/jedec.cpp src/sig
 target_link_libraries(machxl_frontend PRIVATE machxl_espresso)
 target_include_directories(machxl_frontend PUBLIC src ${CMAKE_CURRENT_BINARY_DIR}/generated)
 if(MSVC)
-  # optimizer_bridge.c includes the Espresso headers; see third_party/espresso.
-  target_compile_options(machxl_frontend PRIVATE /W3 /bigobj /utf-8 $<$<COMPILE_LANGUAGE:CXX>:/permissive->
-                                                 $<$<COMPILE_LANGUAGE:C>:/std:c11 /Zc:__STDC__>)
+  target_compile_options(machxl_frontend PRIVATE /W3 /bigobj /utf-8 $<$<COMPILE_LANGUAGE:CXX>:/permissive->)
   target_compile_definitions(machxl_frontend PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
 else()
   target_compile_options(machxl_frontend PRIVATE -Wall -Wextra -Wpedantic)

@@ -16,7 +16,7 @@
  */
 
 /* Function prototypes */
-#ifdef __STDC__
+#if defined(__STDC__) || defined(_MSC_VER) /* MSVC: standard C without __STDC__ */
 #define ARGS(args) args
 #else
 #define ARGS(args) ()
