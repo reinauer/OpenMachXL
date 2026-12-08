@@ -1221,34 +1221,153 @@ std::vector<std::vector<std::size_t>> partition_mach_family_first_success(
         result.emplace_back(block.begin(), block.end());
     return result;
 }
-FamilyPlacement place_mach_family(
-    const MachDeviceLayout& d, const std::vector<Mach111PlaceSignal>& declared_signals, Mach111PlaceOptions options,
-    std::function<PlacementRouteFeedback(const FamilyPlacement&, const std::vector<bool>&)> route,
-    std::function<void(const FamilyPlacement&, unsigned, const std::vector<bool>&)> failure)
+namespace {
+using FamilyRoute   = std::function<PlacementRouteFeedback(const FamilyPlacement&, const std::vector<bool>&)>;
+using FamilyFailure = std::function<void(const FamilyPlacement&, unsigned, const std::vector<bool>&)>;
+
+// The candidate search state of one block: its product groups, the cells
+// already taken and its output-enable slots. The search callbacks of the
+// block's outputs refer to it, so it lives until the search returns.
+struct FamilyBlockSearch
 {
-    if (!options.iteration) {
-        PartitionIterationState iteration(options.iterate_partition);
-        options.iteration = &iteration;
-        for (;;) {
-            FittingIterationCounters counters(d.blocks, options.iterate_partition);
-            const auto previous = iteration.completed;
-            try {
-                return place_mach_family(d, declared_signals, options, route, failure);
-            } catch (const PhysicalPlacementFailure&) {
-                if (!iteration.remaining || iteration.completed == previous)
-                    throw;
-            } catch (const RepartitionRequested&) {
-                if (!iteration.remaining || iteration.completed == previous)
-                    throw PhysicalPlacementFailure("z7502: physical fitting unsuccessful after partition retries");
-            }
-        }
+    struct Previous
+    {
+        bool pin = false, cell = false;
+        int location = -1, pin_number = -1, slot = -1;
+    };
+    explicit FamilyBlockSearch(const MachDeviceLayout& d) : products(d), placed(d.cells) {}
+    ProductAllocator products;
+    std::array<std::string, 4> oe_products;
+    std::array<unsigned, 4> oe_references{};
+    std::vector<bool> placed;
+    unsigned spread_retries = 10;
+    bool spread_enabled     = false;
+    std::map<std::size_t, Previous> previous;
+};
+
+// One placement attempt of place_mach_family: the placement being built,
+// the pins and cells it occupies and the output candidate search, whose
+// callbacks the stages below install.
+struct FamilyPlacer
+{
+    const MachDeviceLayout& d;
+    const std::vector<Mach111PlaceSignal>& declared_signals;
+    const Mach111PlaceOptions& options;
+    const FamilyRoute& route;
+    const FamilyFailure& failure;
+    const bool mach2;
+    const unsigned cell_step;
+    std::vector<Mach111PlaceSignal> signals;
+    FamilyPlacement r;
+    std::vector<bool> occupied_pins, occupied_cells;
+    std::vector<FitterOrderKey> keys;
+    std::vector<std::size_t> outputs, clocks, input_nodes;
+    Clusters clusters;
+    bool automatic = false;
+    std::vector<std::vector<std::string>> partition_oe_order;
+    std::vector<std::size_t> cluster_signals;
+    std::map<std::size_t, std::size_t> paired_nodes;
+    std::vector<std::pair<std::size_t, std::size_t>> pad_registers;
+    std::vector<std::size_t> import_clusters;
+    std::vector<unsigned> spread;
+    std::vector<bool> remaining_candidates;
+    int retry_signal = -1;
+    std::vector<std::vector<std::size_t>> partition_order;
+    std::vector<OutputSearchCallbacks> search_operations;
+    std::vector<std::function<void()>> publish;
+    std::optional<FamilyPlacement> failed_frame;
+    std::vector<bool> failed_assigned;
+    unsigned failed_block = 0;
+    bool failed_complete  = false;
+    int failed_cell_block = -1;
+
+    FamilyPlacer(const MachDeviceLayout& d, const std::vector<Mach111PlaceSignal>& declared_signals,
+                 const Mach111PlaceOptions& options, const FamilyRoute& route, const FamilyFailure& failure)
+        : d(d),
+          declared_signals(declared_signals),
+          options(options),
+          route(route),
+          failure(failure),
+          mach2(d.device.substr(4, 1) == "2"),
+          cell_step(mach2 ? 2 : 1)
+    {
     }
-    const bool mach2 = d.device.substr(4, 1) == "2";
+    int cell_for_pin(unsigned pin) const
+    {
+        const auto at = std::find(d.io_pins.begin(), d.io_pins.end(), pin);
+        return at == d.io_pins.end() ? -1 : int(at - d.io_pins.begin()) * int(cell_step);
+    }
+    bool clock_pin(unsigned pin) const
+    {
+        return std::find(d.clock_pins.begin(), d.clock_pins.end(), pin) != d.clock_pins.end();
+    }
+    bool data_pin(unsigned pin) const
+    {
+        return cell_for_pin(pin) >= 0 ||
+               std::find(d.dedicated_pins.begin(), d.dedicated_pins.end(), pin) != d.dedicated_pins.end();
+    }
+    FamilyPlacement run();
+    void fix_input_register_pads();
+    void seed_fixed_locations();
+    void seed_input_pairs();
+    void assign_clock_pins();
+    void partition_outputs();
+    void order_imports();
+    void order_signals();
+    void number_output_enables();
+    bool finish();
+    bool place_floating_inputs();
+    bool place_pairs(const std::vector<std::size_t>& pairs, std::size_t position);
+    bool prepare_blocks(unsigned b);
+    void prepare_block(FamilyBlockSearch& block, unsigned b);
+    void install_search_operations(FamilyBlockSearch& block, unsigned b);
+    int oe_slot(FamilyBlockSearch& block, unsigned b, unsigned cell, const std::string& key);
+    bool search_outputs();
+    void record_failed_frame(unsigned block, const std::vector<bool>& assigned, int signal);
+};
+
+FamilyPlacement FamilyPlacer::run()
+{
     if (d.one_hot || (!mach2 && d.device.substr(4, 1) != "1"))
         fail("MACH1/2 placement geometry required");
-    // A fixed input register behind an output pad fixes that pad: the
-    // register is the odd cell of the pad's pin.
-    auto signals = declared_signals;
+    fix_input_register_pads();
+    r.sequential_search.assign(d.blocks, false);
+    r.implicit_controls.assign(signals.size(), 0);
+    r.oe_products.resize(d.blocks);
+    r.oe_slots.assign(signals.size(), -1);
+    r.product_group_owner.assign(d.blocks * d.cells, -1);
+    r.cells.assign(signals.size(), -1);
+    r.pins.assign(signals.size(), -1);
+    r.output_order.resize(d.blocks);
+    seed_fixed_locations();
+    seed_input_pairs();
+    assign_clock_pins();
+    partition_outputs();
+    order_imports();
+    order_signals();
+    const unsigned stride = mach2 && d.device != "MACH215" ? 4 : 3;  // Maximum steering-list length for this device.
+    for (unsigned start = 0; start < stride; ++start)
+        for (unsigned cell = start; cell < d.cells; cell += stride)
+            spread.push_back(cell);
+    remaining_candidates.assign(signals.size(), false);
+    number_output_enables();
+    search_operations.resize(signals.size());
+    publish.resize(d.blocks);
+    if (!prepare_blocks(0)) {
+        if (failed_cell_block >= 0)
+            options.iteration->reserve_product_cluster(unsigned(failed_cell_block));
+        if (failure && failed_frame)
+            failure(*failed_frame, failed_block, failed_assigned);
+        throw PhysicalPlacementFailure("MACH1/2 placement: output candidate search exhausted");
+    }
+    return std::move(r);
+}
+
+// A fixed input register behind an output pad fixes that pad: the
+// register is the odd cell of the pad's pin.
+void FamilyPlacer::fix_input_register_pads()
+{
+    signals = declared_signals;
     for (const auto& s : declared_signals) {
         if (!s.input_register || !mach2 || s.fixed_cell < 0 || s.paired_input < 0 ||
             unsigned(s.paired_input) >= signals.size() || !signals[unsigned(s.paired_input)].output)
@@ -1261,32 +1380,14 @@ FamilyPlacement place_mach_family(
             fail("input pair location conflict");
         pad.order.fixed_pin = pin;
     }
-    const unsigned cell_step = mach2 ? 2 : 1;
-    FamilyPlacement r;
-    r.sequential_search.assign(d.blocks, false);
-    r.implicit_controls.assign(signals.size(), 0);
-    r.oe_products.resize(d.blocks);
-    r.oe_slots.assign(signals.size(), -1);
-    r.product_group_owner.assign(d.blocks * d.cells, -1);
-    r.cells.assign(signals.size(), -1);
-    r.pins.assign(signals.size(), -1);
-    r.output_order.resize(d.blocks);
-    auto cell_for_pin = [&](unsigned pin) {
-        const auto at = std::find(d.io_pins.begin(), d.io_pins.end(), pin);
-        return at == d.io_pins.end() ? -1 : int(at - d.io_pins.begin()) * int(cell_step);
-    };
-    auto clock_pin = [&](unsigned pin) {
-        return std::find(d.clock_pins.begin(), d.clock_pins.end(), pin) != d.clock_pins.end();
-    };
-    auto data_pin = [&](unsigned pin) {
-        return cell_for_pin(pin) >= 0 ||
-               std::find(d.dedicated_pins.begin(), d.dedicated_pins.end(), pin) != d.dedicated_pins.end();
-    };
-    std::vector<bool> occupied_pins(d.pins + 1), occupied_cells(d.blocks * d.cells);
-    std::vector<FitterOrderKey> keys;
-    std::vector<std::size_t> outputs, clocks, input_nodes;
-    Clusters clusters;
-    bool automatic = false;
+}
+
+// Takes the fixed pins and cells of the signals and builds a partition
+// cluster for each output.
+void FamilyPlacer::seed_fixed_locations()
+{
+    occupied_pins.assign(d.pins + 1, false);
+    occupied_cells.assign(d.blocks * d.cells, false);
     for (std::size_t i = 0; i < signals.size(); ++i) {
         const auto& s = signals[i];
         keys.push_back(s.order);
@@ -1352,10 +1453,14 @@ FamilyPlacement place_mach_family(
         for (unsigned c = 0; c < outputs.size(); ++c)
             if (signals[outputs[c]].order.fixed_pin >= 0)
                 clusters[c].fixed_half = int(unsigned(r.cells[outputs[c]]) % d.cells / (d.cells / 2));
-    std::vector<std::vector<std::string>> partition_oe_order(d.blocks);
-    auto cluster_signals = outputs;
-    std::map<std::size_t, std::size_t> paired_nodes;
-    std::vector<std::pair<std::size_t, std::size_t>> pad_registers;
+}
+
+// Places the input registers: one behind an output pad takes the pad's odd
+// cell, any other becomes a cluster of its own with its pad.
+void FamilyPlacer::seed_input_pairs()
+{
+    partition_oe_order.resize(d.blocks);
+    cluster_signals = outputs;
     for (auto node : input_nodes) {
         const auto& s = signals[node];
         if (!mach2 || s.paired_input < 0 || unsigned(s.paired_input) >= signals.size())
@@ -1409,6 +1514,12 @@ FamilyPlacement place_mach_family(
         clusters.push_back(c);
         cluster_signals.push_back(node);
     }
+}
+
+// Reserves the default clock pin and puts the clock inputs on dedicated
+// clock pins.
+void FamilyPlacer::assign_clock_pins()
+{
     if (options.reserve_default_clock)
         occupied_pins[d.device == "MACH215" ? d.clock_pins.front() : d.clock_pins.back()] = true;
     if (clocks.size() == 1 && r.pins[clocks[0]] < 0) {
@@ -1436,6 +1547,12 @@ FamilyPlacement place_mach_family(
             if (r.pins[i] < 0)
                 fail("no free clock pin");
         }
+}
+
+// Partitions the clusters into blocks when a cluster floats or the fixed
+// output enables of a block overflow it.
+void FamilyPlacer::partition_outputs()
+{
     std::vector<std::set<std::string>> fixed_enables(d.blocks * (mach2 ? 1 : 2));
     if (d.device != "MACH215")
         for (const auto& c : clusters)
@@ -1444,39 +1561,43 @@ FamilyPlacement place_mach_family(
                     c.oe_product);
     const bool fixed_oe_overflow = std::any_of(fixed_enables.begin(), fixed_enables.end(),
                                                [](const auto& products) { return products.size() > 2; });
-    std::vector<std::size_t> import_clusters;
-    if (automatic || fixed_oe_overflow) {
-        std::vector<unsigned> capacity(d.blocks, d.cells / cell_step);
-        std::set<unsigned> output_pins, counted;
-        for (auto i : outputs)
-            if (r.pins[i] >= 0)
-                output_pins.insert(unsigned(r.pins[i]));
-        for (const auto& pair : paired_nodes)
-            if (r.pins[pair.first] >= 0)
-                output_pins.insert(unsigned(r.pins[pair.first]));
-        for (std::size_t i = 0; i < signals.size(); ++i)
-            if (!signals[i].output && r.pins[i] >= 0) {
-                const auto pin  = unsigned(r.pins[i]);
-                const auto cell = cell_for_pin(pin);
-                if (cell >= 0 && !output_pins.count(pin) && counted.insert(pin).second)
-                    --capacity[unsigned(cell) / d.cells];
-            }
-        std::vector<unsigned> implicit_controls;
-        const auto blocks =
-            partition(d, clusters, capacity, options.balanced_partition, nullptr, &import_clusters, nullptr,
-                      &partition_oe_order, &implicit_controls, options.iteration, &r.partition_product_groups,
-                      options.partition_observer ? PartitionObserver([&](const auto& frame) {
-                          options.partition_observer(signals, cluster_signals, frame);
-                      })
-                                                 : PartitionObserver{});
-        for (unsigned b = 0; b < d.blocks; ++b)
-            for (auto c : blocks[b]) {
-                const auto signal = cluster_signals[c];
-                if (r.cells[signal] < 0)
-                    r.cells[signal] = int(b * d.cells);
-                r.implicit_controls[signal] = implicit_controls[c];
-            }
-    }
+    if (!automatic && !fixed_oe_overflow)
+        return;
+    std::vector<unsigned> capacity(d.blocks, d.cells / cell_step);
+    std::set<unsigned> output_pins, counted;
+    for (auto i : outputs)
+        if (r.pins[i] >= 0)
+            output_pins.insert(unsigned(r.pins[i]));
+    for (const auto& pair : paired_nodes)
+        if (r.pins[pair.first] >= 0)
+            output_pins.insert(unsigned(r.pins[pair.first]));
+    for (std::size_t i = 0; i < signals.size(); ++i)
+        if (!signals[i].output && r.pins[i] >= 0) {
+            const auto pin  = unsigned(r.pins[i]);
+            const auto cell = cell_for_pin(pin);
+            if (cell >= 0 && !output_pins.count(pin) && counted.insert(pin).second)
+                --capacity[unsigned(cell) / d.cells];
+        }
+    std::vector<unsigned> implicit_controls;
+    const auto blocks = partition(
+        d, clusters, capacity, options.balanced_partition, nullptr, &import_clusters, nullptr, &partition_oe_order,
+        &implicit_controls, options.iteration, &r.partition_product_groups,
+        options.partition_observer
+            ? PartitionObserver([&](const auto& frame) { options.partition_observer(signals, cluster_signals, frame); })
+            : PartitionObserver{});
+    for (unsigned b = 0; b < d.blocks; ++b)
+        for (auto c : blocks[b]) {
+            const auto signal = cluster_signals[c];
+            if (r.cells[signal] < 0)
+                r.cells[signal] = int(b * d.cells);
+            r.implicit_controls[signal] = implicit_controls[c];
+        }
+}
+
+// The physical import walk: the clusters in final partition order, each
+// pad before its input register, then the ordinary inputs.
+void FamilyPlacer::order_imports()
+{
     if (import_clusters.empty()) {
         auto ranked = clusters;
         rank_mach111_single_group(ranked);
@@ -1506,6 +1627,11 @@ FamilyPlacement place_mach_family(
               [&](auto a, auto b) { return signals[a].order.serial < signals[b].order.serial; });
     for (auto id : ordinary_inputs)
         import_signal(id);
+}
+
+// Sorts the signals with their final blocks and destination-block fanouts.
+void FamilyPlacer::order_signals()
+{
     for (const auto& pair : paired_nodes)
         keys[pair.first].block = keys[pair.second].block = std::int16_t(r.cells[pair.second] / int(d.cells));
     for (const auto& pair : pad_registers) {
@@ -1525,117 +1651,13 @@ FamilyPlacement place_mach_family(
     for (auto i : r.global_order)
         if (signals[i].output)
             r.output_order[unsigned(r.cells[i]) / d.cells].push_back(i);
-    const unsigned stride = mach2 && d.device != "MACH215" ? 4 : 3;  // Maximum steering-list length for this device.
-    std::vector<unsigned> spread;
-    for (unsigned start = 0; start < stride; ++start)
-        for (unsigned cell = start; cell < d.cells; cell += stride)
-            spread.push_back(cell);
-    std::vector<bool> remaining_candidates(signals.size());
-    int retry_signal = -1;
-    auto finish      = [&]() {
-        const auto saved      = r;
-        const auto saved_pins = occupied_pins, saved_cells = occupied_cells;
-        std::vector<std::size_t> cursor(d.blocks);
-        for (auto& i : r.global_order)
-            if (signals[i].output) {
-                const auto block = unsigned(r.cells[i]) / d.cells;
-                i                = r.output_order[block][cursor[block]++];
-            }
-        auto inputs = [&]() {
-            const auto old_pins     = r.pins;
-            const auto old_occupied = occupied_pins;
-            auto failed             = [&]() {
-                r.pins        = old_pins;
-                occupied_pins = old_occupied;
-                return false;
-            };
-            for (auto i : r.global_order)
-                if (!signals[i].output && r.pins[i] < 0) {
-                    if (signals[i].input_register)
-                        continue;
-                    for (unsigned pin = 1; pin <= d.pins; ++pin) {
-                        if (occupied_pins[pin] || !(signals[i].order.type == 9 ? clock_pin(pin) : data_pin(pin)))
-                            continue;
-                        if (signals[i].order.block >= 0) {
-                            const auto cell = cell_for_pin(pin);
-                            if (cell < 0 || cell / int(d.cells) != signals[i].order.block)
-                                continue;
-                        }
-                        occupied_pins[pin] = true;
-                        r.pins[i]          = int(pin);
-                        break;
-                    }
-                    if (r.pins[i] < 0)
-                        return failed();
-                }
-            if (route) {
-                const auto feedback = route(r, remaining_candidates);
-                if (!feedback.success) {
-                    retry_signal = feedback.retry_signal;
-                    return failed();
-                }
-            }
-            return true;
-        };
-        for (const auto& pair : pad_registers) {
-            const auto cell = unsigned(r.cells[pair.first]) + 1;
-            if (!(cell & 1) || cell >= occupied_cells.size() || occupied_cells[cell]) {
-                r              = saved;
-                occupied_pins  = saved_pins;
-                occupied_cells = saved_cells;
-                return false;
-            }
-            occupied_cells[cell] = true;
-            r.cells[pair.second] = int(cell);
-        }
-        std::vector<std::size_t> pairs;
-        for (auto pad : r.global_order)
-            if (paired_nodes.count(pad) && r.pins[pad] < 0)
-                pairs.push_back(pad);
-        std::function<bool(std::size_t)> place_pairs = [&](std::size_t position) {
-            check_fitting_budget();
-            if (position == pairs.size())
-                return inputs();
-            const auto pad = pairs[position], node = paired_nodes.at(pad);
-            const auto block = unsigned(r.cells[node]) / d.cells;
-            std::vector<unsigned> candidates;
-            for (unsigned candidate = 0; candidate < d.cells; ++candidate) {
-                const unsigned cell = block * d.cells + (options.spread_placement ? spread[candidate] : candidate);
-                if (!(cell & 1) || occupied_cells[cell] || occupied_pins[d.io_pins[cell / 2]])
-                    continue;
-                candidates.push_back(cell);
-            }
-            const auto old_cell = r.cells[node];
-            for (unsigned n = 0; n < candidates.size(); ++n) {
-                const auto cell = candidates[n], pin = d.io_pins[cell / 2];
-                remaining_candidates[pad] = remaining_candidates[node] = n + 1 < candidates.size();
-                occupied_cells[cell] = occupied_pins[pin] = true;
-                r.cells[node]                             = int(cell);
-                r.pins[pad]                               = int(pin);
-                if (place_pairs(position + 1))
-                    return true;
-                occupied_cells[cell] = occupied_pins[pin] = false;
-                r.cells[node]                             = old_cell;
-                r.pins[pad]                               = -1;
-                if (retry_signal >= 0) {
-                    if (retry_signal != int(pad) && retry_signal != int(node)) {
-                        remaining_candidates[pad] = remaining_candidates[node] = false;
-                        return false;
-                    }
-                    retry_signal = -1;
-                }
-            }
-            remaining_candidates[pad] = remaining_candidates[node] = false;
-            return false;
-        };
-        if (place_pairs(0))
-            return true;
-        r              = saved;
-        occupied_pins  = saved_pins;
-        occupied_cells = saved_cells;
-        return false;
-    };
-    const auto partition_order = r.output_order;
+}
+
+// Numbers the output-enable products of each partition block in order of
+// first use.
+void FamilyPlacer::number_output_enables()
+{
+    partition_order = r.output_order;
     r.oe_keys.assign(signals.size(), -1);
     for (const auto& order : partition_order) {
         std::map<std::string, int> oe_key_ids;
@@ -1647,275 +1669,420 @@ FamilyPlacement place_mach_family(
                 r.oe_keys[i] = oe_key_ids.at(key);
             }
     }
-    std::vector<OutputSearchCallbacks> search_operations(signals.size());
-    std::vector<std::function<void()>> publish(d.blocks);
-    std::optional<FamilyPlacement> failed_frame;
-    std::vector<bool> failed_assigned;
-    unsigned failed_block                        = 0;
-    bool failed_complete                         = false;
-    int failed_cell_block                        = -1;
-    std::function<bool(unsigned)> prepare_blocks = [&](unsigned b) {
-        if (b == d.blocks) {
-            std::vector<std::size_t> global;
-            std::vector<std::size_t> cursor(d.blocks);
-            for (auto i : r.global_order)
-                if (signals[i].output) {
-                    const auto block = unsigned(r.cells[i]) / d.cells;
-                    global.push_back(r.output_order[block][cursor[block]++]);
-                }
-            if (options.collect_report_visits) {
-                auto extra = options.report_extra_records;
-                for (auto& key : extra) {
-                    std::set<unsigned> destinations;
-                    for (std::size_t i = 0; i < signals.size(); ++i)
-                        if (signals[i].output && std::find(signals[i].fanins.begin(), signals[i].fanins.end(),
-                                                           std::uint16_t(key.serial)) != signals[i].fanins.end())
-                            destinations.insert(unsigned(r.cells[i]) / d.cells);
-                    key.fanout_count = std::int16_t(destinations.size());
-                }
-                r.reverse_visit_costs = placement_reverse_visit_costs(keys, extra, r.output_order);
-                begin_fitting_logical_walk(unsigned(keys.size() + extra.size()));
-            }
-            return search_output_candidates(
-                r.output_order, global, search_operations,
-                [&](const std::vector<bool>& remaining) {
-                    remaining_candidates = remaining;
-                    retry_signal         = -1;
-                    for (auto& write : publish)
-                        write();
-                    const auto success = finish();
-                    return PlacementRouteFeedback{success, retry_signal};
-                },
-                r.reverse_visit_costs,
-                [&](unsigned block) {
-                    if (mach2)
-                        return true;
-                    for (auto id : r.output_order[block])
-                        if (!signals[id].buried) {
-                            const auto pin = unsigned(r.pins[id]);
-                            for (std::size_t other = 0; other < signals.size(); ++other)
-                                if (other != id && !signals[other].output && r.pins[other] == int(pin))
-                                    return false;
-                        }
-                    return true;
-                },
-                [&](unsigned block, const std::vector<bool>& assigned, int signal) {
-                    if (!failure)
-                        return;
-                    if (std::none_of(assigned.begin(), assigned.end(), [](bool value) { return value; }))
-                        return;
-                    const bool complete = std::all_of(r.output_order[block].begin(), r.output_order[block].end(),
-                                                      [&](auto id) { return assigned[id]; });
-                    const bool empty    = std::none_of(r.output_order[block].begin(), r.output_order[block].end(),
-                                                       [&](auto id) { return assigned[id]; });
-                    const bool preserve =
-                        failed_frame && failed_block == block && ((failed_complete && !complete) || empty);
-                    const auto saved = r;
-                    for (auto& write : publish)
-                        write();
-                    if (preserve) {
-                        // Initial cell allocation continues in later blocks
-                        // even when this block has failed. Retain its last
-                        // useful prefix while publishing those later blocks.
-                        for (unsigned other = 0; other < d.blocks; ++other)
-                            if (other != block) {
-                                for (auto id : r.output_order[other]) {
-                                    failed_frame->cells[id]    = r.cells[id];
-                                    failed_frame->pins[id]     = r.pins[id];
-                                    failed_frame->oe_slots[id] = r.oe_slots[id];
-                                    failed_assigned[id]        = assigned[id];
-                                }
-                                failed_frame->oe_products[other]       = r.oe_products[other];
-                                failed_frame->sequential_search[other] = r.sequential_search[other];
-                                for (unsigned group = other * d.cells; group < (other + 1) * d.cells; ++group)
-                                    failed_frame->product_group_owner[group] = r.product_group_owner[group];
-                            }
-                        failed_frame->last_oe_constraint = r.last_oe_constraint;
-                    } else {
-                        failed_complete                     = complete;
-                        failed_frame                        = r;
-                        failed_assigned                     = assigned;
-                        failed_block                        = block;
-                        failed_frame->failed_signal         = signal;
-                        failed_frame->failed_pad_assignment = signal < 0;
-                    }
-                    r = saved;
-                },
-                &failed_cell_block);
+}
+
+// Completes an output placement: input registers behind output pads, the
+// floating input pairs, the floating inputs and the route. A failure
+// restores the placement as it was before.
+bool FamilyPlacer::finish()
+{
+    const auto saved      = r;
+    const auto saved_pins = occupied_pins, saved_cells = occupied_cells;
+    std::vector<std::size_t> cursor(d.blocks);
+    for (auto& i : r.global_order)
+        if (signals[i].output) {
+            const auto block = unsigned(r.cells[i]) / d.cells;
+            i                = r.output_order[block][cursor[block]++];
         }
-        ProductAllocator products(d);
-        const auto original = partition_order[b];
-        std::vector<PhysicalOutputOrderKey> physical_keys;
-        std::array<std::string, 4> oe_products;
-        std::array<unsigned, 4> oe_references{};
-        // MACH2 maps the ordered shared OE resource rows directly;
-        // MACH1 instead computes the later half-block assignment.
-        if (mach2)
-            for (unsigned slot = 0; slot < partition_oe_order[b].size(); ++slot)
-                oe_products[slot] = partition_oe_order[b][slot];
-        const auto oe_slot = [&](unsigned cell, const std::string& key) {
-            if (key.empty() || d.device == "MACH215")
-                return -1;
-            if (d.oe_constraint_count > 0)
-                r.last_oe_constraint = std::array<int, 2>{d.oe_constraint_indices.at(b), d.oe_constraint_count};
-            const unsigned first = mach2 ? 0 : (cell % d.cells < d.cells / 2 ? 0 : 2);
-            int free             = -1;
-            for (unsigned slot = first; slot < first + 2; ++slot) {
-                if (oe_products[slot] == key)
-                    return int(slot);
-                if (oe_products[slot].empty() && free < 0)
-                    free = int(slot);
-            }
-            return free;
-        };
-        if (d.device != "MACH215")
-            for (auto i : original)
-                if (signals[i].order.fixed_pin >= 0 && !signals[i].oe_product.empty()) {
-                    const auto slot = oe_slot(unsigned(r.cells[i]), signals[i].oe_product);
-                    if (slot < 0) {
-                        throw PhysicalPlacementFailure("fixed OE capacity exceeded");
-                    }
-                    oe_products[unsigned(slot)] = signals[i].oe_product;
-                    r.oe_slots[i]               = slot;
-                    ++oe_references[unsigned(slot)];
-                }
-        if (!mach2)
-            r.oe_products[b] = partition_oe(d, oe_products, partition_oe_order[b], signals, original);
-        for (auto i : original) {
-            const auto& s = signals[i];
-            unsigned oe   = s.oe_members;
-            if (!s.oe_product.empty()) {
-                oe = 0;
-                for (auto j : original)
-                    oe += signals[j].oe_product == s.oe_product;
-            }
-            physical_keys.push_back({s.sort_name.empty() ? s.name : s.sort_name, s.order.fixed_node >= 0,
-                                     s.order.fixed_pin >= 0, oe, s.order.product_terms, keys[i].fanout_count, false});
+    for (const auto& pair : pad_registers) {
+        const auto cell = unsigned(r.cells[pair.first]) + 1;
+        if (!(cell & 1) || cell >= occupied_cells.size() || occupied_cells[cell]) {
+            r              = saved;
+            occupied_pins  = saved_pins;
+            occupied_cells = saved_cells;
+            return false;
         }
-        r.output_order[b].clear();
-        std::vector<bool> placed(d.cells);
-        // Reorder by output enable and name only on devices with positive
-        // partition constraint counts; MACH2 devices use a negative count.
-        std::vector<std::size_t> physical_order(original.size());
-        std::iota(physical_order.begin(), physical_order.end(), 0);
-        if (!mach2)
-            physical_order = physical_output_order(physical_keys);
-        for (auto index : physical_order)
-            r.output_order[b].push_back(original[index]);
-        unsigned spread_retries = 10;
-        bool spread_enabled     = options.spread_placement;
-        publish[b]              = [&]() {
-            // Only occupied slots are written. A slot that a later attempt
-            // leaves empty keeps the product of an earlier one, as in the
-            // original: clearing it here changes the fuses of reference
-            // designs that the original fits (AO1203, DO1202, DP1 and others).
-            for (unsigned slot = 0; slot < 4; ++slot)
-                if (!oe_products[slot].empty())
-                    r.oe_products[b][slot] = oe_products[slot];
-            for (unsigned group = 0; group < d.cells; ++group)
-                r.product_group_owner[b * d.cells + group] =
-                    products.owner[group] < 0 ? -1 : int(b * d.cells) + products.owner[group];
-        };
-        struct Previous
-        {
-            bool pin = false, cell = false;
-            int location = -1, pin_number = -1, slot = -1;
-        };
-        std::map<std::size_t, Previous> previous;
-        for (auto i : r.output_order[b]) {
-            search_operations[i].candidates = [&, i]() {
-                const bool fixed = signals[i].order.fixed_pin >= 0 || signals[i].order.fixed_node >= 0;
-                std::vector<unsigned> candidates;
-                bool physically_available = false;
-                for (unsigned candidate = 0; candidate < d.cells; ++candidate) {
-                    const unsigned cell = d.cells * b + (spread_enabled ? spread[candidate] : candidate);
-                    if (cell % cell_step && (!signals[i].buried || d.device == "MACH215"))
-                        continue;
-                    const unsigned pin = d.io_pins[cell / cell_step];
-                    if (placed[cell % d.cells])
-                        continue;
-                    if (fixed) {
-                        if (cell != static_cast<unsigned>(r.cells[i]))
-                            continue;
-                    } else if (occupied_cells[cell] || (mach2 && !signals[i].buried && occupied_pins[pin]))
-                        continue;
-                    // Test every candidate before selecting one. Remove only the trial
-                    // signal: successful displaced-owner assignments persist.
-                    if (products.allocate(static_cast<int>(cell % d.cells), signals[i].order.product_terms)) {
-                        physically_available = true;
-                        // Check output-enable capacity after the product allocation trial. Even
-                        // a rejected candidate can retain successful product-owner displacements.
-                        if (d.device == "MACH215" || signals[i].oe_product.empty() ||
-                            oe_slot(cell, signals[i].oe_product) >= 0)
-                            candidates.push_back(cell);
-                        products.remove(static_cast<int>(cell % d.cells));
-                    }
-                }
-                // After ten exhausted spread retries, generate new candidate lists in
-                // ascending cell order. Existing lists retain their previous order.
-                if (candidates.empty() && physically_available) {
-                    if (spread_retries)
-                        --spread_retries;
-                    else {
-                        spread_enabled         = false;
-                        r.sequential_search[b] = true;
-                    }
-                }
-                return candidates;
-            };
-            search_operations[i].commit = [&, i](unsigned cell) {
-                if (!products.allocate(int(cell % d.cells), signals[i].order.product_terms))
-                    return false;
-                const unsigned pin = d.io_pins[cell / cell_step];
-                Previous old{occupied_pins[pin], occupied_cells[cell], r.cells[i], r.pins[i], -1};
-                if (d.device != "MACH215" && !signals[i].oe_product.empty()) {
-                    const int slot = oe_slot(cell, signals[i].oe_product);
-                    if (slot < 0) {
-                        products.remove(int(cell % d.cells));
-                        return false;
-                    }
-                    oe_products[slot] = signals[i].oe_product;
-                    r.oe_slots[i]     = slot;
-                    if (signals[i].order.fixed_pin < 0) {
-                        ++oe_references[slot];
-                        old.slot = slot;
-                    }
-                }
-                previous[i]            = old;
-                placed[cell % d.cells] = true;
-                occupied_cells[cell]   = true;
-                if (!signals[i].buried) {
-                    occupied_pins[pin] = true;
-                    r.pins[i]          = int(pin);
-                }
-                r.cells[i] = int(cell);
-                return true;
-            };
-            search_operations[i].remove = [&, i]() {
-                const auto cell = unsigned(r.cells[i]), pin = d.io_pins[cell / cell_step];
-                const auto old = previous.at(i);
-                products.remove(int(cell % d.cells));
-                placed[cell % d.cells] = false;
-                occupied_cells[cell]   = old.cell;
-                occupied_pins[pin]     = old.pin;
-                r.cells[i]             = old.location;
-                r.pins[i]              = old.pin_number;
-                if (old.slot >= 0) {
-                    if (--oe_references[unsigned(old.slot)] == 0)
-                        oe_products[unsigned(old.slot)].clear();
-                    r.oe_slots[i] = -1;
-                }
-            };
-        }
-        return prepare_blocks(b + 1);
-    };
-    if (!prepare_blocks(0)) {
-        if (failed_cell_block >= 0)
-            options.iteration->reserve_product_cluster(unsigned(failed_cell_block));
-        if (failure && failed_frame)
-            failure(*failed_frame, failed_block, failed_assigned);
-        throw PhysicalPlacementFailure("MACH1/2 placement: output candidate search exhausted");
+        occupied_cells[cell] = true;
+        r.cells[pair.second] = int(cell);
     }
-    return r;
+    std::vector<std::size_t> pairs;
+    for (auto pad : r.global_order)
+        if (paired_nodes.count(pad) && r.pins[pad] < 0)
+            pairs.push_back(pad);
+    if (place_pairs(pairs, 0))
+        return true;
+    r              = saved;
+    occupied_pins  = saved_pins;
+    occupied_cells = saved_cells;
+    return false;
+}
+
+// Places the remaining floating inputs on the first free pins and routes
+// the placement. A failure restores the input pins.
+bool FamilyPlacer::place_floating_inputs()
+{
+    const auto old_pins     = r.pins;
+    const auto old_occupied = occupied_pins;
+    auto failed             = [&]() {
+        r.pins        = old_pins;
+        occupied_pins = old_occupied;
+        return false;
+    };
+    for (auto i : r.global_order)
+        if (!signals[i].output && r.pins[i] < 0) {
+            if (signals[i].input_register)
+                continue;
+            for (unsigned pin = 1; pin <= d.pins; ++pin) {
+                if (occupied_pins[pin] || !(signals[i].order.type == 9 ? clock_pin(pin) : data_pin(pin)))
+                    continue;
+                if (signals[i].order.block >= 0) {
+                    const auto cell = cell_for_pin(pin);
+                    if (cell < 0 || cell / int(d.cells) != signals[i].order.block)
+                        continue;
+                }
+                occupied_pins[pin] = true;
+                r.pins[i]          = int(pin);
+                break;
+            }
+            if (r.pins[i] < 0)
+                return failed();
+        }
+    if (route) {
+        const auto feedback = route(r, remaining_candidates);
+        if (!feedback.success) {
+            retry_signal = feedback.retry_signal;
+            return failed();
+        }
+    }
+    return true;
+}
+
+// Tries the odd cells of the floating input pair at `position` in turn and
+// recurses into the next pair; after the last one, the inputs.
+bool FamilyPlacer::place_pairs(const std::vector<std::size_t>& pairs, std::size_t position)
+{
+    check_fitting_budget();
+    if (position == pairs.size())
+        return place_floating_inputs();
+    const auto pad = pairs[position], node = paired_nodes.at(pad);
+    const auto block = unsigned(r.cells[node]) / d.cells;
+    std::vector<unsigned> candidates;
+    for (unsigned candidate = 0; candidate < d.cells; ++candidate) {
+        const unsigned cell = block * d.cells + (options.spread_placement ? spread[candidate] : candidate);
+        if (!(cell & 1) || occupied_cells[cell] || occupied_pins[d.io_pins[cell / 2]])
+            continue;
+        candidates.push_back(cell);
+    }
+    const auto old_cell = r.cells[node];
+    for (unsigned n = 0; n < candidates.size(); ++n) {
+        const auto cell = candidates[n], pin = d.io_pins[cell / 2];
+        remaining_candidates[pad] = remaining_candidates[node] = n + 1 < candidates.size();
+        occupied_cells[cell] = occupied_pins[pin] = true;
+        r.cells[node]                             = int(cell);
+        r.pins[pad]                               = int(pin);
+        if (place_pairs(pairs, position + 1))
+            return true;
+        occupied_cells[cell] = occupied_pins[pin] = false;
+        r.cells[node]                             = old_cell;
+        r.pins[pad]                               = -1;
+        if (retry_signal >= 0) {
+            if (retry_signal != int(pad) && retry_signal != int(node)) {
+                remaining_candidates[pad] = remaining_candidates[node] = false;
+                return false;
+            }
+            retry_signal = -1;
+        }
+    }
+    remaining_candidates[pad] = remaining_candidates[node] = false;
+    return false;
+}
+
+// Prepares the candidate search of block `b` and of the blocks after it,
+// then runs the search. Each block's search state stays in its frame.
+bool FamilyPlacer::prepare_blocks(unsigned b)
+{
+    if (b == d.blocks)
+        return search_outputs();
+    FamilyBlockSearch block(d);
+    prepare_block(block, b);
+    return prepare_blocks(b + 1);
+}
+
+int FamilyPlacer::oe_slot(FamilyBlockSearch& block, unsigned b, unsigned cell, const std::string& key)
+{
+    if (key.empty() || d.device == "MACH215")
+        return -1;
+    if (d.oe_constraint_count > 0)
+        r.last_oe_constraint = std::array<int, 2>{d.oe_constraint_indices.at(b), d.oe_constraint_count};
+    const unsigned first = mach2 ? 0 : (cell % d.cells < d.cells / 2 ? 0 : 2);
+    int free             = -1;
+    for (unsigned slot = first; slot < first + 2; ++slot) {
+        if (block.oe_products[slot] == key)
+            return int(slot);
+        if (block.oe_products[slot].empty() && free < 0)
+            free = int(slot);
+    }
+    return free;
+}
+
+// Reserves the block's fixed output enables, sorts its outputs physically
+// and installs their search callbacks.
+void FamilyPlacer::prepare_block(FamilyBlockSearch& block, unsigned b)
+{
+    const auto original = partition_order[b];
+    std::vector<PhysicalOutputOrderKey> physical_keys;
+    // MACH2 maps the ordered shared OE resource rows directly;
+    // MACH1 instead computes the later half-block assignment.
+    if (mach2)
+        for (unsigned slot = 0; slot < partition_oe_order[b].size(); ++slot)
+            block.oe_products[slot] = partition_oe_order[b][slot];
+    if (d.device != "MACH215")
+        for (auto i : original)
+            if (signals[i].order.fixed_pin >= 0 && !signals[i].oe_product.empty()) {
+                const auto slot = oe_slot(block, b, unsigned(r.cells[i]), signals[i].oe_product);
+                if (slot < 0) {
+                    throw PhysicalPlacementFailure("fixed OE capacity exceeded");
+                }
+                block.oe_products[unsigned(slot)] = signals[i].oe_product;
+                r.oe_slots[i]                     = slot;
+                ++block.oe_references[unsigned(slot)];
+            }
+    if (!mach2)
+        r.oe_products[b] = partition_oe(d, block.oe_products, partition_oe_order[b], signals, original);
+    for (auto i : original) {
+        const auto& s = signals[i];
+        unsigned oe   = s.oe_members;
+        if (!s.oe_product.empty()) {
+            oe = 0;
+            for (auto j : original)
+                oe += signals[j].oe_product == s.oe_product;
+        }
+        physical_keys.push_back({s.sort_name.empty() ? s.name : s.sort_name, s.order.fixed_node >= 0,
+                                 s.order.fixed_pin >= 0, oe, s.order.product_terms, keys[i].fanout_count, false});
+    }
+    r.output_order[b].clear();
+    // Reorder by output enable and name only on devices with positive
+    // partition constraint counts; MACH2 devices use a negative count.
+    std::vector<std::size_t> physical_order(original.size());
+    std::iota(physical_order.begin(), physical_order.end(), 0);
+    if (!mach2)
+        physical_order = physical_output_order(physical_keys);
+    for (auto index : physical_order)
+        r.output_order[b].push_back(original[index]);
+    block.spread_enabled = options.spread_placement;
+    publish[b]           = [this, &block, b]() {
+        // Only occupied slots are written. A slot that a later attempt
+        // leaves empty keeps the product of an earlier one, as in the
+        // original: clearing it here changes the fuses of reference
+        // designs that the original fits (AO1203, DO1202, DP1 and others).
+        for (unsigned slot = 0; slot < 4; ++slot)
+            if (!block.oe_products[slot].empty())
+                r.oe_products[b][slot] = block.oe_products[slot];
+        for (unsigned group = 0; group < d.cells; ++group)
+            r.product_group_owner[b * d.cells + group] =
+                block.products.owner[group] < 0 ? -1 : int(b * d.cells) + block.products.owner[group];
+    };
+    install_search_operations(block, b);
+}
+
+void FamilyPlacer::install_search_operations(FamilyBlockSearch& block, unsigned b)
+{
+    for (auto i : r.output_order[b]) {
+        search_operations[i].candidates = [this, &block, b, i]() {
+            const bool fixed = signals[i].order.fixed_pin >= 0 || signals[i].order.fixed_node >= 0;
+            std::vector<unsigned> candidates;
+            bool physically_available = false;
+            for (unsigned candidate = 0; candidate < d.cells; ++candidate) {
+                const unsigned cell = d.cells * b + (block.spread_enabled ? spread[candidate] : candidate);
+                if (cell % cell_step && (!signals[i].buried || d.device == "MACH215"))
+                    continue;
+                const unsigned pin = d.io_pins[cell / cell_step];
+                if (block.placed[cell % d.cells])
+                    continue;
+                if (fixed) {
+                    if (cell != static_cast<unsigned>(r.cells[i]))
+                        continue;
+                } else if (occupied_cells[cell] || (mach2 && !signals[i].buried && occupied_pins[pin]))
+                    continue;
+                // Test every candidate before selecting one. Remove only the trial
+                // signal: successful displaced-owner assignments persist.
+                if (block.products.allocate(static_cast<int>(cell % d.cells), signals[i].order.product_terms)) {
+                    physically_available = true;
+                    // Check output-enable capacity after the product allocation trial. Even
+                    // a rejected candidate can retain successful product-owner displacements.
+                    if (d.device == "MACH215" || signals[i].oe_product.empty() ||
+                        oe_slot(block, b, cell, signals[i].oe_product) >= 0)
+                        candidates.push_back(cell);
+                    block.products.remove(static_cast<int>(cell % d.cells));
+                }
+            }
+            // After ten exhausted spread retries, generate new candidate lists in
+            // ascending cell order. Existing lists retain their previous order.
+            if (candidates.empty() && physically_available) {
+                if (block.spread_retries)
+                    --block.spread_retries;
+                else {
+                    block.spread_enabled   = false;
+                    r.sequential_search[b] = true;
+                }
+            }
+            return candidates;
+        };
+        search_operations[i].commit = [this, &block, b, i](unsigned cell) {
+            if (!block.products.allocate(int(cell % d.cells), signals[i].order.product_terms))
+                return false;
+            const unsigned pin = d.io_pins[cell / cell_step];
+            FamilyBlockSearch::Previous old{occupied_pins[pin], occupied_cells[cell], r.cells[i], r.pins[i], -1};
+            if (d.device != "MACH215" && !signals[i].oe_product.empty()) {
+                const int slot = oe_slot(block, b, cell, signals[i].oe_product);
+                if (slot < 0) {
+                    block.products.remove(int(cell % d.cells));
+                    return false;
+                }
+                block.oe_products[slot] = signals[i].oe_product;
+                r.oe_slots[i]           = slot;
+                if (signals[i].order.fixed_pin < 0) {
+                    ++block.oe_references[slot];
+                    old.slot = slot;
+                }
+            }
+            block.previous[i]            = old;
+            block.placed[cell % d.cells] = true;
+            occupied_cells[cell]         = true;
+            if (!signals[i].buried) {
+                occupied_pins[pin] = true;
+                r.pins[i]          = int(pin);
+            }
+            r.cells[i] = int(cell);
+            return true;
+        };
+        search_operations[i].remove = [this, &block, i]() {
+            const auto cell = unsigned(r.cells[i]), pin = d.io_pins[cell / cell_step];
+            const auto old = block.previous.at(i);
+            block.products.remove(int(cell % d.cells));
+            block.placed[cell % d.cells] = false;
+            occupied_cells[cell]         = old.cell;
+            occupied_pins[pin]           = old.pin;
+            r.cells[i]                   = old.location;
+            r.pins[i]                    = old.pin_number;
+            if (old.slot >= 0) {
+                if (--block.oe_references[unsigned(old.slot)] == 0)
+                    block.oe_products[unsigned(old.slot)].clear();
+                r.oe_slots[i] = -1;
+            }
+        };
+    }
+}
+
+// Searches output cells in all blocks once all block states exist; each
+// complete assignment is finished by placing inputs and routing.
+bool FamilyPlacer::search_outputs()
+{
+    std::vector<std::size_t> global;
+    std::vector<std::size_t> cursor(d.blocks);
+    for (auto i : r.global_order)
+        if (signals[i].output) {
+            const auto block = unsigned(r.cells[i]) / d.cells;
+            global.push_back(r.output_order[block][cursor[block]++]);
+        }
+    if (options.collect_report_visits) {
+        auto extra = options.report_extra_records;
+        for (auto& key : extra) {
+            std::set<unsigned> destinations;
+            for (std::size_t i = 0; i < signals.size(); ++i)
+                if (signals[i].output && std::find(signals[i].fanins.begin(), signals[i].fanins.end(),
+                                                   std::uint16_t(key.serial)) != signals[i].fanins.end())
+                    destinations.insert(unsigned(r.cells[i]) / d.cells);
+            key.fanout_count = std::int16_t(destinations.size());
+        }
+        r.reverse_visit_costs = placement_reverse_visit_costs(keys, extra, r.output_order);
+        begin_fitting_logical_walk(unsigned(keys.size() + extra.size()));
+    }
+    return search_output_candidates(
+        r.output_order, global, search_operations,
+        [&](const std::vector<bool>& remaining) {
+            remaining_candidates = remaining;
+            retry_signal         = -1;
+            for (auto& write : publish)
+                write();
+            const auto success = finish();
+            return PlacementRouteFeedback{success, retry_signal};
+        },
+        r.reverse_visit_costs,
+        [&](unsigned block) {
+            if (mach2)
+                return true;
+            for (auto id : r.output_order[block])
+                if (!signals[id].buried) {
+                    const auto pin = unsigned(r.pins[id]);
+                    for (std::size_t other = 0; other < signals.size(); ++other)
+                        if (other != id && !signals[other].output && r.pins[other] == int(pin))
+                            return false;
+                }
+            return true;
+        },
+        [&](unsigned block, const std::vector<bool>& assigned, int signal) {
+            record_failed_frame(block, assigned, signal);
+        },
+        &failed_cell_block);
+}
+
+// Keeps the placement frame of a failed block for the failure report.
+void FamilyPlacer::record_failed_frame(unsigned block, const std::vector<bool>& assigned, int signal)
+{
+    if (!failure)
+        return;
+    if (std::none_of(assigned.begin(), assigned.end(), [](bool value) { return value; }))
+        return;
+    const bool complete =
+        std::all_of(r.output_order[block].begin(), r.output_order[block].end(), [&](auto id) { return assigned[id]; });
+    const bool empty =
+        std::none_of(r.output_order[block].begin(), r.output_order[block].end(), [&](auto id) { return assigned[id]; });
+    const bool preserve = failed_frame && failed_block == block && ((failed_complete && !complete) || empty);
+    const auto saved    = r;
+    for (auto& write : publish)
+        write();
+    if (preserve) {
+        // Initial cell allocation continues in later blocks
+        // even when this block has failed. Retain its last
+        // useful prefix while publishing those later blocks.
+        for (unsigned other = 0; other < d.blocks; ++other)
+            if (other != block) {
+                for (auto id : r.output_order[other]) {
+                    failed_frame->cells[id]    = r.cells[id];
+                    failed_frame->pins[id]     = r.pins[id];
+                    failed_frame->oe_slots[id] = r.oe_slots[id];
+                    failed_assigned[id]        = assigned[id];
+                }
+                failed_frame->oe_products[other]       = r.oe_products[other];
+                failed_frame->sequential_search[other] = r.sequential_search[other];
+                for (unsigned group = other * d.cells; group < (other + 1) * d.cells; ++group)
+                    failed_frame->product_group_owner[group] = r.product_group_owner[group];
+            }
+        failed_frame->last_oe_constraint = r.last_oe_constraint;
+    } else {
+        failed_complete                     = complete;
+        failed_frame                        = r;
+        failed_assigned                     = assigned;
+        failed_block                        = block;
+        failed_frame->failed_signal         = signal;
+        failed_frame->failed_pad_assignment = signal < 0;
+    }
+    r = saved;
+}
+}  // namespace
+FamilyPlacement place_mach_family(
+    const MachDeviceLayout& d, const std::vector<Mach111PlaceSignal>& declared_signals, Mach111PlaceOptions options,
+    std::function<PlacementRouteFeedback(const FamilyPlacement&, const std::vector<bool>&)> route,
+    std::function<void(const FamilyPlacement&, unsigned, const std::vector<bool>&)> failure)
+{
+    if (!options.iteration) {
+        PartitionIterationState iteration(options.iterate_partition);
+        options.iteration = &iteration;
+        for (;;) {
+            FittingIterationCounters counters(d.blocks, options.iterate_partition);
+            const auto previous = iteration.completed;
+            try {
+                return place_mach_family(d, declared_signals, options, route, failure);
+            } catch (const PhysicalPlacementFailure&) {
+                if (!iteration.remaining || iteration.completed == previous)
+                    throw;
+            } catch (const RepartitionRequested&) {
+                if (!iteration.remaining || iteration.completed == previous)
+                    throw PhysicalPlacementFailure("z7502: physical fitting unsuccessful after partition retries");
+            }
+        }
+    }
+    return FamilyPlacer(d, declared_signals, options, route, failure).run();
 }
 }  // namespace machxl
