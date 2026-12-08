@@ -65,7 +65,7 @@ endif()
 
 add_subdirectory(third_party/espresso)
 add_library(machxl_frontend src/logic.cpp src/frontend.cpp src/jedec.cpp src/signature.cpp src/simulator.cpp src/simulation_reports.cpp src/simulation_placement.cpp src/settings.cpp src/synthesis.cpp src/fitter_legacy_failure_report.cpp src/fitter_failure_report.cpp src/power_reports.cpp src/fitter_report_data.cpp src/fitter_reports.cpp src/fitter_place_report.cpp src/timing_report.cpp
-  src/device_mach111.cpp src/fitter.cpp src/fitter_metadata.cpp src/fitter_budget.cpp src/pla_text.cpp src/pla_input.cpp src/fitter_route.cpp src/fitter_inputs.cpp src/fitter_order.cpp
+  src/device_mach111.cpp src/device_mach5.cpp src/fitter.cpp src/fitter_metadata.cpp src/fitter_budget.cpp src/pla_text.cpp src/pla_input.cpp src/fitter_route.cpp src/fitter_inputs.cpp src/fitter_order.cpp
   src/fitter_partition.cpp src/fitter_place.cpp src/device_family.cpp src/fitter_family.cpp src/fitter_family_place.cpp src/fitter_modern_place.cpp src/fitter_modern.cpp
   src/optimizer.cpp src/optimizer_bridge.c)
 target_link_libraries(machxl_frontend PRIVATE machxl_espresso)
@@ -110,6 +110,9 @@ if(MACHXL_TESTS AND BUILD_TESTING)
   add_executable(fitter_device_test tests/fitter_device_test.cpp)
   target_link_libraries(fitter_device_test PRIVATE machxl_frontend)
   add_test(NAME mach111_physical_codec COMMAND fitter_device_test)
+  add_executable(mach5_device_test tests/mach5_device_test.cpp)
+  target_link_libraries(mach5_device_test PRIVATE machxl_frontend)
+  add_test(NAME mach5_device_layout COMMAND mach5_device_test)
   add_executable(fitter_route_test tests/fitter_route_test.cpp)
   target_link_libraries(fitter_route_test PRIVATE machxl_frontend)
   add_test(NAME ordered_csm_router COMMAND fitter_route_test)

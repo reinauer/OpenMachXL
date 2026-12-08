@@ -424,7 +424,7 @@ List the configured tests with:
 ctest --test-dir build -N
 ```
 
-There are currently 70 tests. If only 20 appear, CMake did not find Python;
+There are currently 71 tests. If only 21 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 
