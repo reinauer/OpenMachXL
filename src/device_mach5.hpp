@@ -289,8 +289,23 @@ const std::vector<Mach5Part>& mach5_parts();
 // Null when the part list has no such part.
 const Mach5Part* mach5_find_part(const std::string& type, char package_letter);
 // By ordering part number, such as M5-256/160-7YC: part type, speed,
-// package letter and temperature grade. Speed and grade are not checked.
+// package letter and temperature grade. Speed and grade are not checked,
+// and the speed can be left out.
 const Mach5Part* mach5_find_part(const std::string& number);
+
+// The part that a design names as its device, with the ordering part number
+// that its JEDEC file carries.
+struct Mach5Selection
+{
+    const Mach5Part* part = nullptr;  // null: not a MACH 5 part
+    std::string number;
+};
+// `name` is an ordering part number, or a device name with the family as a
+// suffix: MACH128100 is the M5 part in that package, MACH128100A the M5A
+// part and MACH128100LV the M5LV part. A device name does not tell the
+// speed, so the part number of such a selection has none: M5-128/68-YC.
+// Letter case is ignored.
+Mach5Selection mach5_select(const std::string& name);
 
 // A programmed device, field by field. Every main and electrical fuse
 // belongs to exactly one field, so encode_mach5() and decode_mach5() convert

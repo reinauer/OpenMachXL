@@ -1,6 +1,7 @@
 #include "device_mach5.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <stdexcept>
 
 namespace machxl {
@@ -495,13 +496,36 @@ const Mach5Part* mach5_find_part(const std::string& number)
 {
     // TYPE-<speed><package letter><grade>
     const auto dash = number.rfind('-');
-    if (dash == std::string::npos || number.size() < dash + 4)
+    if (dash == std::string::npos || number.size() < dash + 3)
         return nullptr;
     const auto digit = [](char c) { return c >= '0' && c <= '9'; };
     const auto grade = number.back();
     if (!std::all_of(number.begin() + dash + 1, number.end() - 2, digit) || (grade != 'C' && grade != 'I'))
         return nullptr;
     return mach5_find_part(number.substr(0, dash), number[number.size() - 2]);
+}
+
+Mach5Selection mach5_select(const std::string& name)
+{
+    std::string text = name;
+    for (auto& c : text)
+        c = char(std::toupper(static_cast<unsigned char>(c)));
+    if (const auto* part = mach5_find_part(text))
+        return {part, text};
+    // MACH<macrocells><package> with A or LV for the family.
+    auto family = Mach5Family::M5;
+    auto device = text;
+    if (device.size() > 2 && device.compare(device.size() - 2, 2, "LV") == 0) {
+        family = Mach5Family::M5LV;
+        device.resize(device.size() - 2);
+    } else if (!device.empty() && device.back() == 'A') {
+        family = Mach5Family::M5A;
+        device.pop_back();
+    }
+    for (const auto& part : mach5_parts())
+        if (part.family == family && part.device == device)
+            return {&part, part.type + "-" + part.package_letter + "C"};
+    return {};
 }
 
 Mach5Physical::Block::Block()
