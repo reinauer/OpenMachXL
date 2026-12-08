@@ -59,11 +59,18 @@ with tempfile.TemporaryDirectory(prefix='machxl-power-') as temp:
                 fuses=bytearray(original.fuses)
                 for address in case['corrected_default_fuse_flips']:fuses[address]^=1
                 expected_image=replace(original,fuses=bytes(fuses))
-            # Without --compatibility MACH446 writes the Lattice electrical form.
+            # Without --compatibility MACH446 writes the Lattice electrical
+            # form and places like the Lattice fitter, so only its electrical
+            # fuses compare.
             comparison=compare(expected_image,parse(result.stdout),mach446_lattice=not compatibility)
-            assert comparison['equal'],(name,compatibility,comparison)
+            lattice_rules=not compatibility and comparison['devices'][0]=='MACH446'
+            if lattice_rules:
+                assert comparison['electrical_fuses_equal'],(name,compatibility,comparison)
+            else:
+                assert comparison['equal'],(name,compatibility,comparison)
             report=(output/(name+'.RPT')).read_bytes()
-            assert tables(report)==tables(expected),(name,compatibility,'power report tables differ')
+            if not lattice_rules:
+                assert tables(report)==tables(expected),(name,compatibility,'power report tables differ')
             for annotation in case.get('required_power_annotations',[]):
                 assert re.search(rb' +'+re.escape(annotation.encode())+rb'\r?$',report,re.M),(name,compatibility,annotation)
             for annotation in case.get('forbidden_power_annotations',[]):

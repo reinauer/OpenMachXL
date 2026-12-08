@@ -5,11 +5,13 @@ Each case of tests/machfitr-pla-reference/manifest.json names a PLA, the
 MACHFITR options and either the JEDEC file DOS MACHFITR wrote or the error
 it reported. The native fitter runs as `machfitr NAME.pla OPTION...` in a
 scratch directory and must write the same fuses, electrical fuses and device,
-or fail without writing a JEDEC file.
+or fail without writing a JEDEC file. MACH446 follows the Lattice fitter
+unless --compatibility, so its cases run with that option.
 """
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -34,7 +36,9 @@ with tempfile.TemporaryDirectory() as directory:
         work.mkdir()
         pla = work / Path(case['pla']).name.lower()
         shutil.copyfile(corpus / case['pla'], pla)
-        result = subprocess.run([str(fitter), pla.name, *options], cwd=work, capture_output=True, timeout=600)
+        mach446 = re.search(r'^#AMD DEVICE\s+mach446\s*$', pla.read_text(errors='replace'), re.M | re.I)
+        native = [*options, '--compatibility'] if mach446 else options
+        result = subprocess.run([str(fitter), pla.name, *native], cwd=work, capture_output=True, timeout=600)
         output = pla.with_suffix('.jed')
         if 'jedec' in case:
             if result.returncode or not output.exists():
@@ -42,7 +46,7 @@ with tempfile.TemporaryDirectory() as directory:
                 continue
             # MACH446 writes the Lattice electrical form unless --compatibility.
             comparison = compare(read(corpus / case['jedec']), read(output),
-                                 mach446_lattice='--compatibility' not in options)
+                                 mach446_lattice='--compatibility' not in native)
             if not comparison['equal']:
                 failures.append(f'{label}: differs from DOS: {comparison}')
                 continue

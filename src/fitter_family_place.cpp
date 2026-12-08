@@ -1192,7 +1192,7 @@ std::vector<Block> partition(const MachDeviceLayout& d, Clusters clusters, const
     search.run();
     // The Lattice fitter runs the move and exchange passes three times;
     // MACHFITR runs them once.
-    const unsigned rounds = d.device != d.die ? 3 : 1;
+    const unsigned rounds = d.lattice_rules ? 3 : 1;
     for (unsigned round = 0; round < rounds; ++round) {
         search.improve_fanin();
         search.exchange_pairs();

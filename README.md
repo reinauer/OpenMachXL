@@ -238,7 +238,8 @@ machxl --compatibility --emit-jedec design.pds \
 ```
 
 This option affects language interpretation, optimization, project settings,
-and simulation, and writes MACH446's original power fuses. It also enables known legacy bugs that can change the design's
+and simulation, writes MACH446's original power fuses and places MACH446
+designs as MACHFITR does. It also enables known legacy bugs that can change the design's
 logic. Leave it off for new designs to use corrected behavior. When rebuilding
 a legacy project, use its complete `.mxl` file as well as its source.
 
@@ -249,7 +250,7 @@ a programming file:
 
 - **Pin and node placement:** automatic placement, fixed assignments, and
   combinations of fixed and floating signals. Saved `.plc` and `.blc` files
-  can supply placement constraints. On the Lattice parts, floating inputs
+  can supply placement constraints. On the Lattice parts and MACH446, floating inputs
   get the dedicated input pins first, then the clock pins, then the I/O
   pins, as in the Lattice fitter; MACHFITR offers all pins in pin order.
   On the 256/160-192 die, an output is offered the I/O cells its macrocell
@@ -258,7 +259,7 @@ a programming file:
 - **Logic-block allocation:** partitions equations across blocks and assigns
   macrocells, buried nodes, and product terms. Product-term steering allows
   equations to use neighboring resources where the device supports it. On
-  the Lattice parts, the partition is improved in three rounds of moves and
+  the Lattice parts and MACH446, the partition is improved in three rounds of moves and
   pair exchanges, as in the Lattice fitter; MACHFITR runs one round.
 - **Signal routing:** connects inputs and feedback through the central switch
   matrix, retrying alternative placements and partitions when necessary. On
@@ -270,6 +271,9 @@ a programming file:
   output enables, and shared reset/preset terms according to the device.
 - **Device configuration:** generates fuse maps and checksums, including
   low-power configuration and user signatures on devices that support them.
+
+MACH446 is also the Lattice M4-128/64, so it follows the Lattice fitter's
+rules unless `--compatibility` selects MACHFITR's.
 
 ### Electrical fuses of MACH 4 devices
 
@@ -340,7 +344,7 @@ minimization.
 | `l=N` | Run-time limit in 15-minute units; 0 means no limit. |
 | `+p FILE` | Use the placement in a `.plc` file. |
 | `-log FILE` | Accepted for compatibility; no log is written. |
-| `--compatibility` | Write MACH446's 129 power fuses as MACHFITR does. |
+| `--compatibility` | Place MACH446 designs and write MACH446's 129 power fuses as MACHFITR does. |
 
 Without options, partitioning is unbalanced, placement is not spread and no
 iteration takes place, as in MACHFITR; MachXL projects normally select

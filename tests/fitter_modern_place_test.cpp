@@ -343,8 +343,9 @@ int main() {
     buried[3].fixed_cell=0;buried[3].order.fixed_node=85;buried[3].order.serial=85;
     buried[2].fanins={3,85};buried[2].order.product_terms=1;
     CHECK((place_mach_modern(d,buried).cells==std::vector<int>{-1,-1,12,0}));
+    // MACHFITR's placements; MACH446 follows them under --compatibility.
     for(const std::string device:{"MACH355","MACH445","MACH446","MACH465"}) {
-        const auto& layout=mach_device_layout(device);
+        auto layout=mach_device_layout(device);layout.lattice_rules=false;
         auto family=design(9);
         for(unsigned i=0;i<2;++i) {family[i].order.fixed_pin=std::int16_t(layout.io_pins[i]-1);family[i].order.serial=family[i].order.fixed_pin;}
         for(unsigned i=0;i<9;++i) family[2+i].fanins={std::uint16_t(layout.io_pins[i%2]-1)};
