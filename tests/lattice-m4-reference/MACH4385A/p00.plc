@@ -1,0 +1,25 @@
+|--------------------------------------------|
+|- ispLEVER Fitter Report File              -|
+|- Version (null)                       -|
+|- (c)Copyright, Lattice Semiconductor 2002 -|
+|--------------------------------------------|
+
+
+; Source file p00.pla
+; FITTER-generated Placements.
+; DEVICE   mach4385a
+; DATE     Mon Dec 07 20:58:58 2026
+
+
+Pin   4  a
+Pin   3  b
+Pin   183  y0 Comb ; S6=1  S9=1  Pair 8
+Pin   26  y1 Comb ; S6=1  S9=1  Pair 98
+Pin   27  y2 Comb ; S6=1  S9=1  Pair 170
+Pin   78  y3 Comb ; S6=1  S9=1  Pair 272
+Pin   79  y4 Comb ; S6=1  S9=1  Pair 296
+Pin   130  y5 Comb ; S6=1  S9=1  Pair 386
+Pin   131  y6 Comb ; S6=1  S9=1  Pair 458
+Pin   182  y7 Comb ; S6=1  S9=1  Pair 560
+; Unused Pins & Nodes
+; -> None Found.

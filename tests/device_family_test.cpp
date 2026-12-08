@@ -61,8 +61,8 @@ int main(int argc,char**argv) {
         if (d.explicit_addresses()) {
             // Spare fuses of each die, and JEDEC sections that write every
             // fuse once and in order.
-            const std::map<std::size_t, long> expected{{16160, 2372}, {30240, 4380}, {46560, 6780},
-                                                       {87192, 0},    {202464, 0},   {288384, 0}};
+            const std::map<std::size_t, long> expected{{16160, 2372}, {30240, 4380}, {46560, 6780}, {87192, 0},
+                                                       {202464, 0},   {288384, 0},   {140736, 0}};
             check(expected.count(d.fuse_count) && spares == expected.at(d.fuse_count),
                   "spare fuse count differs from the die");
             std::size_t position = 0;

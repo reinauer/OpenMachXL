@@ -65,14 +65,61 @@ DIES = {
     'MACH4388A': ('384', 'MACH465', 'mach4a/mach4388a', True),
     'MACH4517': ('512', 'MACH465', 'mach4/mach4517', False),    # M4A3-512/256, 388 fpBGA
     'MACH4517A': ('512', 'MACH465', 'mach4a/mach4517a', True),
+    # Packages that leave I/O cells unbonded (pin 0 in the tables).
+    'MACH4257': ('256', 'MACH355', 'mach4/mach4257', False),    # M4A3-256/160, 208 PQFP
+    'MACH4257A': ('256', 'MACH355', 'mach4a/mach4257a', True),
+    'MACH4258': ('256', 'MACH355', 'mach4/mach4258', False),    # M4A3-256/192, 256 fpBGA
+    'MACH4258A': ('256', 'MACH355', 'mach4a/mach4258a', True),
+    'MACH4385': ('384', 'MACH465', 'mach4/mach4385', False),    # M4A3-384/160, 208 PQFP
+    'MACH4385A': ('384', 'MACH465', 'mach4a/mach4385a', True),
+    'MACH4515': ('512', 'MACH465', 'mach4/mach4515', False),    # M4A3-512/160, 208 PQFP
+    'MACH4515A': ('512', 'MACH465', 'mach4a/mach4515a', True),
+    'MACH4516': ('512', 'MACH465', 'mach4/mach4516', False),    # M4A3-512/192, 256 fpBGA
+    'MACH4516A': ('512', 'MACH465', 'mach4a/mach4516a', True),
+    'MACH4518': ('512', 'MACH465', 'mach4/mach4518', False),    # M4A3-512/192, 256 BGA
+    'MACH4518A': ('512', 'MACH465', 'mach4a/mach4518a', True),
 }
 # Dies whose blocks pair up around a shared CSM: die: (blocks, CSM muxes,
-# selects per mux, CSM column parity of each block).
+# selects per mux, product rows per block, CSM column parity of each block).
 PAIRED = {
-    '192/96': (12, 34, 27, (0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0)),
-    '384': (24, 36, 48, (0, 1, 1, 0) * 6),
-    '512': (32, 36, 64, (0, 1, 1, 0) * 8),
+    '192/96': (12, 34, 27, 90, (0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0)),
+    '256': (16, 36, 42, 98, (0, 1, 1, 0) * 4),
+    '384': (24, 36, 48, 90, (0, 1, 1, 0) * 6),
+    '512': (32, 36, 64, 90, (0, 1, 1, 0) * 8),
 }
+# Blocks of a package that bond only some of their I/O cells: the die I/O
+# cells that the device file's relative I/O pins 0, 1, ... are bonded to.
+# The device files number the bonded pins from 0 up instead.
+_A, _B, _C = (1, 4, 6, 7), (0, 2, 5, 7), (0, 2, 3, 5)
+_E, _F = (4, 6, 12, 14), (0, 2, 6, 10)
+HALF_BONDED = {
+    '4257': {0: _E, 3: _E, 4: _F, 7: _E, 8: _E, 11: _E, 12: _F, 15: _E},
+    '4258': {b: tuple(range(0, 16, 2)) for b in (0, 3, 4, 7, 8, 11, 12, 15)},
+    '4385': {0: _A, 4: _B, 7: _C, 11: _A, 12: _A, 16: _B, 19: _C, 23: _A},
+    '4515': {0: _A, 4: _B, 11: _C, 15: _A, 16: _A, 20: _B, 27: _C, 31: _A},
+}
+
+
+def bond(name, io_pins, ios):
+    """Put the pins of half-bonded blocks on their die I/O cells."""
+    table = HALF_BONDED.get(re.search(r'mach(\d+)', name.split('/')[-1]).group(1), {})
+    result = list(io_pins)
+    for b in range(len(io_pins) // ios):
+        block = io_pins[b * ios:(b + 1) * ios]
+        bonded = [p for p in block if p]
+        if 0 < len(bonded) < ios:
+            assert block[:len(bonded)] == bonded and len(table[b]) == len(bonded), (name, b)
+            result[b * ios:(b + 1) * ios] = [0] * ios
+            for k, pin in enumerate(bonded):
+                result[b * ios + table[b][k]] = pin
+        else:
+            assert b not in table, (name, b)
+    return result
+
+
+# Dies with one macrocell per I/O cell: no input registers, no zero-hold
+# bit. Only the 32/32 die has its slew bits from I/O cell 0 up.
+ONE_TO_ONE = {'32/32', '256'}
 WIDTH = 80          # fuses per row; columns 66-79 are the x field
 
 
@@ -111,9 +158,9 @@ def geometry(die):
         # followed by one body per block: 90 product rows, the four clock
         # bits and the 16 macrocell words. The block on the even column
         # owns the first body.
-        count, muxes, selects, parity = PAIRED[die]
+        count, muxes, selects, rows, parity = PAIRED[die]
         columns = 2 * muxes
-        body = 90 * columns + 4 + 16 * 14
+        body = rows * columns + 4 + 16 * 14
         pair = selects * columns + 2 * body
         sections = []
         for q in range(count // 2):
@@ -123,19 +170,19 @@ def geometry(die):
                              base, selects, columns))
             for index, b in enumerate(members):
                 start = base + selects * columns + index * body
-                sections += [(f'Product Term Array for BLOCK {block_name(b)}', start, 90, columns),
-                             (f'Clock configuration for BLOCK {block_name(b)}', start + 90 * columns, 1, 4),
-                             (f'Macrocells for BLOCK {block_name(b)}', start + 90 * columns + 4, 16, 14)]
+                sections += [(f'Product Term Array for BLOCK {block_name(b)}', start, rows, columns),
+                             (f'Clock configuration for BLOCK {block_name(b)}', start + rows * columns, 1, 4),
+                             (f'Macrocells for BLOCK {block_name(b)}', start + rows * columns + 4, 16, 14)]
         for b in range(count):
             base = pair * (b // 2)
             start = base + selects * columns + parity[b] * body
             blocks.append(dict(
                 mux=[[base + (selects - 1 - s) * columns + 2 * m + parity[b] for s in range(selects)]
                      for m in range(muxes)],
-                rows=[start + r * columns for r in range(90)],
-                cells=[start + 90 * columns + 4 + 14 * c for c in range(16)],
-                clock=[start + 90 * columns + k for k in range(4)]))
-        return blocks, sorted(sections, key=lambda s: s[1]), count // 2 * pair, 90
+                rows=[start + r * columns for r in range(rows)],
+                cells=[start + rows * columns + 4 + 14 * c for c in range(16)],
+                clock=[start + rows * columns + k for k in range(4)]))
+        return blocks, sorted(sections, key=lambda s: s[1]), count // 2 * pair, rows
     if die == '64/32':
         # Two halves of 189 rows. Rows 0-8 of a half hold the CSMs of two
         # blocks (even columns, clock bits in row 0; odd columns, clock bits
@@ -275,6 +322,7 @@ def main():
         slots = len(wiring[0])
         assert len(wiring) == len(blocks[0]['mux']) and all(len(mux) == slots for mux in wiring), device
         assert len(io_pins) % len(blocks) == 0, device
+        io_pins = bond(name, io_pins, len(io_pins) // len(blocks))
         owned = [a for blk in blocks for mux in blk['mux'] for a in mux]
         owned += [r + c for blk in blocks for r in blk['rows'] for c in range(2 * len(wiring))]
         owned += [w + bit for blk in blocks for w in blk['cells'] for bit in range(14)]
@@ -289,10 +337,22 @@ def main():
         def array(values):
             return '{' + ','.join(map(str, values)) + '}'
         flat = lambda key: [a for blk in blocks for item in blk[key] for a in (item if isinstance(item, list) else [item])]
-        dies.append(f'{{"{device}","{rule}",{pins},{len(blocks)},{slots},{rows},{fuses},{str(die != "32/32").lower()},'
+
+        def runs(values):
+            """Arithmetic runs {start, count, step} that spell out values."""
+            result, i = [], 0
+            while i < len(values):
+                step = values[i + 1] - values[i] if i + 1 < len(values) else 1
+                n = 1
+                while i + n < len(values) and values[i + n] - values[i + n - 1] == step:
+                    n += 1
+                result.append(f'{{{values[i]},{n},{step}}}')
+                i += n
+            return '{' + ','.join(result) + '}'
+        dies.append(f'{{"{device}","{rule}",{pins},{len(blocks)},{slots},{rows},{fuses},{str(die not in ONE_TO_ONE).lower()},{str(die == "32/32").lower()},{str(die == "256").lower()},'
                     f'{str(pull_up).lower()},{array(io_pins)},{array(dedicated)},{array(sources)},{array(clocks)},'
-                    f'{array([s for mux in wiring for s in mux])},{array(flat("mux"))},{array(flat("rows"))},'
-                    f'{array(flat("cells"))},{array(flat("clock"))},'
+                    f'{array([s for mux in wiring for s in mux])},{runs(flat("mux"))},{runs(flat("rows"))},'
+                    f'{runs(flat("cells"))},{runs(flat("clock"))},'
                     f'{{{",".join(f"{{{chr(34)}{n}{chr(34)},{s},{r},{w}}}" for n, s, r, w in sections)}}}}},')
         frontend.append(f'{{"{device}",{{{pins},"{" ".join(supply)}"}}}},')
     (ROOT / 'src/device_lattice_tables.inc').write_text('\n'.join(layouts) + '\n')

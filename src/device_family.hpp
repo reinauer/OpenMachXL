@@ -44,10 +44,13 @@ struct MachDeviceLayout
     // Electrical fuse count of MACHXL's per-macrocell form (MACH446 only),
     // written under --compatibility and accepted when reading.
     unsigned legacy_electrical_count = 0;
-    // Lattice dies without an input register have no zero-hold-time bit,
-    // and list the slew bits of a block from I/O cell 0 up.
+    // Lattice dies without an input register have no zero-hold-time bit.
+    // The 32/32 die lists the slew bits of a block from I/O cell 0 up.
     bool zero_hold_bit  = true;
     bool slew_ascending = false;
+    // On a 16-I/O block, I/O cell k takes macrocells k to k + 7 of its
+    // half of the block, or, when the switch wraps, of the whole block.
+    bool output_switch_wraps = false;
     // Explicit fuse addresses, for dies whose rows hold several fields:
     // select fuse of each mux input [block][mux][slot], column 0 of each
     // product row [block][row], first bit of each macrocell word

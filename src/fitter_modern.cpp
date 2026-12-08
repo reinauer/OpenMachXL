@@ -1196,11 +1196,15 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
                     modes[b * d.cells + 2 * local + 1] |= (input_clock & 1) << 13;
                 }
             }
+            // The odd macrocell's field is 7, or 0 past the number of bonded
+            // I/O cells of the block, whichever die I/O cells are bonded.
+            const auto bonded = unsigned(std::count_if(d.io_pins.begin() + b * ios, d.io_pins.begin() + (b + 1) * ios,
+                                                       [](unsigned pin) { return pin != 0; }));
             for (unsigned io = 0; io < ios; ++io) {
                 const auto selection = placement.output_muxes[b * ios + io];
                 if (selection >= 0)
                     modes[b * d.cells + (mach355 ? io : 2 * io)] |= unsigned(selection) << 10;
-                if (!mach355)
+                if (!mach355 && io < bonded)
                     modes[b * d.cells + 2 * io + 1] |= 7u << 10;
             }
         }
@@ -1364,6 +1368,11 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
             key.type      = input_register ? 8 : outputs.count(name) ? (feedback ? 3 : 5) : clocks.count(name) ? 9 : 1;
             key.serial    = std::int16_t(feedback_ids.count(name) ? feedback_ids.at(name) : ids.at(name));
             key.fixed_pin = pin->node ? -1 : std::int16_t(pin->number - 1);
+            if (d.explicit_addresses() && !pin->node && !feedback_ids.count(name)) {
+                const auto io = std::find(d.io_pins.begin(), d.io_pins.end(), pin->number);
+                if (io != d.io_pins.end() && pin->number)
+                    key.serial = std::int16_t(io - d.io_pins.begin());
+            }
             const auto original_declaration =
                 std::find_if(original.pins.begin(), original.pins.end(), [&](const auto& p) { return p.name == name; });
             key.fixed_node = pin->node && original_declaration != original.pins.end() && original_declaration->number
