@@ -5006,6 +5006,21 @@
     "../corpus/UDCNT/UDCNT.PLA": "590336da86c1da1f3e6aec49fb885aff68332eee1816200091b406f0236a116d",
     "../corpus/UDCNT/UDCNT.JED": "c9a8b655d3d140fbeeb969602bdc1d9e6df0a0da32933d862d39660419755743"
    }
+  },
+  {
+   "name": "k110 +r +s x=524288",
+   "pla": "k110.pla",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288"
+   ],
+   "jedec": "k110.o1.jed",
+   "sha256": {
+    "k110.pla": "1a4d276033e422fc3ebb6475b76f16c6a912ee9d643126f9c5b065bfd9d2f9be",
+    "k110.pld": "94a14100973eac91142195bf95f170162f9f3f1283aeb7f41febc54318c260f5",
+    "k110.o1.jed": "f8bd33872004a0341927f2a84e3c085f50f5fa164e0e95f8123e4cf6033bf6de"
+   }
   }
  ],
  "known_differences": [
@@ -5047,15 +5062,6 @@
   {
    "pla": "r14650.pla",
    "options": [],
-   "reason": "native placement differs from DOS MACHFITR"
-  },
-  {
-   "pla": "k110.pla",
-   "options": [
-    "+r",
-    "+s",
-    "x=524288"
-   ],
    "reason": "native placement differs from DOS MACHFITR"
   }
  ]
