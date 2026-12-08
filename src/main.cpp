@@ -140,7 +140,7 @@ std::filesystem::path find_sibling_file(const std::string& source, const std::st
 int run_machfitr(const std::vector<std::string>& args)
 {
     const std::string usage =
-        "Usage: machfitr input.pla [+r] [+s] [+sh] [+e] [+g|-g] [-t] [j=N] [l=N] [x=N] "
+        "Usage: machfitr input.pla [+r] [+s] [+sh] [+pu] [+e] [+g|-g] [-t] [j=N] [l=N] [x=N] "
         "[-log file] [+p file]\n";
     if (args.empty() || args[0].empty() || args[0][0] == '-' || args[0][0] == '+') {
         std::cerr << usage;
@@ -309,6 +309,7 @@ machxl::FitterOptions fitter_options(const machxl::CompilerSettings& settings, c
     fitting.preplacement_policy            = settings.get("M3XX_PREPLACE");
     fitting.ground_implicit_controls       = !settings.yes_no("M3XX_SET_RST");
     fitting.zero_hold_time                 = settings.yes_no("ZERO_HOLD_TM");
+    fitting.pull_up                        = settings.values().count("PULL_UP") && settings.yes_no("PULL_UP");
     fitting.product_term_clocks            = settings.yes_no("PTERM_CLK");
     fitting.reduce_global_clocks           = settings.yes_no("SIZE_REDUCE") ? settings.integer("SIZE_REDUCE_N") : 0;
     return fitting;

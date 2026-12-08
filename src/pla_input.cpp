@@ -297,6 +297,8 @@ MachfitrOptions parse_machfitr_options(const std::vector<std::string>& args)
             f.balanced_partition = true;
         else if (arg == "+SH" || arg == "-SH")
             f.zero_hold_time = arg == "-SH";  // +sh (the default): nonzero input register hold time
+        else if (arg == "+PU" || arg == "-PU")
+            f.pull_up = arg == "+PU";  // Not a MACHFITR option: pull-up instead of bus hold
         else if (arg == "+E")
             f.ground_implicit_controls = true;
         else if (arg == "+G" || arg == "-G")

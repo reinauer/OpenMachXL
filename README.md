@@ -251,13 +251,19 @@ MACH446 and the Lattice packages write the electrical fuses in the form the
 data sheets and programmers describe: the zero-hold-time bit, then for each
 block, from the last to the first, a low-power bit and a slow-slew bit for
 each I/O cell, and on MACH 4A parts a final pull-up bit. The fitter sets
-these the way the Lattice fitter does by default:
+them as the Lattice fitter does:
 
 - A block is at low power when it has no macrocell and no I/O cell in use,
   or when every macrocell in use is in `LOW_POWER_LIST`.
-- An I/O cell whose output can be enabled has a slow slew rate; other I/O
-  cells keep the fast setting.
-- The pull-up bit is clear, which selects bus hold on the inputs.
+- An I/O cell whose output can be enabled has a slow slew rate, unless its
+  output is in `FAST_SLEW_LIST`; other I/O cells keep the fast setting.
+- The pull-up bit selects bus hold on the I/O pins, the default, or pull-up
+  resistors: MXL setting `PULL_UP=Y`, or `machfitr` option `+pu`.
+
+Declare the lists as groups: `GROUP FAST_SLEW_LIST q0 q1` in a MachXL
+source, or a group of that name in a design that `machfitr` reads. A fitter
+PLA carries it as `#AMD GROUP 3 FAST_SLEW_LIST q0 q1`. Both settings warn on
+devices that lack the fuses.
 
 The 32/32 die has no zero-hold-time bit and lists the slew bits of a block
 from I/O cell 0 up.
@@ -303,6 +309,7 @@ minimization.
 | `+g` / `-g` | Dedicated clock pins are not / are routable as product-term clocks. |
 | `-t` | Input pairing off for MACH2xx and MACH4xx. |
 | `-sh` | Zero hold time for input registers; `+sh`, the default, selects nonzero hold time. |
+| `+pu` / `-pu` | Pull-up resistors / bus hold (the default) on MACH 4A I/O pins. Not a MACHFITR option. |
 | `j=N` | Reduce the number of unforced global clocks by 1 or 2. |
 | `l=N` | Run-time limit in 15-minute units; 0 means no limit. |
 | `+p FILE` | Use the placement in a `.plc` file. |
