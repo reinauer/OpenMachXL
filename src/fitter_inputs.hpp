@@ -30,6 +30,10 @@ struct InputPinProblem
     // Retained candidate cursors owned by the enclosing output placer.
     // Consider these owners before advancing an input pin.
     std::vector<bool> external_movable;
+    // Feedback from a buried node. When the preliminary route fails, only
+    // such an owner is moved instead of the unrouted signal: an output pad
+    // record counts as fixed there.
+    std::vector<bool> node_feedback;
     std::vector<unsigned> retry_order;
     std::vector<unsigned> reverse_visit_costs;
 };
@@ -42,6 +46,7 @@ struct InputPinResult
     unsigned failed_route_sweeps = 0;  // Final routing call, not total pin trials.
     bool success                 = false;
     int outer_signal             = -1;  // Logical input index selected for retry.
+    int failed_block             = -1;  // Block whose preliminary route failed.
 };
 // A zero limit follows the finite retained lists until exhaustion; the
 // shared fitting deadline can still stop the search.

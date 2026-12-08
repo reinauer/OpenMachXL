@@ -1360,6 +1360,9 @@ void FamilyCandidate::build_input_problem()
         input_problem.block_signals.push_back(std::move(inputs));
     }
     input_problem.external_movable.assign(p.inputs.size(), false);
+    input_problem.node_feedback.assign(p.inputs.size(), false);
+    for (unsigned input = 0; input < p.inputs.size(); ++input)
+        input_problem.node_feedback[input] = input_problem.feedback[input] && pins.at(p.inputs[input])->node;
     for (unsigned input = 0; input < p.inputs.size(); ++input) {
         const auto& name = p.inputs[input];
         const auto owner = output_aliases.count(name) ? output_aliases.at(name) : name;
@@ -1608,10 +1611,11 @@ int FamilyCandidate::failed_route_target() const
         target           = int(s.placement_signals.at(output_aliases.count(name) ? output_aliases.at(name) : name));
     } else {
         // Without a movable blocker, retry the latest output of the
-        // first failed block that has another candidate (10e0:a07e
+        // block whose preliminary route failed, else of the first failed
+        // block, that has another candidate (10e0:a07e
         // scans signals of that block backwards). Other blocks keep
         // their cells.
-        int failed = -1;
+        int failed = input_route.failed_block;
         for (unsigned b = 0; b < input_route.blocks.size() && failed < 0; ++b)
             if (input_route.blocks[b].unrouted)
                 failed = int(b);

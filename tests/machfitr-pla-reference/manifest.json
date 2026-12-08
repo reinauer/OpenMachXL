@@ -1430,6 +1430,17 @@
    }
   },
   {
+   "name": "r11100",
+   "pla": "r11100.pla",
+   "options": [],
+   "jedec": "r11100.jed",
+   "sha256": {
+    "r11100.pla": "682866ae5a07609c3d5c97c915be2f35e8d40e6a72f1057da8bf12ab75f20981",
+    "r11100.pld": "ac04f05b683b73f8c69a37ad76a3e8e553fd04fe330099cc615055b20059d9a7",
+    "r11100.jed": "60a6f08b3714f37c852d6dd60525de89330b50fca6f6124d2fb13bbd72e0ffe0"
+   }
+  },
+  {
    "name": "r11101",
    "pla": "r11101.pla",
    "options": [],
@@ -5046,11 +5057,6 @@
   }
  ],
  "known_differences": [
-  {
-   "pla": "r11100.pla",
-   "options": [],
-   "reason": "native placement differs from DOS MACHFITR"
-  },
   {
    "pla": "r11102.pla",
    "options": [],
