@@ -1,0 +1,32 @@
+# Berkeley PLA format generated using LinCUPL 1.0.0
+# Created  Mon Dec  7 14:42:43 2026
+#
+#    Name        r445
+#    Partno      00
+#    Revision    01
+#    Date        12/07/26
+#    Designer    t
+#    Company     t
+#    Assembly    n
+#    Location    n
+#
+#AMD TITLE  r445
+#AMD MODULE  r445
+#AMD JEDECFILE  r445
+#AMD DEVICE  mach447a
+#AMD PIN  10 clk:0 d0:0 d1:0 d2:0 d3:0 q0:0 q1:0 q2:0 q3:0 rst:0 
+.i 6
+.o 12
+.type f
+.ilb  clk d0 d1 d2 d3 rst 
+.ob   q0.REG q0.AR q0.C q1.REG q1.AR q1.C q2.REG q2.AR q2.C q3.REG 
+      q3.AR q3.C 
+.phase 111111111111
+.p 6
+-1---- 100000000000
+-----1 010010010010
+1----- 001001001001
+--1--- 000100000000
+---1-- 000000100000
+----1- 000000000100
+.e

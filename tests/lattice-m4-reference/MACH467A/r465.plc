@@ -1,0 +1,25 @@
+|--------------------------------------------|
+|- ispLEVER Fitter Report File              -|
+|- Version (null)                       -|
+|- (c)Copyright, Lattice Semiconductor 2002 -|
+|--------------------------------------------|
+
+
+; Source file r465.pla
+; FITTER-generated Placements.
+; DEVICE   mach467a
+; DATE     Mon Dec 07 18:04:19 2026
+
+
+Pin   31  clk
+Pin   122  d0
+Pin   72  d1
+Pin   69  d2
+Pin   14  d3
+Pin   104  q0 Reg  ; S6=1  S9=1  Pair 74
+Pin   93  q1 Reg  ; S6=1  S9=1  Pair 50
+Pin   38  q2 Reg  ; S6=1  S9=1  Pair 26
+Pin   35  q3 Reg  ; S6=1  S9=1  Pair 2
+Pin   7  rst
+; Unused Pins & Nodes
+; -> None Found.

@@ -307,6 +307,8 @@ MachfitrOptions parse_machfitr_options(const std::vector<std::string>& args)
             f.automatic_input_pairing = f.automatic_legacy_input_pairing = false;
         else if (arg == "+H" || arg == "-H")
             result.help = true;
+        else if (arg == "--COMPATIBILITY")
+            result.compatibility = true;
         else if (arg == "-LOG") {
             if (++i == args.size())
                 throw LogicError("-log requires a file name");
@@ -340,12 +342,15 @@ FuseImage fit_machfitr_pla(const MachfitrPla& input, const MachfitrOptions& opti
     optimizer.external_best_polarity = options.set_reset_compatibility;
     fitting.supplied_pla             = std::make_shared<FitterPla>(input.pla);
     fitting.supplied_pla_text        = input.text;
-    const auto& device               = input.design.device;
+    auto design                      = input.design;
+    design.dos_compatibility         = options.compatibility;
+    const auto& device               = design.device;
+    const auto die                   = mach_die(device);
     const bool modern =
-        device == "MACH355" || device == "MACH435" || device == "MACH445" || device == "MACH446" || device == "MACH465";
-    auto image         = device == "MACH111" ? fit_mach111_fixed(input.design, optimizer, fitting)
-                         : modern            ? fit_mach_modern(input.design, optimizer, fitting)
-                                             : fit_mach_family_fixed(input.design, optimizer, fitting);
+        die == "MACH355" || die == "MACH435" || die == "MACH445" || die == "MACH446" || die == "MACH465";
+    auto image         = device == "MACH111" ? fit_mach111_fixed(design, optimizer, fitting)
+                         : modern            ? fit_mach_modern(design, optimizer, fitting)
+                                             : fit_mach_family_fixed(design, optimizer, fitting);
     image.device_label = input.device_label;
     apply_signature(image, input.design.signature);
     return image;

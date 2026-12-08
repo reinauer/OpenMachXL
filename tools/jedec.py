@@ -158,8 +158,37 @@ def read(path: Path | str) -> Jedec:
     return parse(Path(path).read_bytes())
 
 
-def compare(left: Jedec, right: Jedec) -> dict:
-    """Compare represented fuses and uninterpreted auxiliary records."""
+def mach446_lattice_electrical(image: Jedec) -> bytes:
+    """MACHXL's 129 MACH446 electrical fuses in the Lattice 73-bit form.
+
+    MACHXL writes zero hold time and one power bit per macrocell, block H
+    and macrocell 15 first. The Lattice form keeps zero hold time, then for
+    each block from H down to A a power bit, set when every macrocell of
+    the block is at low power, and the slow-slew bits of I/O cells 7..0,
+    set for each I/O cell whose output-enable product term can be true.
+    """
+    # 54096 fuses with 129 electrical fuses occur only on MACH446; MACHFITR
+    # headers may spell the device in lower case, which reads as no device.
+    if image.device not in ("MACH446", None) or len(image.electrical_fuses) != 129 or len(image.fuses) != 54096:
+        return image.electrical_fuses
+    e = image.electrical_fuses
+    low_power = [e[1 + 127 - cell] for cell in range(128)]
+    result = [e[0]]
+    for block in range(7, -1, -1):
+        result.append(int(all(low_power[block * 16:block * 16 + 16])))
+        for io in range(7, -1, -1):
+            row = 6762 * block + 594 + 11 * io * 66
+            false = any(image.fuses[row + 2 * mux] == 0 and image.fuses[row + 2 * mux + 1] == 0 for mux in range(33))
+            result.append(int(not false))
+    return bytes(result)
+
+
+def compare(left: Jedec, right: Jedec, *, mach446_lattice: bool = False) -> dict:
+    """Compare represented fuses and uninterpreted auxiliary records.
+
+    With mach446_lattice, MACH446 electrical fuses in MACHXL's
+    per-macrocell form are compared in the Lattice form they convert to.
+    """
     mismatch_count = 0
     first_mismatches = []
     for index, (a, b) in enumerate(zip(left.fuses, right.fuses)):
@@ -171,7 +200,10 @@ def compare(left: Jedec, right: Jedec) -> dict:
     extra_start = min(len(left.fuses), len(right.fuses))
     first_mismatches.extend(range(extra_start, extra_start + min(size_difference, 32 - len(first_mismatches))))
     fuse_equal = not mismatch_count and not size_difference
-    electrical_equal = left.electrical_fuses == right.electrical_fuses
+    left_electrical, right_electrical = left.electrical_fuses, right.electrical_fuses
+    if mach446_lattice:
+        left_electrical, right_electrical = mach446_lattice_electrical(left), mach446_lattice_electrical(right)
+    electrical_equal = left_electrical == right_electrical
     device_equal = left.device == right.device
     auxiliary_equal = left.auxiliary_records == right.auxiliary_records
     return {
@@ -198,9 +230,11 @@ def main(argv=None) -> int:
     parser.add_argument("right", type=Path)
     parser.add_argument("--json", action="store_true", help="emit machine-readable result")
     parser.add_argument("--exact", action="store_true", help="also require identical file bytes")
+    parser.add_argument("--mach446-lattice", action="store_true",
+                        help="compare MACHXL MACH446 power fuses in the Lattice form they convert to")
     args = parser.parse_args(argv)
     try:
-        result = compare(read(args.left), read(args.right))
+        result = compare(read(args.left), read(args.right), mach446_lattice=args.mach446_lattice)
     except (OSError, JedecError) as exc:
         print(f"jedec: {exc}", file=sys.stderr)
         return 2

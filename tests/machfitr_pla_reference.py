@@ -40,7 +40,9 @@ with tempfile.TemporaryDirectory() as directory:
             if result.returncode or not output.exists():
                 failures.append(f'{label}: native fitting failed: {result.stderr.decode(errors="replace").strip()}')
                 continue
-            comparison = compare(read(corpus / case['jedec']), read(output))
+            # MACH446 writes the Lattice electrical form unless --compatibility.
+            comparison = compare(read(corpus / case['jedec']), read(output),
+                                 mach446_lattice='--compatibility' not in options)
             if not comparison['equal']:
                 failures.append(f'{label}: differs from DOS: {comparison}')
                 continue

@@ -20,6 +20,6 @@ for case in json.loads((fixtures/'manifest.json').read_text())['cases']:
  corrected=subprocess.run(command,capture_output=True,timeout=30)
  assert not corrected.returncode,(name,corrected.stderr)
  expected=jedec.parse((fixtures/(name+'.CORRECTED.JED')).read_bytes())
- comparison=jedec.compare(jedec.parse(corrected.stdout),expected)
+ comparison=jedec.compare(jedec.parse(corrected.stdout),expected,mach446_lattice=True)
  assert comparison['equal'],(name,comparison)
  print(f'{name}: compatibility rejection and corrected reference map match')

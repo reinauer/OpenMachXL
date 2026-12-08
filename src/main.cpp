@@ -1,12 +1,13 @@
+#include "device_family.hpp"
 #include "fitter.hpp"
-#include "machxl_version.hpp"
-#include "logic.hpp"
 #include "fitter_family.hpp"
 #include "fitter_metadata.hpp"
 #include "fitter_modern.hpp"
 #include "fitter_place_report.hpp"
 #include "fitter_reports.hpp"
 #include "frontend.hpp"
+#include "logic.hpp"
+#include "machxl_version.hpp"
 #include "pla_input.hpp"
 #include "signature.hpp"
 #include "simulation_placement.hpp"
@@ -20,9 +21,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
-#include <map>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <sstream>
 
 namespace {
@@ -301,8 +302,9 @@ int main(int argc, char** argv)
         for (const auto& diagnostic : source_design.diagnostics)
             std::cerr << source_path << ": warning: " << diagnostic << '\n';
         auto design       = machxl::transform_synthesis(source_design, options);
-        const bool modern = design.device == "MACH355" || design.device == "MACH435" || design.device == "MACH445" ||
-                            design.device == "MACH446" || design.device == "MACH465";
+        const auto die    = machxl::mach_die(design.device);
+        const bool modern =
+            die == "MACH355" || die == "MACH435" || die == "MACH445" || die == "MACH446" || die == "MACH465";
         // Build the complete result before writing anything on a failed compilation.
         std::string output, history_report, trace_report;
         if (mode == Output::Pla)

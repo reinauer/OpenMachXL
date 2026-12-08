@@ -50,6 +50,18 @@ int main(int argc,char**argv) {
             for(unsigned c=0;c<d.cells;++c)for(unsigned bit=0;bit<d.macrocell_width(c);++bit)mark(d.macrocell_address(b,c)+bit);
         }
         check(std::all_of(visits.begin(),visits.end(),[](auto n){return n==1;}),"physical map has overlaps or holes");
+        if(d.die!=name) {
+            // Lattice packages of a die: no MACHXL reference exists.
+            FuseImage image;image.device=name;image.pin_count=d.pins;image.fuses.resize(d.fuse_count);
+            for(std::size_t i=0;i<image.fuses.size();++i)image.fuses[i]=((i*0x9e37u)>>(i%13))&1;
+            image.electrical.resize(d.electrical_count);
+            for(std::size_t i=0;i<image.electrical.size();++i)image.electrical[i]=i%3==1;
+            auto encoded=encode_mach_device(d,decode_mach_device(image));
+            check(encoded.fuses==image.fuses&&encoded.electrical==image.electrical,"package physical bits did not round trip");
+            check(encoded.user_code.size()==32,"Lattice package without user signature");
+            std::cout<<name<<" "<<d.fuse_count<<" main / "<<d.electrical_count<<" electrical bits (package of "<<d.die<<")\n";
+            continue;
+        }
         auto original=read_reference(std::string(argv[1])+"/M"+name.substr(4)+".JED");
         auto decoded=decode_mach_device(original);
         auto encoded=encode_mach_device(d,decoded,"FAMILY");
@@ -71,8 +83,39 @@ int main(int argc,char**argv) {
         for(std::size_t i=0;i<original.electrical.size();++i)original.electrical[i]=i%3==1;
         encoded=encode_mach_device(d,decode_mach_device(original));
         check(encoded.fuses==original.fuses&&encoded.electrical==original.electrical,"arbitrary physical bits did not round trip");
+        if(d.legacy_electrical_count) {
+            original.electrical.assign(d.electrical_count,0);
+            for(std::size_t i=0;i<original.electrical.size();++i)original.electrical[i]=i%5==2;
+            encoded=encode_mach_device(d,decode_mach_device(original));
+            check(encoded.electrical==original.electrical,"Lattice electrical bits did not round trip");
+        }
         std::cout<<name<<" "<<d.fuse_count<<" main / "<<d.electrical_count<<" electrical bits\n";
     }
+    // Lattice electrical fuses: zero hold time, then each block from the
+    // last, its power bit and the slew bits of I/O cells 7..0; MACH 4A
+    // parts end with the pull-up bit.
+    check(mach_device_layout("MACH446").electrical_count==73&&mach_device_layout("MACH446").legacy_electrical_count==129,
+          "MACH446 electrical forms");
+    check(mach_device_layout("MACH436").electrical_count==73&&mach_device_layout("MACH447A").electrical_count==74&&
+          mach_device_layout("MACH466").electrical_count==145&&mach_device_layout("MACH470A").electrical_count==146,
+          "Lattice electrical counts");
+    {
+        const auto& d=mach_device_layout("MACH447A");
+        auto p=empty_mach_device(d);
+        p.global_configuration[0]=1;p.block_low_power[0]=1;p.slow_slew[0]=1;p.slow_slew[7*8+7]=1;p.pull_up=1;
+        auto e=encode_mach_device(d,p).electrical;
+        std::vector<std::uint8_t> expected(74);
+        expected[0]=1;expected[1+9*7]=1;expected[1+9*7+8]=1;expected[2]=1;expected[73]=1;
+        check(e==expected,"Lattice electrical positions");
+        p.legacy_electrical=true;
+        bool rejected=false;
+        try{encode_mach_device(d,p);}catch(const std::invalid_argument&){rejected=true;}
+        check(rejected,"per-macrocell power form outside MACH446");
+    }
+    check(mach_device_layout("MACH466").clock_pins==mach_device_layout("MACH465").clock_pins&&
+          mach_device_layout("MACH467").clock_pins==std::vector<unsigned>({31,227,226,30}),"package clock order");
+    check(mach_package("MACH466A")=="MACH465"&&mach_package("MACH436")=="MACH435"&&mach_package("MACH447")=="MACH447",
+          "package identity");
     const auto& a=mach_device_layout("MACH110");
     check(a.mux_addresses(0,8)==std::vector<std::size_t>({6438,6439}),"MACH110 mux8 shuffle");
     check(a.mux_addresses(0,18)==std::vector<std::size_t>({6432,6433,6434}),"MACH110 mux18 shuffle");

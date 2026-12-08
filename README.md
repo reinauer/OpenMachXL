@@ -19,6 +19,24 @@ files, with logic minimization, placement, routing, and simulation.
 | MACH4 | MACH445, MACH446 | 100 |
 | MACH4 | MACH465 | 208 |
 
+The Lattice MACH 4 and MACH 4A parts that share these dies are supported
+under the names below. An `A` suffix selects the MACH 4A part, which adds a
+pull-up bit.
+
+| Lattice part | Package | Device | Die |
+| --- | --- | --- | --- |
+| M4-128N/64 | 84 PLCC | MACH436 | MACH435 |
+| M4-128/64, M4A-128/64 | 100 PQFP | MACH446, MACH446A | MACH446 |
+| M4-128/64, M4A-128/64 | 100 TQFP | MACH447, MACH447A | MACH446 |
+| M4A3-128/64 | 100 caBGA | MACH448A; MACH448 without the pull-up bit | MACH446 |
+| M4-256/128, M4A-256/128 | 208 PQFP | MACH466, MACH466A | MACH465 |
+| M4-256/128, M4A-256/128 | 256 BGA | MACH467, MACH467A | MACH465 |
+| M4A3-256/128 | 256 fpBGA | MACH470A; MACH470 without the pull-up bit | MACH465 |
+
+Pins of the array packages are numbered by ball index, as in the Lattice
+device data. On the 256-ball BGA, inputs 393 and 394 follow the data sheet
+(ball D10 is pin 132, C10 is pin 131); earlier device data exchanged them.
+
 Select the device in the source file, for example `CHIP example MACH111`.
 Use the device names shown above, without package or speed-grade suffixes.
 Pin assignments must use the compiler's device pin numbering; package variants
@@ -155,7 +173,7 @@ machxl --compatibility --emit-jedec design.pds \
 ```
 
 This option affects language interpretation, optimization, project settings,
-and simulation. It also enables known legacy bugs that can change the design's
+and simulation, and writes MACH446's original power fuses. It also enables known legacy bugs that can change the design's
 logic. Leave it off for new designs to use corrected behavior. When rebuilding
 a legacy project, use its complete `.mxl` file as well as its source.
 
@@ -176,6 +194,25 @@ a programming file:
   output enables, and shared reset/preset terms according to the device.
 - **Device configuration:** generates fuse maps and checksums, including
   low-power configuration and user signatures on devices that support them.
+
+### Electrical fuses of MACH 4 devices
+
+MACH446 and the Lattice packages write the electrical fuses in the form the
+data sheets and programmers describe: the zero-hold-time bit, then for each
+block, from the last to the first, a low-power bit and a slow-slew bit for
+each I/O cell, and on MACH 4A parts a final pull-up bit. The fitter sets
+these the way the Lattice fitter does by default:
+
+- A block is at low power when it has no macrocell in use, or when every
+  macrocell in use is in `LOW_POWER_LIST`.
+- An I/O cell whose output can be enabled has a slow slew rate; other I/O
+  cells keep the fast setting.
+- The pull-up bit is clear, which selects bus hold on the inputs.
+
+MachXL 2.1 wrote 129 electrical fuses for MACH446, one power bit per
+macrocell, which does not match the device; OpenMACHXL writes that form only
+with `--compatibility`. MACH435, MACH445 and MACH465 keep their original
+fuses.
 
 Source declarations such as `LOW_POWER_LIST` and `MACH_SEG_A` constrain power
 usage and block placement. MXL settings such as `BALANCED_PAR`, `SPREAD_PL`,
@@ -217,6 +254,7 @@ minimization.
 | `l=N` | Run-time limit in 15-minute units; 0 means no limit. |
 | `+p FILE` | Use the placement in a `.plc` file. |
 | `-log FILE` | Accepted for compatibility; no log is written. |
+| `--compatibility` | Write MACH446's 129 power fuses as MACHFITR does. |
 
 Without options, partitioning is unbalanced, placement is not spread and no
 iteration takes place, as in MACHFITR; MachXL projects normally select
@@ -283,7 +321,7 @@ List the configured tests with:
 ctest --test-dir build -N
 ```
 
-There are currently 69 tests. If only 20 appear, CMake did not find Python;
+There are currently 70 tests. If only 20 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 

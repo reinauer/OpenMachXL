@@ -1,11 +1,14 @@
 #include "signature.hpp"
+#include "device_family.hpp"
 #include <cctype>
 
 namespace machxl {
 void apply_signature(FuseImage& image, const std::string& signature)
 {
-    if (image.device != "MACH355" && image.device != "MACH445" && image.device != "MACH446" &&
-        image.device != "MACH465") {
+    // MACH 3/4 devices with a JTAG port, and every Lattice package, carry a
+    // 32-bit user signature.
+    const auto die = mach_die(image.device);
+    if (die == image.device && die != "MACH355" && die != "MACH445" && die != "MACH446" && die != "MACH465") {
         image.user_code.clear();
         return;
     }

@@ -301,11 +301,12 @@ std::string render_fitter_place_report(const FuseImage& image, const FitterRepor
         const auto& s = item.second;
         int b         = s.p ? s.p->block : s.n->block;
         int number    = s.p ? int(s.p->number) : s.n->input_register ? s.n->pin : s.n->number;
-        out += format_fields("%3u|%-14s|%c|%s|%4d|=>", ++serial, s.name.c_str(), b < 0 ? '+' : char('A' + b),
-                             s.p ? (image.device == "MACH465" && !s.p->clock_blocks.empty() ? "CLK" : pin_type(s.p))
-                             : s.n->input_register ? "Rin"
-                                                   : "NOD",
-                             number);
+        out += format_fields(
+            "%3u|%-14s|%c|%s|%4d|=>", ++serial, s.name.c_str(), b < 0 ? '+' : char('A' + b),
+            s.p ? (mach_die(image.device) == "MACH465" && !s.p->clock_blocks.empty() ? "CLK" : pin_type(s.p))
+            : s.n->input_register ? "Rin"
+                                  : "NOD",
+            number);
         if ((s.n && !s.n->input_register) || number <= 0)
             out.replace(out.size() - 7, 4, number <= 0 && s.p ? "  ? " : " N/A");
         const auto& fanouts = s.p ? s.p->fanout_blocks : s.n->fanout_blocks;
@@ -351,7 +352,7 @@ std::string render_fitter_place_report(const FuseImage& image, const FitterRepor
             loc     = format_fields("%c%02u", 'A' + io / ios, io % ios);
             kind    = " I_O";
         } else if (std::find(d.clock_pins.begin(), d.clock_pins.end(), p) != d.clock_pins.end())
-            kind = image.device == "MACH465" ? " CLK" : "CkIn";
+            kind = mach_die(image.device) == "MACH465" ? " CLK" : "CkIn";
         else if (std::find(d.dedicated_pins.begin(), d.dedicated_pins.end(), p) != d.dedicated_pins.end())
             kind = " Inp";
         else
