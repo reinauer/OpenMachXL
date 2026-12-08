@@ -443,15 +443,16 @@ int mach5_steering_target(unsigned cluster, unsigned value)
     return -1;
 }
 
-unsigned mach5_power_code(Mach5Family family, Mach5Power power)
+unsigned mach5_power_code(const Mach5DeviceLayout& layout, Mach5Family family, Mach5Power power)
 {
+    const bool exchanged = family == Mach5Family::M5 && layout.segments < 5;
     switch (power) {
     case Mach5Power::Low:
         return 0;
     case Mach5Power::MediumLow:
-        return family == Mach5Family::M5 ? 2 : 1;
+        return exchanged ? 2 : 1;
     case Mach5Power::MediumHigh:
-        return family == Mach5Family::M5 ? 1 : 2;
+        return exchanged ? 1 : 2;
     case Mach5Power::High:
         return 3;
     }
@@ -572,7 +573,7 @@ FuseImage encode_mach5(const Mach5DeviceLayout& layout, Mach5Family family, cons
         }
         FuseWriter writer{fuses, layout.block_word_address(b)};
         block_word(writer, block.word);
-        const unsigned power = mach5_power_code(family, block.power);
+        const unsigned power = mach5_power_code(layout, family, block.power);
         for (unsigned bit = 0; bit < 2; ++bit)
             image.electrical[layout.power_address(b, bit)] = power >> bit & 1;
     }
@@ -636,7 +637,7 @@ Mach5Physical decode_mach5(const Mach5DeviceLayout& layout, Mach5Family family, 
         const unsigned power =
             image.electrical[layout.power_address(b, 0)] | image.electrical[layout.power_address(b, 1)] << 1;
         for (auto level : {Mach5Power::Low, Mach5Power::MediumLow, Mach5Power::MediumHigh, Mach5Power::High})
-            if (mach5_power_code(family, level) == power)
+            if (mach5_power_code(layout, family, level) == power)
                 block.power = level;
     }
     for (unsigned clock = 0; clock < 4; ++clock)

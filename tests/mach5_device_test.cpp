@@ -117,7 +117,7 @@ static std::vector<std::size_t> electrical_ones(const std::string& device, Mach5
     const auto& d = mach5_device_layout(device);
     std::vector<std::size_t> ones;
     for (unsigned bit = 0; bit < 2; ++bit)
-        if (mach5_power_code(family, power) >> bit & 1)
+        if (mach5_power_code(d, family, power) >> bit & 1)
             ones.push_back(d.power_address(block, bit));
     for (auto cell : fast)
         ones.push_back(d.slew_address(block, cell));
@@ -396,15 +396,27 @@ int main()
         CHECK(m128.slew_address(7, 15) == 2 && m128.slew_address(7, 0) == 17);
         CHECK(m128.power_address(0, 0) == 126 && m128.turbo_address() == 144 && m128.pull_up_address() == 145);
     }
-    CHECK(mach5_power_code(Mach5Family::M5, Mach5Power::High) == 3);
-    CHECK(mach5_power_code(Mach5Family::M5, Mach5Power::MediumHigh) == 1);
-    CHECK(mach5_power_code(Mach5Family::M5, Mach5Power::MediumLow) == 2);
-    CHECK(mach5_power_code(Mach5Family::M5, Mach5Power::Low) == 0);
-    for (auto family : {Mach5Family::M5A, Mach5Family::M5LV}) {
-        CHECK(mach5_power_code(family, Mach5Power::High) == 3);
-        CHECK(mach5_power_code(family, Mach5Power::MediumHigh) == 2);
-        CHECK(mach5_power_code(family, Mach5Power::MediumLow) == 1);
-        CHECK(mach5_power_code(family, Mach5Power::Low) == 0);
+    // Power codes. M5 parts exchange the two middle codes on the dies with
+    // fewer than five segments: the die of 256 macrocells is the last that
+    // does, the die of 320 the first that does not.
+    CHECK(device_layout("MACH256208").segments == 4 && device_layout("MACH320208").segments == 5);
+    for (const char* device : {"MACH128100", "MACH192160", "MACH256208"}) {
+        const auto& d = device_layout(device);
+        CHECK(mach5_power_code(d, Mach5Family::M5, Mach5Power::High) == 3);
+        CHECK(mach5_power_code(d, Mach5Family::M5, Mach5Power::MediumHigh) == 1);
+        CHECK(mach5_power_code(d, Mach5Family::M5, Mach5Power::MediumLow) == 2);
+        CHECK(mach5_power_code(d, Mach5Family::M5, Mach5Power::Low) == 0);
+    }
+    for (const char* device : {"MACH128100", "MACH256208", "MACH320208", "MACH384208", "MACH512352"}) {
+        const auto& d = device_layout(device);
+        for (auto family : {Mach5Family::M5, Mach5Family::M5A, Mach5Family::M5LV}) {
+            if (family == Mach5Family::M5 && d.segments < 5)
+                continue;
+            CHECK(mach5_power_code(d, family, Mach5Power::High) == 3);
+            CHECK(mach5_power_code(d, family, Mach5Power::MediumHigh) == 2);
+            CHECK(mach5_power_code(d, family, Mach5Power::MediumLow) == 1);
+            CHECK(mach5_power_code(d, family, Mach5Power::Low) == 0);
+        }
     }
     // E fields in JEDEC files of DesignDirect's fitter, by the positions of
     // their ones. Each design uses one block, 1A unless noted; its outputs
@@ -439,6 +451,17 @@ int main()
     // M5-512/256-7AC: block 1D.
     CHECK(electrical_ones("MACH512352", Mach5Family::M5, 7, Mach5Power::High, {2, 3, 7, 11}, true) ==
           Ones({432, 433, 438, 442, 446, 447, 576}));
+    // The M5 dies of five and more segments at the middle levels:
+    // M5-320/160-7HC, medium high and medium low; M5-384/160-10HC, medium
+    // high; M5-512/256-7AC, medium low.
+    CHECK(electrical_ones("MACH320208", Mach5Family::M5, 4, Mach5Power::MediumHigh, {1, 3, 5, 9, 11}, true) ==
+          Ones({271, 276, 278, 282, 284, 286, 360}));
+    CHECK(electrical_ones("MACH320208", Mach5Family::M5, 4, Mach5Power::MediumLow, {1, 3, 5, 9, 11}, true) ==
+          Ones({270, 276, 278, 282, 284, 286, 360}));
+    CHECK(electrical_ones("MACH384208", Mach5Family::M5, 4, Mach5Power::MediumHigh, {2, 4, 8, 11, 12}, true) ==
+          Ones({343, 347, 348, 351, 355, 357, 432}));
+    CHECK(electrical_ones("MACH512352", Mach5Family::M5, 4, Mach5Power::MediumLow, {1, 3, 5, 9, 11}, true) ==
+          Ones({486, 492, 494, 498, 500, 502, 576}));
 
     // Pins of DesignDirect fits: the NOTE PINS entries of their JEDEC files
     // with the block and macrocell of the fitter's placement, and the pin
