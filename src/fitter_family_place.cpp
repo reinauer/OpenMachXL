@@ -1190,8 +1190,13 @@ std::vector<Block> partition(const MachDeviceLayout& d, Clusters clusters, const
 {
     FamilyPartition search(d, std::move(clusters), capacity, balanced, iteration, observer);
     search.run();
-    search.improve_fanin();
-    search.exchange_pairs();
+    // The Lattice fitter runs the move and exchange passes three times;
+    // MACHFITR runs them once.
+    const unsigned rounds = d.device != d.die ? 3 : 1;
+    for (unsigned round = 0; round < rounds; ++round) {
+        search.improve_fanin();
+        search.exchange_pairs();
+    }
     if (observer)
         observer(search.observe({}));
     search.publish(controls, final_order, product_clocks, oe_order, implicit_controls, used_product_groups);

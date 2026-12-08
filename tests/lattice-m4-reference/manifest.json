@@ -1,5 +1,5 @@
 {
- "description": "ispLEVER Classic 2.1 Machfitr results for the Lattice MACH 4 and 4A devices, fitted with its default options (MACHFITR +r +s x=524288 +c +g). Each .plc is the placement ispLEVER wrote, with node numbers converted to MACHFITR numbering (ispLEVER node QP+1+cell is cell+2, also in the Pair comments). The native fitter must write the same main and electrical fuses when given that placement. ispLEVER writes no placement for MACH46464A: its PLAs name the pins ispLEVER chose, and ispLEVER fits them to the same JEDEC files.",
+ "description": "ispLEVER Classic 2.1 Machfitr results for the Lattice MACH 4 and 4A devices, fitted with its default options (MACHFITR +r +s x=524288 +c +g). Each .plc is the placement ispLEVER wrote, with node numbers converted to MACHFITR numbering (ispLEVER node QP+1+cell is cell+2, also in the Pair comments). The native fitter must write the same main and electrical fuses when given that placement. ispLEVER writes no placement for MACH46464A: its PLAs name the pins ispLEVER chose, and ispLEVER fits them to the same JEDEC files. Other cases without a .plc fit the unpinned PLA that ispLEVER fitted: the native fitter must choose ispLEVER's placement itself.",
  "cases": [
   {
    "device": "MACH4192",
@@ -31,6 +31,21 @@
     "MACH4192/o465.pla": "4bb8e57021e670c41ac1b817b27e0ca296808f02925dbaf1c281699416f44aa6",
     "MACH4192/o465.plc": "b47abd7c494a7b0dd0ff745222a54f25e3b80dba029aaedfdbd168d4f5db3f46",
     "MACH4192/o465.jed": "b47bddbbf45fc65b03dac2390ebbaf294a19c8955703402e70b46ce53830cc6f"
+   }
+  },
+  {
+   "device": "MACH4192",
+   "name": "r14650",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4192/r14650.pla": "4f2ad6379783d55498f37e56c012d2f06d512245576b4b7e51e4e99fd7f1714d",
+    "MACH4192/r14650.jed": "d18ddad7c226da517492b0fd6458ad975a005e7a7311f1dae6e53034e9a35675"
    }
   },
   {
@@ -338,6 +353,21 @@
    }
   },
   {
+   "device": "MACH432",
+   "name": "c435",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH432/c435.pla": "c19d1fc2269412ca7ac8c88cf835ce48d61d0c4ffdb7ea3cea479ba8c9fec32c",
+    "MACH432/c435.jed": "dcda53b0749eb6f183fced056932655ba82ea93d30c5b5e4b583eb782c46f593"
+   }
+  },
+  {
    "device": "MACH432A",
    "name": "k435",
    "options": [
@@ -626,6 +656,21 @@
    }
   },
   {
+   "device": "MACH436",
+   "name": "r14350",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH436/r14350.pla": "a13485cc445fb1a0c6a2e71214bc39e4ca6d227ea7d5ae5a056a1bf61f2f926f",
+    "MACH436/r14350.jed": "a194a89ecaae763bea6406b3745d74cf1667ee271d82e4b7fb6651dd8e3e5c04"
+   }
+  },
+  {
    "device": "MACH4384",
    "name": "c465",
    "options": [
@@ -655,6 +700,21 @@
     "MACH4384/k465.pla": "a51101badfffbd4b84b148d69e1be18c1470c268fffcc17ebbe55a532b9d2a97",
     "MACH4384/k465.plc": "6cabde956e5e408aacd947c52f42d6a21d968ff36cc20a5e76b39b509e23a17b",
     "MACH4384/k465.jed": "a65b928fa53f5aefe25b71dc7ed626f48f54236e24239728ef204d476139075b"
+   }
+  },
+  {
+   "device": "MACH4384",
+   "name": "r14651",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH4384/r14651.pla": "dd0a99fe46abbac6c9af94d126942f80ea050fd970e4222aa05c3e1cb5da890d",
+    "MACH4384/r14651.jed": "d7c549d44019b2432dbb6ff980c693a5be3cb63ecaef4e390a5c8383e709c662"
    }
   },
   {
@@ -1055,6 +1115,21 @@
     "MACH447/r446.pla": "c4a19f5eee5294271a2c6a9b563c2d9abbe7a0ad8551893b430a66313ec58abc",
     "MACH447/r446.plc": "1b3ef836c122b25719545715e5c0a47df994bade798b293c989c6c0c31cb00ff",
     "MACH447/r446.jed": "8abc14f99a15bc5b4ddfbcd5c96ac8fbf1bab0ec2f4a1a2e4e09109a491bf33f"
+   }
+  },
+  {
+   "device": "MACH447",
+   "name": "r14451",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH447/r14451.pla": "764175a9d49fcdc505e14f204f159f47d3756e6e630beeda2e399f8110cc25d9",
+    "MACH447/r14451.jed": "8ea4ccddca7691a3bf626497d5833619ab93a70c8062baa6b261debf97a88705"
    }
   },
   {
@@ -2001,6 +2076,21 @@
     "MACH466/r465.pla": "6a625d3a3f0ffcab5c7b83127988b4b82ccbb40fb4e48128a777091cde307e72",
     "MACH466/r465.plc": "54c307a7b5676ae3fc458caa6d0bd6c75fe40233b187ebefa80abe7c4eb38fbf",
     "MACH466/r465.jed": "4ebcf64a4bfdeea4655af3794a2dedadcd53b01792e933b5d05b28a1dfd19634"
+   }
+  },
+  {
+   "device": "MACH466",
+   "name": "r14651",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH466/r14651.pla": "3a0bd82351fda5c85d0cf78c2c80cad98b8ea319546604c50ae72c09380402b5",
+    "MACH466/r14651.jed": "b0a3c5f480fc93b4c2553272b94fea59111fad82736a6fbb556113ae16e45a17"
    }
   },
   {
