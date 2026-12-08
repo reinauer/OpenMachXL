@@ -350,10 +350,13 @@ FuseImage fit_machfitr_pla(const MachfitrPla& input, const MachfitrOptions& opti
     const auto die                   = mach_die(device);
     const bool modern =
         die == "MACH355" || die == "MACH435" || die == "MACH445" || die == "MACH446" || die == "MACH465";
-    auto image         = device == "MACH111" ? fit_mach111_fixed(design, optimizer, fitting)
-                         : modern            ? fit_mach_modern(design, optimizer, fitting)
-                                             : fit_mach_family_fixed(design, optimizer, fitting);
-    image.device_label = input.device_label;
+    auto image = device == "MACH111" ? fit_mach111_fixed(design, optimizer, fitting)
+                 : modern            ? fit_mach_modern(design, optimizer, fitting)
+                                     : fit_mach_family_fixed(design, optimizer, fitting);
+    // A logical device's fit is written for its physical die, like the
+    // original's, which names that die.
+    if (image.device == design.device)
+        image.device_label = input.device_label;
     apply_signature(image, input.design.signature);
     return image;
 }

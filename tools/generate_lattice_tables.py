@@ -79,6 +79,17 @@ DIES = {
     'MACH4518': ('512', 'MACH465', 'mach4/mach4518', False),    # M4A3-512/192, 256 BGA
     'MACH4518A': ('512', 'MACH465', 'mach4a/mach4518a', True),
 }
+# The 64/64 parts: their device files describe a logical device of four
+# blocks of 16 macrocells, each built like a 32/32 block with 13 selects per
+# CSM mux. The original fitter places a design on it and then fits the
+# 128/64 die of the same package with the pins of that placement:
+# device: (physical device, device file, MACH 4A pull-up bit).
+LOGICAL = {
+    'MACH46464': ('MACH447', 'mach4/mach46464', False),    # M4-64/64, 100 TQFP
+    'MACH46464A': ('MACH447A', 'mach4a/mach46464a', True),
+}
+
+
 # Dies whose blocks pair up around a shared CSM: die: (blocks, CSM muxes,
 # selects per mux, product rows per block, CSM column parity of each block).
 PAIRED = {
@@ -119,7 +130,7 @@ def bond(name, io_pins, ios):
 
 # Dies with one macrocell per I/O cell: no input registers, no zero-hold
 # bit. Only the 32/32 die has its slew bits from I/O cell 0 up.
-ONE_TO_ONE = {'32/32', '256'}
+ONE_TO_ONE = {'32/32', '64/64', '256'}
 WIDTH = 80          # fuses per row; columns 66-79 are the x field
 
 
@@ -206,6 +217,25 @@ def geometry(die):
                     ('Non-CSM fuses for BLOCK C', half + 9 * WIDTH, 90, WIDTH),
                     ('Non-CSM fuses for BLOCK D', half + 99 * WIDTH, 90, WIDTH)]
         return blocks, sections, 378 * WIDTH, 90
+    if die == '64/64':
+        # The logical device has no fuse map of its own: the fitter encodes
+        # only the physical die. Two 32/32 halves with 13 CSM rows each give
+        # its placement a consistent one.
+        sections = []
+        for b in range(4):
+            half = 209 * WIDTH * (b // 2)
+            rows = [half + (13 + 98 * (b % 2) + r) * WIDTH for r in range(98)]
+            blocks.append(dict(
+                mux=[[half + s * WIDTH + 2 * m + b % 2 for s in range(13)] for m in range(33)],
+                rows=rows,
+                cells=[rows[6 * c + 5] + 66 for c in range(16)],
+                clock=[half + 12 * (b % 2) * WIDTH + 66 + bit for bit in CLOCK_BITS]))
+        for h in range(2):
+            first, second = block_name(2 * h), block_name(2 * h + 1)
+            sections += [(f'Interleaved Central Switch Matrices for BLOCKS {first} and {second}', 209 * WIDTH * h, 13, WIDTH),
+                         (f'Non-CSM fuses for BLOCK {first}', (209 * h + 13) * WIDTH, 98, WIDTH),
+                         (f'Non-CSM fuses for BLOCK {second}', (209 * h + 111) * WIDTH, 98, WIDTH)]
+        return blocks, sections, 418 * WIDTH, 98
     assert die == '32/32'
     # Rows 0-5: CSMs of both blocks (A even, B odd columns; clock bits in
     # rows 0 and 5). Rows 6-103 and 104-201: product arrays, 6 rows per
@@ -226,10 +256,19 @@ def geometry(die):
 
 def muxes(text):
     """The CSM input list of each mux, in select order."""
+    lines = text[text.index('muxes followed by signals going through the mux'):].split('\n')[1:]
+    lines = lines[:next(i for i, line in enumerate(lines) if '===>' in line)]
+    if not any('"Mux [' in line for line in lines):
+        # Logical device files give each list as its length, then the inputs.
+        values = [int(value) for line in lines for value in line.split()]
+        result = []
+        while values:
+            count, values = values[0], values[1:]
+            result.append(values[:count])
+            values = values[count:]
+        return result
     result = []
-    for line in text[text.index('muxes followed by signals going through the mux'):].split('\n')[1:]:
-        if 'JEDEC offsets' in line:
-            break
+    for line in lines:
         if '"Mux [' in line:
             result.append([])
         elif result and line.strip():
@@ -310,7 +349,10 @@ def main():
             '// device, rule die, pins, blocks, mux inputs, rows, fuses, zero-hold bit, pull-up, I/O pins,',
             '// dedicated pins, their sources, clock pins, mux inputs, select fuses, row and word addresses,',
             '// clock bits, JEDEC sections']
-    for device, (die, rule, name, pull_up) in DIES.items():
+    entries = [(device, (die, rule, name, pull_up), '') for device, (die, rule, name, pull_up) in DIES.items()]
+    entries += [(device, ('64/64', 'MACH355', name, pull_up), physical)
+                for device, (physical, name, pull_up) in LOGICAL.items()]
+    for device, (die, rule, name, pull_up), physical in entries:
         path = data / f'{name}.dev'
         pins, io_pins, dedicated, sources, clocks, supply = parse(path)
         wiring = muxes(path.read_text(encoding='latin-1').replace('\r', ''))
@@ -353,7 +395,8 @@ def main():
                     f'{str(pull_up).lower()},{array(io_pins)},{array(dedicated)},{array(sources)},{array(clocks)},'
                     f'{array([s for mux in wiring for s in mux])},{runs(flat("mux"))},{runs(flat("rows"))},'
                     f'{runs(flat("cells"))},{runs(flat("clock"))},'
-                    f'{{{",".join(f"{{{chr(34)}{n}{chr(34)},{s},{r},{w}}}" for n, s, r, w in sections)}}}}},')
+                    f'{{{",".join(f"{{{chr(34)}{n}{chr(34)},{s},{r},{w}}}" for n, s, r, w in sections)}}}'
+                    + (f',"{physical}"' if physical else '') + '},')
         frontend.append(f'{{"{device}",{{{pins},"{" ".join(supply)}"}}}},')
     (ROOT / 'src/device_lattice_tables.inc').write_text('\n'.join(layouts) + '\n')
     (ROOT / 'src/device_lattice_dies.inc').write_text('\n'.join(dies) + '\n')

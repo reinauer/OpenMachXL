@@ -7,6 +7,9 @@ native fitter runs as `machfitr NAME.pla OPTION... +p NAME.plc` and must
 write the same main fuses and the same electrical fuses: zero hold time,
 block power, slew rates and, on MACH 4A parts, the pull-up bit. The device
 header is not compared; ispLEVER writes its own device names.
+
+ispLEVER writes no placement for the 64/64 parts. Their PLAs name the pins
+ispLEVER chose instead; it fits those PLAs to the same JEDEC files.
 """
 import hashlib
 import json
@@ -32,9 +35,11 @@ with tempfile.TemporaryDirectory() as directory:
                 raise AssertionError(f'{file}: fixture changed')
         work = Path(directory) / str(index)
         work.mkdir()
-        for suffix in ('pla', 'plc'):
+        placement = f"{case['device']}/{case['name']}.plc" in case['sha256']
+        for suffix in ('pla', 'plc') if placement else ('pla',):
             shutil.copyfile(corpus / case['device'] / f"{case['name']}.{suffix}", work / f"{case['name']}.{suffix}")
-        result = subprocess.run([str(fitter), f"{case['name']}.pla", *case['options'], '+p', f"{case['name']}.plc"],
+        result = subprocess.run([str(fitter), f"{case['name']}.pla", *case['options'],
+                                 *(['+p', f"{case['name']}.plc"] if placement else [])],
                                 cwd=work, capture_output=True, timeout=600)
         output = work / f"{case['name']}.jed"
         if result.returncode or not output.exists():
