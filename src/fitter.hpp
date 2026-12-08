@@ -16,6 +16,9 @@ struct FitterOptions
     bool spread_placement           = true;
     bool ground_implicit_controls   = false;
     bool zero_hold_time             = false;
+    // Lattice MACH 4A parts: pull-up resistors on the I/O pins instead of
+    // bus hold.
+    bool pull_up                    = false;
     bool product_term_clocks        = false;
     unsigned reduce_global_clocks   = 0;
     unsigned runtime_quarters       = 0;

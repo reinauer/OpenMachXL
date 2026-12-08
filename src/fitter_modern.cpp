@@ -511,6 +511,19 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
     for (const auto& alias : output_aliases)
         if (low_power.count(alias.first))
             low_power.insert(alias.second);
+    // Outputs listed in FAST_SLEW_LIST get a fast slew rate on the Lattice
+    // parts. Every other output is slow, as the Lattice fitter has it.
+    std::set<std::string> fast_slew;
+    for (const auto& group : design.groups)
+        if (group.first == "FAST_SLEW_LIST")
+            fast_slew.insert(group.second.begin(), group.second.end());
+    for (const auto& alias : output_aliases)
+        if (fast_slew.count(alias.first))
+            fast_slew.insert(alias.second);
+    if (!fast_slew.empty() && !d.lattice_electrical)
+        fitting.warn("FAST_SLEW_LIST: " + design.device + " has no slew rate control");
+    if (fitting.pull_up && !d.pull_up)
+        fitting.warn("pull-up: " + design.device + " has no pull-up option");
     for (const auto& group : design.groups)
         if (group.first.compare(0, 9, "MACH_SEG_") == 0) {
             if (group.first.size() != 10 || group.first.back() < 'A' || unsigned(group.first.back() - 'A') >= d.blocks)
@@ -1904,6 +1917,13 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
                     hw.slow_slew[b * ios + io] = std::find(row.begin(), row.end(), 0) == row.end();
                 }
             }
+            for (std::size_t i = 0; i < signals.size(); ++i)
+                if (fast_slew.count(signals[i].name) && placement.pins[i] > 0) {
+                    const auto at = std::find(d.io_pins.begin(), d.io_pins.end(), unsigned(placement.pins[i]));
+                    if (at != d.io_pins.end())
+                        hw.slow_slew[std::size_t(at - d.io_pins.begin())] = false;
+                }
+            hw.pull_up = fitting.pull_up && d.pull_up;
         }
         auto image = encode_mach_device(d, hw, design.chip);
         for (const auto& entry : outputs) {

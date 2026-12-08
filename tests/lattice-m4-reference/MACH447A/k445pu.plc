@@ -1,0 +1,30 @@
+|--------------------------------------------|
+|- ispLEVER Fitter Report File              -|
+|- Version (null)                       -|
+|- (c)Copyright, Lattice Semiconductor 2002 -|
+|--------------------------------------------|
+
+
+; Source file pullup.pla
+; FITTER-generated Placements.
+; DEVICE   mach447a
+; DATE     Mon Dec 07 21:51:59 2026
+
+
+Pin   11  clk
+Pin   86  en
+Pin   96  q0 Reg  ; S6=1  S9=1  Pair 2
+Pin   5  q1 Reg  ; S6=1  S9=1  Pair 26
+Pin   20  q2 Reg  ; S6=1  S9=1  Pair 50
+Pin   30  q3 Reg  ; S6=1  S9=1  Pair 74
+Pin   46  q4 Reg  ; S6=1  S9=1  Pair 98
+Pin   55  q5 Reg  ; S6=1  S9=1  Pair 122
+Pin   36  rst
+Node  2  RN_q0 Reg  ; S6=1  S9=1 
+Node  26  RN_q1 Reg  ; S6=1  S9=1 
+Node  50  RN_q2 Reg  ; S6=1  S9=1 
+Node  74  RN_q3 Reg  ; S6=1  S9=1 
+Node  98  RN_q4 Reg  ; S6=1  S9=1 
+Node  122  RN_q5 Reg  ; S6=1  S9=1 
+; Unused Pins & Nodes
+; -> None Found.
