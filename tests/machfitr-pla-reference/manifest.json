@@ -5060,7 +5060,7 @@
   {
    "pla": "r11102.pla",
    "options": [],
-   "reason": "DOS MACHFITR rejects the design; the native fitter fits it"
+   "reason": "DOS MACHFITR rejects the design; the native fitter fits it: DOS offers the eight inputs, which feed only block A, just the seven free dedicated input pins and I/O pins of block A, so one input gets no pin and DOS reports 'Could not assign all clk and/or input signals to device pins.'; with the native pins fixed DOS writes the native fuses"
   },
   {
    "pla": "r12100.pla",

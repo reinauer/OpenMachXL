@@ -345,6 +345,12 @@ still routes the output from its old pin. It can therefore reject pins
 that would route. The native fitter routes the output from its new pin.
 The reference design r12100 shows the difference.
 
+On the MACH110, MACHFITR offers an input that feeds a single block only
+the free dedicated input pins and the free I/O pins of that block, and
+it leaves an input without a pin when these run out. It then rejects
+designs whose inputs would route from the I/O pins of another block,
+such as the reference design r11102; the native fitter fits them.
+
 ## Simulation and reports
 
 Add `--simulate` to execute the source's `SIMULATION` section, including
