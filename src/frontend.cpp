@@ -1548,14 +1548,43 @@ class SynthesisParser
 
 }  // namespace
 
-// Pairing rules that follow the parse: the transfer equation of a declared
-// input pairing, output pairs given on either name, fixed locations of
-// pairs, and the automatic input and output pairing of MACHBPP.
-void resolve_pairing(Design& design, const FrontendOptions& options)
+namespace {
+class PairingResolver
 {
+   public:
+    PairingResolver(Design& resolved_design, const FrontendOptions& resolve_options)
+        : design(resolved_design), options(resolve_options)
+    {
+        for (auto& p : design.pins)
+            pin_index[p.name] = &p;
+    }
+    void run()
+    {
+        generate_input_pair_transfers();
+        validate_declared_pairs();
+        complete_output_pair_primaries();
+        check_explicit_output_pairs();
+        // Original modern fixed-node pairing has two linked defects. The
+        // device helper compares a relative cell to an absolute node base,
+        // and relocation happens before the explicit-pair reservation check.
+        // Reproduce both only in compatibility mode (see paired-relocation.md).
+        const bool modern_pairing = design.device == "MACH355" || design.device.compare(0, 5, "MACH4") == 0;
+        if (options.dos_compatibility && options.automatic_output_pairing && modern_pairing)
+            relocate_compatibility_pairs();
+        // P_N and PAIR are independent. PAIR=N disables output pairing
+        // on all device families, including MACH4xx.
+        if (options.automatic_output_pairing)
+            pair_outputs();
+        if (options.automatic_input_pairing && mach_die(design.device).compare(0, 5, "MACH4") == 0)
+            pair_inputs();
+    }
+
+   private:
+    Design& design;
+    const FrontendOptions& options;
     std::map<std::string, Pin*> pin_index;
-    for (auto& p : design.pins)
-        pin_index[p.name] = &p;
+    std::set<std::string> paired;
+
     // MACHBPP treats a PAIR declared on a pin as an input pairing: the node
     // must be a register or latch whose equation transfers the pad.
     //  - No equation for the node: generate [/]node = [/]pin with the node's
@@ -1566,6 +1595,7 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
     //  - Any other D or latch equation: error B613, preceded by the B1062
     //    warning when the equation does not read the pad at all.
     // A toggle or JK/RS excitation is left to the fitter.
+    void generate_input_pair_transfers()
     {
         const auto reads = [](const ExprPtr& expression, const std::string& name) {
             std::function<bool(const ExprPtr&)> visit = [&](const ExprPtr& e) {
@@ -1586,11 +1616,11 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
                 });
             const bool stored = node->second->registered || node->second->latched;
             const auto b615   = "B615: Node " + pad.pair + " input-paired with pin " + pad.name +
-                              " does not have REG/LAT attribute and the transfer equation is not of the form "
-                              "[/]node := [/]pin or [/]node *= [/]pin.";
-            const auto b1062 = std::string("B1062: Canonical equation ") + (node->second->inverted ? "/" : "") +
-                               pad.pair + " (node) = " + (pad.inverted ? "/" : "") + pad.name +
-                               " (pin) generated from PAIRing.";
+                                " does not have REG/LAT attribute and the transfer equation is not of the form "
+                                "[/]node := [/]pin or [/]node *= [/]pin.";
+            const auto b1062  = std::string("B1062: Canonical equation ") + (node->second->inverted ? "/" : "") +
+                                pad.pair + " (node) = " + (pad.inverted ? "/" : "") + pad.name +
+                                " (pin) generated from PAIRing.";
             if (equation != design.equations.end()) {
                 if (equation->function == "T" || !equation->excitation_origin.empty())
                     continue;
@@ -1640,7 +1670,37 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
             }
         }
     }
-    auto normalize_fixed_output_pair = [&](Pin& node, Pin& pad) {
+    void validate_declared_pairs()
+    {
+        for (auto& p : design.pins)
+            if (!p.pair.empty()) {
+                auto other = pin_index.find(p.pair);
+                if (other == pin_index.end() || other->second->node == p.node)
+                    fail("PAIR must connect a declared pin and node: " + p.name);
+                if (p.node && p.pair_kind != "IPAIR" && (design.device[4] == '1' || design.device[4] == '2') &&
+                    !normalize_fixed_output_pair(p, *other->second)) {
+                    p.pair.clear();
+                    p.pair_kind.clear();
+                    continue;
+                }
+                // MACHBPP B602: on MACH3/4 a fixed node and its fixed pad must be
+                // joined by the block's output switch matrix. Otherwise the pair
+                // is discarded and both signals keep their own locations.
+                if (p.node && p.pair_kind != "IPAIR" && !fixed_modern_pair_routes(p, *other->second)) {
+                    design.diagnostics.push_back("B602: Incorrectly paired node " + p.name +
+                                                 ". Output pairing of the above node discarded.");
+                    p.pair.clear();
+                    p.pair_kind.clear();
+                    continue;
+                }
+                if (paired.count(p.name) || paired.count(p.pair))
+                    fail("Signal occurs in multiple PAIR declarations");
+                paired.insert(p.name);
+                paired.insert(p.pair);
+            }
+    }
+    bool normalize_fixed_output_pair(Pin& node, Pin& pad) const
+    {
         if (!node.number && !pad.number)
             return true;
         const bool mach1   = design.device.compare(0, 5, "MACH1") == 0;
@@ -1676,8 +1736,9 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
             node.number = 2 + stride * unsigned(physical - layout.io_pins.begin());
         }
         return true;
-    };
-    auto fixed_modern_pair_routes = [&](const Pin& node, const Pin& pad) {
+    }
+    bool fixed_modern_pair_routes(const Pin& node, const Pin& pad) const
+    {
         const bool modern = design.device == "MACH355" || design.device.compare(0, 5, "MACH4") == 0;
         if (!modern || node.number < 2 || !pad.number)
             return true;
@@ -1694,64 +1755,23 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
         // Sixteen I/O pins per block reach the cells of their own half;
         // eight reach a window of eight cells starting at twice their index.
         return ios == 16 ? local / 8 == pin / 8 : (local + 16 - 2 * pin) % 16 < 8;
-    };
-    std::set<std::string> paired;
-    for (auto& p : design.pins)
-        if (!p.pair.empty()) {
-            auto other = pin_index.find(p.pair);
-            if (other == pin_index.end() || other->second->node == p.node)
-                fail("PAIR must connect a declared pin and node: " + p.name);
-            if (p.node && p.pair_kind != "IPAIR" && (design.device[4] == '1' || design.device[4] == '2') &&
-                !normalize_fixed_output_pair(p, *other->second)) {
-                p.pair.clear();
-                p.pair_kind.clear();
-                continue;
-            }
-            // MACHBPP B602: on MACH3/4 a fixed node and its fixed pad must be
-            // joined by the block's output switch matrix. Otherwise the pair
-            // is discarded and both signals keep their own locations.
-            if (p.node && p.pair_kind != "IPAIR" && !fixed_modern_pair_routes(p, *other->second)) {
-                design.diagnostics.push_back("B602: Incorrectly paired node " + p.name +
-                                             ". Output pairing of the above node discarded.");
-                p.pair.clear();
-                p.pair_kind.clear();
-                continue;
-            }
-            if (paired.count(p.name) || paired.count(p.pair))
-                fail("Signal occurs in multiple PAIR declarations");
-            paired.insert(p.name);
-            paired.insert(p.pair);
-        }
-    auto eq = [&](const std::string& name, const std::string& function) -> const Equation* {
+    }
+    const Equation* eq(const std::string& name, const std::string& function) const
+    {
         for (const auto& e : design.equations)
             if (e.signal == name && e.function == function)
                 return &e;
         return nullptr;
-    };
-    auto primary = [&](const Pin& p) -> const Equation* {
+    }
+    const Equation* primary(const Pin& p) const
+    {
         for (const auto& f : {"REG", "T", "G", "COM"})
             if (auto e = eq(p.name, f))
                 return e;
         return nullptr;
-    };
-    // An explicit output pair may supply its excitation on either name.
-    // Create the missing primary before comparing partners and inheriting
-    // their controls.
-    for (auto& node : design.pins)
-        if (node.node && !node.pair.empty() && node.pair_kind != "IPAIR") {
-            auto& pad      = *pin_index.at(node.pair);
-            const auto* ne = primary(node);
-            const auto* pe = primary(pad);
-            if (bool(ne) == bool(pe))
-                continue;
-            auto copy              = ne ? *ne : *pe;
-            auto& destination      = ne ? pad : node;
-            copy.signal            = destination.name;
-            destination.registered = copy.function == "REG" || copy.function == "T";
-            destination.latched    = copy.function == "G";
-            design.equations.push_back(std::move(copy));
-        }
-    auto equivalent = [&](const Equation* a, const Equation* b, bool register_phase = false) {
+    }
+    bool equivalent(const Equation* a, const Equation* b, bool register_phase = false) const
+    {
         if (!a || !b)
             return a == b;
         if ((a->inverted != b->inverted && !register_phase) || a->function != b->function)
@@ -1760,8 +1780,9 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
         std::sort(lhs.begin(), lhs.end());
         std::sort(rhs.begin(), rhs.end());
         return lhs == rhs;
-    };
-    auto opposite_pair = [&](const Equation* a, const Equation* b) {
+    }
+    bool opposite_pair(const Equation* a, const Equation* b) const
+    {
         if (!options.dos_compatibility || !a || !b || a->function != b->function)
             return false;
         auto opposite = [](const Equation* e) {
@@ -1777,71 +1798,93 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
         };
         return equal_cover(a->expression, opposite(b)) || equal_cover(opposite(a), b->expression) ||
                equal_cover(opposite(a), opposite(b));
-    };
+    }
+    // An explicit output pair may supply its excitation on either name.
+    // Create the missing primary before comparing partners and inheriting
+    // their controls.
+    void complete_output_pair_primaries()
+    {
+        for (auto& node : design.pins)
+            if (node.node && !node.pair.empty() && node.pair_kind != "IPAIR") {
+                auto& pad      = *pin_index.at(node.pair);
+                const auto* ne = primary(node);
+                const auto* pe = primary(pad);
+                if (bool(ne) == bool(pe))
+                    continue;
+                auto copy              = ne ? *ne : *pe;
+                auto& destination      = ne ? pad : node;
+                copy.signal            = destination.name;
+                destination.registered = copy.function == "REG" || copy.function == "T";
+                destination.latched    = copy.function == "G";
+                design.equations.push_back(std::move(copy));
+            }
+    }
     // BPP removes a mismatched explicit output pair after physical fixed-pin
     // normalization. Retain the resulting numbers: conflicting fixed cells
     // remain a fitting error even though the logical pair has been deleted.
-    for (auto& declared_pair : design.pins)
-        if (!declared_pair.pair.empty() && declared_pair.pair_kind != "IPAIR" && declared_pair.node) {
-            auto& partner = *pin_index.at(declared_pair.pair);
-            const auto* a = primary(declared_pair);
-            const auto* b = primary(partner);
-            if (!a || !b)
-                continue;
-            auto lhs = sum_of_products(a->expression), rhs = sum_of_products(b->expression);
-            std::sort(lhs.begin(), lhs.end());
-            std::sort(rhs.begin(), rhs.end());
-            bool compatible = lhs == rhs && a->function == b->function;
-            lhs             = sum_of_products(a->care ? a->care : make_constant(true));
-            rhs             = sum_of_products(b->care ? b->care : make_constant(true));
-            std::sort(lhs.begin(), lhs.end());
-            std::sort(rhs.begin(), rhs.end());
-            compatible = compatible && lhs == rhs;
-            for (const auto* function : {"C", "PR", "RE", "OE"}) {
-                const auto* left  = eq(declared_pair.name, function);
-                const auto* right = eq(partner.name, function);
-                if (left && right && !equivalent(left, right))
-                    compatible = false;
-            }
-            if (compatible) {
-                // BPP copies controls supplied on only one half of an output
-                // pair. A control specified on both halves must agree. The pad
-                // equation's MINIMIZE policy wins when both equations exist.
-                const auto& pad  = declared_pair.node ? partner : declared_pair;
-                const auto& node = declared_pair.node ? declared_pair : partner;
-                std::vector<Equation> inherited;
-                for (const auto* function : {"C", "PR", "RE"}) {
-                    const auto* pe = eq(pad.name, function);
-                    const auto* ne = eq(node.name, function);
-                    if (bool(pe) == bool(ne))
-                        continue;
-                    auto copy   = pe ? *pe : *ne;
-                    copy.signal = pe ? node.name : pad.name;
-                    inherited.push_back(std::move(copy));
+    void check_explicit_output_pairs()
+    {
+        for (auto& declared_pair : design.pins)
+            if (!declared_pair.pair.empty() && declared_pair.pair_kind != "IPAIR" && declared_pair.node) {
+                auto& partner = *pin_index.at(declared_pair.pair);
+                const auto* a = primary(declared_pair);
+                const auto* b = primary(partner);
+                if (!a || !b)
+                    continue;
+                auto lhs = sum_of_products(a->expression), rhs = sum_of_products(b->expression);
+                std::sort(lhs.begin(), lhs.end());
+                std::sort(rhs.begin(), rhs.end());
+                bool compatible = lhs == rhs && a->function == b->function;
+                lhs             = sum_of_products(a->care ? a->care : make_constant(true));
+                rhs             = sum_of_products(b->care ? b->care : make_constant(true));
+                std::sort(lhs.begin(), lhs.end());
+                std::sort(rhs.begin(), rhs.end());
+                compatible = compatible && lhs == rhs;
+                for (const auto* function : {"C", "PR", "RE", "OE"}) {
+                    const auto* left  = eq(declared_pair.name, function);
+                    const auto* right = eq(partner.name, function);
+                    if (left && right && !equivalent(left, right))
+                        compatible = false;
                 }
-                design.equations.insert(design.equations.end(), inherited.begin(), inherited.end());
-                for (auto& equation : design.equations)
-                    if (equation.signal == node.name) {
-                        if (const auto* pe = eq(pad.name, equation.function)) {
-                            equation.minimize          = pe->minimize;
-                            equation.opposite_minimize = pe->opposite_minimize;
-                        }
+                if (compatible) {
+                    // BPP copies controls supplied on only one half of an output
+                    // pair. A control specified on both halves must agree. The pad
+                    // equation's MINIMIZE policy wins when both equations exist.
+                    const auto& pad  = declared_pair.node ? partner : declared_pair;
+                    const auto& node = declared_pair.node ? declared_pair : partner;
+                    std::vector<Equation> inherited;
+                    for (const auto* function : {"C", "PR", "RE"}) {
+                        const auto* pe = eq(pad.name, function);
+                        const auto* ne = eq(node.name, function);
+                        if (bool(pe) == bool(ne))
+                            continue;
+                        auto copy   = pe ? *pe : *ne;
+                        copy.signal = pe ? node.name : pad.name;
+                        inherited.push_back(std::move(copy));
                     }
-                continue;
+                    design.equations.insert(design.equations.end(), inherited.begin(), inherited.end());
+                    for (auto& equation : design.equations)
+                        if (equation.signal == node.name) {
+                            if (const auto* pe = eq(pad.name, equation.function)) {
+                                equation.minimize          = pe->minimize;
+                                equation.opposite_minimize = pe->opposite_minimize;
+                            }
+                        }
+                    continue;
+                }
+                design.diagnostics.push_back(
+                    "PAIR declaration deleted: equations, controls or storage types differ for " + declared_pair.name +
+                    " and " + partner.name);
+                // Original does not reconsider either endpoint for automatic pairing
+                // during this BPP pass (ZD435D would otherwise become an input pair).
+                declared_pair.pair.clear();
+                declared_pair.pair_kind.clear();
             }
-            design.diagnostics.push_back("PAIR declaration deleted: equations, controls or storage types differ for " +
-                                         declared_pair.name + " and " + partner.name);
-            // Original does not reconsider either endpoint for automatic pairing
-            // during this BPP pass (ZD435D would otherwise become an input pair).
-            declared_pair.pair.clear();
-            declared_pair.pair_kind.clear();
-        }
-    // Original modern fixed-node pairing has two linked defects. The
-    // device helper compares a relative cell to an absolute node base,
-    // and relocation happens before the explicit-pair reservation check.
-    // Reproduce both only in compatibility mode (see paired-relocation.md).
-    const bool modern_pairing = design.device == "MACH355" || design.device.compare(0, 5, "MACH4") == 0;
-    if (options.dos_compatibility && options.automatic_output_pairing && modern_pairing) {
+    }
+    // Compatibility mode: pair fixed MACH3/4 nodes with floating pads
+    // through the defective relocation of the original.
+    void relocate_compatibility_pairs()
+    {
         const auto explicit_pairs = paired;
         const auto& layout        = mach_device_layout(design.device);
         const unsigned ios        = unsigned(layout.io_pins.size()) / layout.blocks;
@@ -1906,9 +1949,9 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
                 break;
             }
     }
-    // P_N and PAIR are independent. PAIR=N disables output pairing
-    // on all device families, including MACH4xx.
-    if (options.automatic_output_pairing)
+    // Automatic output pairing of a node with a pad of the same equations.
+    void pair_outputs()
+    {
         for (auto& node : design.pins)
             if (node.node && !paired.count(node.name) && !design.requested_power_up.count(node.name)) {
                 auto expression = primary(node);
@@ -1934,9 +1977,7 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
                 // The candidates are tried in the order in which their own equations
                 // appear, not in the order of the pin declarations. The first physically
                 // eligible one is taken; an ineligible fixed location does not consume it.
-                const auto equation_position = [&](const Pin* pad) {
-                    return primary(*pad) - design.equations.data();
-                };
+                const auto equation_position = [&](const Pin* pad) { return primary(*pad) - design.equations.data(); };
                 std::stable_sort(matches.begin(), matches.end(), [&](const Pin* a, const Pin* b) {
                     return equation_position(a) < equation_position(b);
                 });
@@ -1980,7 +2021,10 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
                             e.minimize = primary(p)->minimize;
                 }
             }
-    if (options.automatic_input_pairing && mach_die(design.device).compare(0, 5, "MACH4") == 0)
+    }
+    // Automatic MACH4 input pairing of a pad with the register that stores it.
+    void pair_inputs()
+    {
         for (auto& p : design.pins)
             if (!p.node && !paired.count(p.name)) {
                 std::vector<Pin*> matches;
@@ -2023,6 +2067,16 @@ void resolve_pairing(Design& design, const FrontendOptions& options)
                     break;
                 }
             }
+    }
+};
+}  // namespace
+
+// Pairing rules that follow the parse: the transfer equation of a declared
+// input pairing, output pairs given on either name, fixed locations of
+// pairs, and the automatic input and output pairing of MACHBPP.
+void resolve_pairing(Design& design, const FrontendOptions& options)
+{
+    PairingResolver(design, options).run();
 }
 
 namespace {
