@@ -71,6 +71,9 @@ struct PlacementRouteFeedback
     // An explicit input-mux retry target cannot fall back to another owner
     // when its retained candidate list is exhausted.
     bool selected_only = false;
+    // Routing rejected the placement. The retried owner's cell is then kept
+    // out of the rebuilt suffix.
+    bool routing = false;
 };
 struct Mach111Placement
 {
