@@ -1302,6 +1302,39 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                 }))
                 feedback_used[cells.at(name)] = true;
         }
+        // MACHFITR decides whether an IMX selector is relevant to a failed
+        // block from all four inputs of the selector's group: the pad, the pad's
+        // paired signal, and both macrocell feedback nodes, whatever the current
+        // selection. Only feedback of registered pin outputs is such a node;
+        // independent buried nodes are not. List the members besides the pad.
+        std::vector<bool> pin_feedback(used.size());
+        std::vector<int> pad_pair_source(d.io_pins.size(), -1);
+        for (unsigned i = 0; i < pla.inputs.size(); ++i) {
+            const auto& name = pla.inputs[i];
+            if (input_registers.count(name) || !outputs.count(name))
+                continue;
+            const auto* pin = pins.at(name);
+            if (pin->node || outputs.at(name).function == "COM" || paired_pins.count(name))
+                continue;
+            const auto cell    = cells.at(name);
+            pin_feedback[cell] = true;
+            const auto io      = std::find(d.io_pins.begin(), d.io_pins.end(), pin->number);
+            if (io != d.io_pins.end())
+                pad_pair_source[unsigned(io - d.io_pins.begin())] = int(3 * (cell / 2) + 1 + (cell & 1));
+        }
+        const auto group_members = [&](unsigned io) {
+            std::vector<unsigned> members;
+            if (mach355)
+                return members;
+            const unsigned even = (io / ios) * d.cells + 2 * (io % ios);
+            if (pad_pair_source[io] >= 0)
+                members.push_back(unsigned(pad_pair_source[io]));
+            if (pin_feedback[even])
+                members.push_back(3 * io + 1);
+            if (pin_feedback[even + 1])
+                members.push_back(3 * io + 2);
+            return members;
+        };
         for (unsigned i = 0; i < pla.inputs.size(); ++i) {
             const auto& name          = pla.inputs[i];
             const auto* pin           = pins.at(name);
@@ -1320,7 +1353,9 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                     source = 3 * io + 1;
                     modes[even + 1] &= ~(1u << 11);
                     if (!feedback_used[even + 1]) {
-                        source_choices.push_back({source, {source, source + 1}, {3 * io}});
+                        auto members = group_members(io);
+                        members.insert(members.begin(), 3 * io);
+                        source_choices.push_back({source, {source, source + 1}, members});
                         source_choice_words[source] = even + 1;
                     }
                 } else if (!feedback_used[even + 1]) {
@@ -1363,7 +1398,7 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                         // use an idle feedback path. Try these alternatives before outer placement
                         // retries, even without an input register. Only paired macrocell feedback
                         // belongs to the pad's relevance test; independent buried nodes do not.
-                        RouteSourceChoice choice{source, {source}, {}};
+                        RouteSourceChoice choice{source, {source}, group_members(io)};
                         if (!feedback_used[even])
                             choice.alternatives.push_back(3 * io + 1);
                         if (!feedback_used[even + 1])
@@ -1538,7 +1573,7 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                     continue;
                 const unsigned index = unsigned(io - d.io_pins.begin()),
                                even  = (index / ios) * d.cells + 2 * (index % ios);
-                RouteSourceChoice choice{source, {source}, {}};
+                RouteSourceChoice choice{source, {source}, group_members(index)};
                 if (!feedback_used[even])
                     choice.alternatives.push_back(3 * index + 1);
                 if (!feedback_used[even + 1])
@@ -1546,6 +1581,29 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                 if (choice.alternatives.size() > 1) {
                     current_choices.push_back(std::move(choice));
                     current_words[source] = even + 1;
+                }
+            }
+            // MACHFITR also counts IMX groups whose pad carries nothing routed
+            // but whose live feedback can stay in place under several selections.
+            // Those selectors only repeat the routed sources, yet they take part
+            // in the selector odometer and its route-attempt limit. Their
+            // configuration bits keep the default.
+            if (!mach355) {
+                std::set<unsigned> live, varying;
+                for (const auto& problem : problems)
+                    live.insert(problem.signal_sources.begin(), problem.signal_sources.end());
+                for (const auto& choice : current_choices)
+                    varying.insert(choice.source);
+                for (unsigned io = 0; io < d.io_pins.size(); ++io) {
+                    const unsigned pad = 3 * io, even = (io / ios) * d.cells + 2 * (io % ios);
+                    if (live.count(pad) || varying.count(pad) || (!feedback_used[even] && !feedback_used[even + 1]))
+                        continue;
+                    // Selection 0 and the input-register selection keep both
+                    // feedback paths; one idle path admits a third selection.
+                    RouteSourceChoice choice{pad, {pad, pad}, group_members(io)};
+                    if (!feedback_used[even] || !feedback_used[even + 1])
+                        choice.alternatives.push_back(pad);
+                    current_choices.push_back(std::move(choice));
                 }
             }
             std::sort(current_choices.begin(), current_choices.end(),
@@ -1857,9 +1915,11 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
                 modes[(io / ios) * d.cells + 2 * (io % ios) + 1] &= ~(3u << 10);
             }
         for (unsigned i = 0; i < current_choices.size(); ++i) {
-            const auto word   = current_words.at(current_choices[i].source);
+            const auto word = current_words.find(current_choices[i].source);
+            if (word == current_words.end())
+                continue;
             const auto source = current_choices[i].alternatives[chosen.selected[i]];
-            modes[word]       = (modes[word] & ~(3u << 10)) | ((source % 3) << 10);
+            modes[word->second] = (modes[word->second] & ~(3u << 10)) | ((source % 3) << 10);
         }
         for (unsigned b = 0; b < d.blocks; ++b) {
             const auto& inputs = route_inputs[b];
