@@ -234,7 +234,9 @@ a programming file:
 
 - **Pin and node placement:** automatic placement, fixed assignments, and
   combinations of fixed and floating signals. Saved `.plc` and `.blc` files
-  can supply placement constraints.
+  can supply placement constraints. On the Lattice parts, floating inputs
+  get the dedicated input pins first, then the clock pins, then the I/O
+  pins, as in the Lattice fitter; MACHFITR offers all pins in pin order.
 - **Logic-block allocation:** partitions equations across blocks and assigns
   macrocells, buried nodes, and product terms. Product-term steering allows
   equations to use neighboring resources where the device supports it.
