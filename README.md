@@ -67,6 +67,19 @@ unbonded. The fitter places no pin and no output on them.
 | M4A3-512/192 | 256 BGA | MACH4518A; MACH4518 without the pull-up bit | 512 |
 | M4A3-512/256 | 388 fpBGA | MACH4517A; MACH4517 without the pull-up bit | 512 |
 
+The M4A3-64/64 is built on the MACH446 die, but it has only 64 usable
+macrocells. Its fitter treats it as four blocks of 16 macrocells, each one
+built like a 32/32 block. Each such block uses the I/O cells of two
+MACH446 blocks, and its switch matrix offers 13 inputs per mux, not 18.
+OpenMachXL first places the design on these four blocks, under the rules
+of MACH355. It then fits the MACH446 die of the same package with the pins
+chosen by that placement. Like the Lattice fitter, it writes the JEDEC
+file for MACH447A, or for MACH447 when the device is MACH46464.
+
+| Lattice part | Package | Device | Die |
+| --- | --- | --- | --- |
+| M4A3-64/64 | 100 TQFP | MACH46464A; MACH46464 without the pull-up bit | MACH446 |
+
 Pins of the array packages are numbered by ball index, as in the Lattice
 device data. On the 256-ball BGA, inputs 393 and 394 follow the data sheet
 (ball D10 is pin 132, C10 is pin 131); earlier device data exchanged them.

@@ -83,6 +83,7 @@ const std::vector<MachDeviceLayout>& device_layout_table()
             };
             std::vector<Run> select_runs, product_row_runs, macrocell_word_runs, control_bit_runs;
             std::vector<MachDeviceLayout::FuseSection> sections;
+            const char* physical = "";
         };
         const auto expand = [](const std::vector<Die::Run>& runs) {
             std::vector<std::size_t> values;
@@ -144,6 +145,7 @@ const std::vector<MachDeviceLayout>& device_layout_table()
             item.slew_ascending          = die.slew_ascending;
             item.output_switch_wraps     = die.output_switch_wraps;
             item.pull_up                 = die.pull_up;
+            item.physical_device         = die.physical;
             item.legacy_electrical_count = 0;
             item.low_power_count         = 0;
             lattice(item);

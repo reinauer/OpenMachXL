@@ -26,7 +26,8 @@ using ParsedPla = FitterPla;
 
 
 }  // namespace
-FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions options, FitterOptions fitting)
+namespace {
+FuseImage fit_layout(const Design& original_design, OptimizerOptions options, FitterOptions fitting)
 {
     Design design = original_design;
     const auto& d = mach_device_layout(design.device);
@@ -1397,7 +1398,9 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
             if (!outputs.count(name)) {
                 const auto original_pin = std::find_if(original.pins.begin(), original.pins.end(),
                                                        [&](const auto& p) { return p.name == name; });
-                if (original_pin != original.pins.end() && original_pin->number) {
+                if (original_pin != original.pins.end() && original_pin->number &&
+                    std::find(fitting.logical_pins.begin(), fitting.logical_pins.end(), name) ==
+                        fitting.logical_pins.end()) {
                     const auto io = std::find(d.io_pins.begin(), d.io_pins.end(), original_pin->number);
                     if (io != d.io_pins.end())
                         key.block = std::int16_t(unsigned(io - d.io_pins.begin()) / ios);
@@ -2009,5 +2012,33 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
     if (!fitted_image)
         throw std::logic_error("modern placement completed without a fitted image");
     return std::move(*fitted_image);
+}
+}  // namespace
+
+FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions options, FitterOptions fitting)
+{
+    const auto& d = mach_device_layout(original_design.device);
+    if (d.physical_device.empty())
+        return fit_layout(original_design, options, fitting);
+    // Like the original fitter: place the design on the logical device, then
+    // fit the physical die of the package with the pins chosen. It fits the
+    // die with every pin as chosen there, whether the design or the placement
+    // chose it.
+    FitterOptions logical = fitting;
+    logical.report        = std::make_shared<FitterReportData>();
+    fit_layout(original_design, options, logical);
+    Design design = original_design;
+    design.device = d.physical_device;
+    for (auto& pin : design.pins) {
+        if (pin.node)
+            continue;
+        const auto placed = std::find_if(logical.report->pins.begin(), logical.report->pins.end(),
+                                         [&](const auto& p) { return p.name == pin.name; });
+        if (!pin.number && placed != logical.report->pins.end())
+            pin.number = placed->number;
+        if (pin.number)
+            fitting.logical_pins.push_back(pin.name);
+    }
+    return fit_layout(design, options, fitting);
 }
 }  // namespace machxl

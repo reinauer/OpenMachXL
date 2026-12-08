@@ -51,6 +51,9 @@ struct MachDeviceLayout
     // On a 16-I/O block, I/O cell k takes macrocells k to k + 7 of its
     // half of the block, or, when the switch wraps, of the whole block.
     bool output_switch_wraps = false;
+    // Logical devices (the 64/64 parts): the device whose fuse map a fit
+    // is written in, after placement on this layout.
+    std::string physical_device;
     // Explicit fuse addresses, for dies whose rows hold several fields:
     // select fuse of each mux input [block][mux][slot], column 0 of each
     // product row [block][row], first bit of each macrocell word

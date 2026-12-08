@@ -62,7 +62,8 @@ int main(int argc,char**argv) {
             // Spare fuses of each die, and JEDEC sections that write every
             // fuse once and in order.
             const std::map<std::size_t, long> expected{{16160, 2372}, {30240, 4380}, {46560, 6780}, {87192, 0},
-                                                       {202464, 0},   {288384, 0},   {140736, 0}};
+                                                       {202464, 0},   {288384, 0},   {140736, 0},
+                                                       {33440, 4940}};  // the logical 64/64 device
             check(expected.count(d.fuse_count) && spares == expected.at(d.fuse_count),
                   "spare fuse count differs from the die");
             std::size_t position = 0;
@@ -149,6 +150,17 @@ int main(int argc,char**argv) {
           "64/32 clock bits");
     check(mach_device_layout("MACH432").control_bit_addresses[1] == std::vector<std::size_t>({469, 473, 475, 477}),
           "32/32 clock bits");
+    {
+        // The logical 64/64 device: four blocks over the I/O pins of MACH447A.
+        const auto& logical = mach_device_layout("MACH46464A");
+        auto pins = logical.io_pins, physical = mach_device_layout("MACH447A").io_pins;
+        std::sort(pins.begin(), pins.end());
+        std::sort(physical.begin(), physical.end());
+        check(logical.physical_device == "MACH447A" && logical.blocks == 4 && logical.slots == 13 && pins == physical &&
+                  mach_device_layout("MACH46464").physical_device == "MACH447" &&
+                  mach_device_layout("MACH447A").physical_device.empty(),
+              "logical 64/64 device");
+    }
     check(mach_package("MACH466A")=="MACH465"&&mach_package("MACH436")=="MACH435"&&mach_package("MACH447")=="MACH447",
           "package identity");
     const auto& a=mach_device_layout("MACH110");

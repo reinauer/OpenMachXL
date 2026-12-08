@@ -1,5 +1,5 @@
 {
- "description": "ispLEVER Classic 2.1 Machfitr results for the Lattice MACH 4 and 4A devices, fitted with its default options (MACHFITR +r +s x=524288 +c +g). Each .plc is the placement ispLEVER wrote, with node numbers converted to MACHFITR numbering (ispLEVER node QP+1+cell is cell+2, also in the Pair comments). The native fitter must write the same main and electrical fuses when given that placement.",
+ "description": "ispLEVER Classic 2.1 Machfitr results for the Lattice MACH 4 and 4A devices, fitted with its default options (MACHFITR +r +s x=524288 +c +g). Each .plc is the placement ispLEVER wrote, with node numbers converted to MACHFITR numbering (ispLEVER node QP+1+cell is cell+2, also in the Pair comments). The native fitter must write the same main and electrical fuses when given that placement. ispLEVER writes no placement for MACH46464A: its PLAs name the pins ispLEVER chose, and ispLEVER fits them to the same JEDEC files.",
  "cases": [
   {
    "device": "MACH4192",
@@ -2465,6 +2465,126 @@
     "MACH496A/k445.pla": "24238fecf3a8810308bbfddbea13d54c81da43e9e444b2b4bbfc6d15d0b9ac62",
     "MACH496A/k445.plc": "9170f25fac1195c12a69cc0865918cc4e48f4b05aed66fba7eb7fc4a97894516",
     "MACH496A/k445.jed": "ed73afd96abb3ca1b9c3a50815f92753c65ee6dff0cda4bc4a97b06c6d8f168e"
+   }
+  },
+  {
+   "device": "MACH46464A",
+   "name": "c445",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH46464A/c445.pla": "feee0f5300a57ab881e0f7d7030480da61f405e37252d754db0b2ee3e198e212",
+    "MACH46464A/c445.jed": "d33dd63060ad1cfa568553197c565a491f968a0dce20caac9b05c06684410bc1"
+   }
+  },
+  {
+   "device": "MACH46464A",
+   "name": "k445",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH46464A/k445.pla": "9604be84dc7964cdf8f16737e5fb03462f553422eef12911dd9fd1f0230c054f",
+    "MACH46464A/k445.jed": "e84b4127f8917d4b11aa8051ba4e58dad9ac43896094fa9ed1c60fa635d6bd4b"
+   }
+  },
+  {
+   "device": "MACH46464A",
+   "name": "o445",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH46464A/o445.pla": "bea4c3f3d933120e736abcae6b2ce1b9757ea22b4ca5a9669ba3c126c2725114",
+    "MACH46464A/o445.jed": "10264420ab6ca5d27da94be9d4c490aab30080a4a52659a95dfcaa39da8fa452"
+   }
+  },
+  {
+   "device": "MACH46464A",
+   "name": "r14451",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH46464A/r14451.pla": "7fa1bf236cec6364ba47daced7b486b5402b2ede534df6c9bc04f5d3808afa08",
+    "MACH46464A/r14451.jed": "ce935e24d570fc3dd5e4e2820e8487657f20a51a1767f5fbb2288186c300c893"
+   }
+  },
+  {
+   "device": "MACH46464A",
+   "name": "r14452",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH46464A/r14452.pla": "26b91b935462f35971a0e24a7e44a15941399cc4425ce3bcd678eb8083ef3720",
+    "MACH46464A/r14452.jed": "2757fc67a6e05912a5b57228f4e4f423950329877945676958884baeb0b959b1"
+   }
+  },
+  {
+   "device": "MACH46464A",
+   "name": "all64",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH46464A/all64.pla": "e952ed620d2687492456f675420f88165ba4f4f44dc4f1fd9a6454dd0dff2707",
+    "MACH46464A/all64.jed": "db2e45dd5edecaf1ffc12db4502ef25576e5dea051aacf7efc462963d41a83f8"
+   }
+  },
+  {
+   "device": "MACH46464A",
+   "name": "blk0",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH46464A/blk0.pla": "d91734208e0fb683ef25e6547b1a0abcea78e653ed90557e193190c26e5fae80",
+    "MACH46464A/blk0.jed": "0ff2d32edbb1529ffc617481ede3922925a20592ed041f92dad2df004dd0255f"
+   }
+  },
+  {
+   "device": "MACH46464A",
+   "name": "bur",
+   "options": [
+    "+r",
+    "+s",
+    "x=524288",
+    "+c",
+    "+g"
+   ],
+   "sha256": {
+    "MACH46464A/bur.pla": "e538f169f74113c7dd47e50d172bbe5abd28fdccdd299fe73331f61fe87ed03e",
+    "MACH46464A/bur.jed": "50a11f37efd958d4f8a8c79eaf6276aea6dc3b52bf26a88faa56ae4016bbdc6f"
    }
   }
  ]

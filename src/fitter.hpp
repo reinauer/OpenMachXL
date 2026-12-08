@@ -39,6 +39,9 @@ struct FitterOptions
     // stored with its severity. The fitters run their preparation once per
     // placement candidate; each text is kept once.
     std::shared_ptr<std::vector<std::string>> warnings;
+    // Pins chosen by the placement on a logical device, not by the design:
+    // they do not constrain the routing order of their inputs.
+    std::vector<std::string> logical_pins;
     void warn(const std::string& text) const { message("warning: " + text); }
     void info(const std::string& text) const { message("info: " + text); }
     void message(const std::string& text) const
