@@ -94,6 +94,27 @@ are not automatically remapped.
 The compiler produces `.jed` files. Programming the chip requires a separate
 programmer that supports your device.
 
+### MACH 5
+
+The MACH 5 parts are the M5, M5A and M5LV families on dies of 128, 192,
+256, 320, 384 and 512 macrocells. One step of their fit is in place:
+`machfitr` fits a fitter PLA to a MACH 5 part when a placement file states
+every choice of the fit, and it writes the JEDEC file in the form of Vantis
+DesignDirect. [MACH 5 placements](#mach-5-placements) describes the file.
+
+Automatic fitting is not there yet: without a placement, `machfitr` refuses
+a MACH 5 design. MachXL sources cannot name a MACH 5 part in `CHIP`, and
+simulation and the fitter reports do not cover these parts.
+
+The PLA names the part by its ordering part number, as in `#AMD DEVICE
+M5-128/68-10YC`. That fixes family, die and package. It can also name the
+device, with `A` behind it for the M5A part and `LV` for the M5LV part:
+`MACH128100`, `MACH128100A`, `MACH128100LV`. A device name tells no speed,
+so the JEDEC file then names the part without one, `M5-128/68-YC`. The
+144-pin PQFP and TQFP packages share a device; where a family has both, the
+device name selects the TQFP part. `src/device_mach5_parts.inc` lists every
+part with its package and device.
+
 ## Build
 
 Requirements:
@@ -342,7 +363,7 @@ minimization.
 | `+pu` / `-pu` | Pull-up resistors / bus hold (the default) on MACH 4A I/O pins. Not a MACHFITR option. |
 | `j=N` | Reduce the number of unforced global clocks by 1 or 2. |
 | `l=N` | Run-time limit in 15-minute units; 0 means no limit. |
-| `+p FILE` | Use the placement in a `.plc` file. |
+| `+p FILE` | Use the placement in a `.plc` file. A MACH 5 part needs one; see [MACH 5 placements](#mach-5-placements). |
 | `-log FILE` | Accepted for compatibility; no log is written. |
 | `--compatibility` | Place MACH446 designs and write MACH446's 129 power fuses as MACHFITR does. |
 
@@ -402,6 +423,70 @@ status. Review the diagnostics or history report. Floating simulation pins can
 prevent JEDEC vector generation, and `PRELOAD` disables subsequent vectors.
 For MACH3/4 devices, `Design file` simulation does not generate JEDEC vectors;
 use the current fit or a saved placement instead.
+
+### MACH 5 placements
+
+For a MACH 5 part the file of `+p FILE` is the whole fit. It has one record
+a line: the kind, then its fields. A semicolon starts a comment. Every other
+line must be a record of the kinds below; the letter case of kinds and words
+is ignored. The fitter finds the select codes, the literals and the fields
+of the macrocell and block words in the tables of the device. It refuses a
+placement that leaves a choice open or that the device or the design does
+not allow, such as a line that a mux does not offer, two signals on one
+resource or a product term in a row that holds another.
+
+Blocks are named by segment and letter, `0A` to `7D`. Macrocells, clusters,
+array inputs, clock lines and interconnect lines are counted from 0. A row
+is a control term, `OE0`, `OE1`, `RI0` to `RI2` or `CK0` to `CK3`, or a
+term of a cluster as `CLUSTER.TERM`.
+
+| Record | Choice |
+| --- | --- |
+| `Pin PIN SIGNAL` | The pin of a signal, by number or by ball. As in the placements of the other families, a further word is ignored. |
+| `Node NUMBER SIGNAL` | The macrocell of a buried signal: 16 × block + macrocell + 2. A further word is ignored. |
+| `Power BLOCK LEVEL` | Power of a block with logic: `Low`, `MedLow`, `MedHigh` or `High`. |
+| `Slew SIGNAL Fast` or `Slow` | Slew rate of the macrocell of a signal with logic. |
+| `PinClock BLOCK SELECTOR SIGNAL` | The clock pin of a block's clock line 0 (selector 0), clock line 1 (selector 1) or clock lines 2 and 3 (selector 2). |
+| `Clock BLOCK LINE SIGNAL` | The clock line of a register on a clock pin. Line 2 is the rising and line 3 the falling edge of their pin. |
+| `Control BLOCK TERM SIGNAL.FUNCTION` | The control term of a function: `OE` in `OE0` or `OE1`; `RE` or `PR` in `RI0` to `RI2`; the enable `C` of a latch in `RI2`; a product-term clock `C` in `CK0` or `CK3`; the clock enable `CE` in the term of its clock line. |
+| `Cluster BLOCK CLUSTER SIGNAL` | A cluster whose terms go to the macrocell of a signal. |
+| `Term BLOCK CLUSTER.TERM SIGNAL NUMBER` | The row of a product term of a signal. `NUMBER` counts its terms from 0 in the order of the PLA. |
+| `Input BLOCK INPUT SIGNAL LINE` | The block-interconnect line that an array input reads a signal from, or `Local` for the macrocell or pad of the input's own number. |
+| `Feed SEGMENT LINE SIGNAL SOURCE` | A signal drives a block-interconnect line from its macrocell (`Cell`), its pad (`Pad`) or its clock pin (`Clock`). |
+| `Drive LONG SIGNAL SEGMENT LINE` | A block-interconnect line of a segment drives a segment-interconnect line. |
+| `Listen SEGMENT LINE SIGNAL LONG` | A block-interconnect line of a segment takes a segment-interconnect line. |
+
+The other kinds state what DesignDirect's fitter writes into resources that
+no logic uses. A file needs them to equal DesignDirect's. They do not change
+the logic of the device.
+
+| Record | Fill |
+| --- | --- |
+| `FillInput BLOCK INPUT LINE` | The line that an array input without a signal is parked on. |
+| `FillSource BLOCK Cell` or `Pad NUMBER LINE` | The line that a macrocell or pad drives where nothing reads it. |
+| `FillCluster BLOCK CLUSTER MACROCELL` | The macrocell that a cluster without terms is steered to. |
+| `FillRow BLOCK ROW INPUT...` | A row that is constant 0, by both literals of the array inputs listed. Where the logic needs such a row, the record is required. |
+| `FillSetReset SIGNAL TERM Reset` or `Preset` | The set/reset term, constant 0, that a register without set and reset names. |
+| `FillLatchClock SIGNAL LINE` | The clock line that a latch names. |
+| `FillPinClock BLOCK SELECTOR CLOCK` | The clock pin, 0 to 3, of a pin-clock selector that no register uses. |
+| `FillTurbo On` or `Off` | The turbo fuse. |
+
+The PLA of a MACH 5 design uses the output functions above with these
+differences:
+
+- `CE` is the clock enable of a register on a clock pin.
+- `C` of a register that a `Clock` record puts on a clock pin is one literal
+  of the pin's signal: `1` for the rising and `0` for the falling edge. With
+  a `Control` record it is a product-term clock.
+- `C` of a latch is its enable. A `-` behind `C`, `RE` or `PR` complements
+  the term where the device can: the product-term clock in `CK0`, the latch
+  enable, and set or reset in `RI1` and `RI2`.
+- `XORL` is the term of the macrocell's XOR input, `XORR` the sum beside it.
+- There is no T flip-flop; write its XOR form. A macrocell has a set or a
+  reset, not both.
+
+`+pu` sets the pull-up fuse of an M5A part. `SIGNATURE` and `GROUP` records
+have no effect and give a warning.
 
 ## Regression tests
 
