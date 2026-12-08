@@ -267,9 +267,11 @@ Mach5ClusterRange mach5_steering_clusters(unsigned cell);
 // or -1 when no macrocell in its reach has that number modulo 8.
 int mach5_steering_target(unsigned cluster, unsigned value);
 
-// The two power fuses of a block as a number, the first fuse lowest. M5
-// parts exchange the codes of the two middle levels.
-unsigned mach5_power_code(Mach5Family family, Mach5Power power);
+// The two power fuses of a block as a number, the first fuse lowest: 0 low,
+// 1 medium low, 2 medium high, 3 high. M5 parts on the dies with fewer than
+// five segments (128, 192 and 256 macrocells) exchange the codes of the two
+// middle levels. The larger M5 dies and all M5A and M5LV parts do not.
+unsigned mach5_power_code(const Mach5DeviceLayout& layout, Mach5Family family, Mach5Power power);
 
 std::vector<std::string> mach5_device_names();
 const Mach5DeviceLayout& mach5_device_layout(const std::string& device);

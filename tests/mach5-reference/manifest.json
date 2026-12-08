@@ -16,7 +16,7 @@
    "part": "M5-128/68-10YC",
    "package": "100PQFP",
    "name": "pwr5",
-   "covers": "The four power levels on five used blocks, in the codes of the M5 family; a register beside combinatorial macrocells; signals routed through level 3.",
+   "covers": "The four power levels on five used blocks, in the codes of M5 parts on the dies of fewer than five segments; a register beside combinatorial macrocells; signals routed through level 3.",
    "sha256": {
     "MACH128100/pwr5.JED": "4226723fa06e33eb98d98d7d4f85bd46bea701875d8ccc76396f96c310c4d3bc"
    }
@@ -159,6 +159,16 @@
    "covers": "Combinatorial macrocells of up to four product terms on the die of five segments.",
    "sha256": {
     "MACH320160/c445.JED": "c196cadbca6394e37f9ae8e0c6255b500e9a0b2e714a7b80f3490c58f48c2fae"
+   }
+  },
+  {
+   "device": "MACH320208",
+   "part": "M5-320/160-7HC",
+   "package": "208PQFP",
+   "name": "fp01",
+   "covers": "Medium high power on the one used block of an M5 part on the die of five segments, where M5 parts hold the two middle power levels in the codes of the other families.",
+   "sha256": {
+    "MACH320208/fp01.JED": "ce2eb45f99bbd67813e9814bef1bac66fd3ca8a8724f13c9cee311123a2d47ea"
    }
   },
   {

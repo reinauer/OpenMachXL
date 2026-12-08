@@ -359,32 +359,72 @@ static void check_electrical_fields()
     // fuses and then the slew fuses of macrocells 15 to 0; block 5 of 8 is
     // the third.
     const std::size_t block = 18 * 2;
+    // The two power fuses hold 0 for low, 1 for medium low, 2 for medium
+    // high and 3 for high, the first fuse lowest. M5 parts on the dies with
+    // fewer than five segments exchange the two middle codes: the die of
+    // 256 macrocells does, the die of 320 does not.
     struct Level
     {
+        const char* device;
         Mach5Family family;
         Mach5Power power;
-        Fuses fuses;
+        std::vector<unsigned> fuses;  // of the two power fuses
     };
     const Level levels[] = {
-        {Mach5Family::M5, Mach5Power::Low, {}},
-        {Mach5Family::M5, Mach5Power::MediumLow, {block + 1}},
-        {Mach5Family::M5, Mach5Power::MediumHigh, {block}},
-        {Mach5Family::M5, Mach5Power::High, {block, block + 1}},
-        {Mach5Family::M5A, Mach5Power::Low, {}},
-        {Mach5Family::M5A, Mach5Power::MediumLow, {block}},
-        {Mach5Family::M5A, Mach5Power::MediumHigh, {block + 1}},
-        {Mach5Family::M5A, Mach5Power::High, {block, block + 1}},
-        {Mach5Family::M5LV, Mach5Power::Low, {}},
-        {Mach5Family::M5LV, Mach5Power::MediumLow, {block}},
-        {Mach5Family::M5LV, Mach5Power::MediumHigh, {block + 1}},
-        {Mach5Family::M5LV, Mach5Power::High, {block, block + 1}},
+        {"MACH128100", Mach5Family::M5, Mach5Power::Low, {}},
+        {"MACH128100", Mach5Family::M5, Mach5Power::MediumLow, {1}},
+        {"MACH128100", Mach5Family::M5, Mach5Power::MediumHigh, {0}},
+        {"MACH128100", Mach5Family::M5, Mach5Power::High, {0, 1}},
+        {"MACH128100", Mach5Family::M5A, Mach5Power::Low, {}},
+        {"MACH128100", Mach5Family::M5A, Mach5Power::MediumLow, {0}},
+        {"MACH128100", Mach5Family::M5A, Mach5Power::MediumHigh, {1}},
+        {"MACH128100", Mach5Family::M5A, Mach5Power::High, {0, 1}},
+        {"MACH128100", Mach5Family::M5LV, Mach5Power::Low, {}},
+        {"MACH128100", Mach5Family::M5LV, Mach5Power::MediumLow, {0}},
+        {"MACH128100", Mach5Family::M5LV, Mach5Power::MediumHigh, {1}},
+        {"MACH128100", Mach5Family::M5LV, Mach5Power::High, {0, 1}},
+        {"MACH256208", Mach5Family::M5, Mach5Power::MediumLow, {1}},
+        {"MACH256208", Mach5Family::M5, Mach5Power::MediumHigh, {0}},
+        {"MACH256208", Mach5Family::M5A, Mach5Power::MediumLow, {0}},
+        {"MACH256208", Mach5Family::M5LV, Mach5Power::MediumHigh, {1}},
+        {"MACH320208", Mach5Family::M5, Mach5Power::Low, {}},
+        {"MACH320208", Mach5Family::M5, Mach5Power::MediumLow, {0}},
+        {"MACH320208", Mach5Family::M5, Mach5Power::MediumHigh, {1}},
+        {"MACH320208", Mach5Family::M5, Mach5Power::High, {0, 1}},
+        {"MACH320208", Mach5Family::M5A, Mach5Power::MediumLow, {0}},
+        {"MACH320208", Mach5Family::M5LV, Mach5Power::MediumHigh, {1}},
+        {"MACH384208", Mach5Family::M5, Mach5Power::MediumHigh, {1}},
+        {"MACH512352", Mach5Family::M5, Mach5Power::MediumLow, {0}},
     };
     for (const auto& level : levels) {
-        auto physical                     = empty_mach5(d);
+        const auto& die                   = device_layout(level.device);
+        const std::size_t first           = 18 * std::size_t(die.blocks() - 1 - test_block);
+        auto physical                     = empty_mach5(die);
         physical.blocks[test_block].power = level.power;
-        const auto image                  = encode_mach5(d, level.family, physical);
-        CHECK(charged(image) == level.fuses && programmed(image).empty());
-        CHECK(decode_mach5(d, level.family, image).blocks[test_block].power == level.power);
+        const auto image                  = encode_mach5(die, level.family, physical);
+        Fuses expected;
+        for (auto fuse : level.fuses)
+            expected.push_back(first + fuse);
+        CHECK(charged(image) == expected && programmed(image).empty());
+        CHECK(decode_mach5(die, level.family, image).blocks[test_block].power == level.power);
+    }
+    {
+        // tests/mach5-reference/MACH320208/fp01.JED, an M5-320/160-7HC fit
+        // whose constraint asked for medium high power: these are the
+        // electrical fuses at 1 in that file. Its one used block, 1A, is at
+        // medium high power with five fast outputs; the others are at low
+        // power. Read with the exchanged codes it would be at medium low.
+        const auto& die = device_layout("MACH320208");
+        auto image      = encode_mach5(die, Mach5Family::M5, empty_mach5(die));
+        for (std::size_t fuse : {271, 276, 278, 282, 284, 286, 360})
+            image.electrical[fuse] = 1;
+        const auto decoded = decode_mach5(die, Mach5Family::M5, image);
+        for (unsigned b = 0; b < die.blocks(); ++b)
+            CHECK(decoded.blocks[b].power == (b == 4 ? Mach5Power::MediumHigh : Mach5Power::Low));
+        for (unsigned cell = 0; cell < 16; ++cell)
+            CHECK(decoded.blocks[4].fast_slew[cell] ==
+                  (cell == 1 || cell == 3 || cell == 5 || cell == 9 || cell == 11));
+        CHECK(decoded.turbo == 1);
     }
     for (auto family : {Mach5Family::M5, Mach5Family::M5A, Mach5Family::M5LV}) {
         for (unsigned cell = 0; cell < 16; ++cell) {
