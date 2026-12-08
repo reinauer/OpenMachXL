@@ -29,8 +29,9 @@ const std::vector<MachDeviceLayout>& device_layout_table()
         }
         const auto lattice = [](MachDeviceLayout& item) {
             item.lattice_electrical      = true;
-            item.electrical_prefix_count = 1;
-            item.electrical_count        = 1 + item.blocks * (1 + item.ios_per_block()) + (item.pull_up ? 1u : 0u);
+            item.electrical_prefix_count = item.zero_hold_bit ? 1 : 0;
+            item.electrical_count =
+                item.electrical_prefix_count + item.blocks * (1 + item.ios_per_block()) + (item.pull_up ? 1u : 0u);
         };
         // MACH446 writes the Lattice form; MACHXL's per-macrocell form
         // stays available for --compatibility.
@@ -66,6 +67,70 @@ const std::vector<MachDeviceLayout>& device_layout_table()
             item.clock_pins              = package.clock_pins;
             item.legacy_electrical_count = 0;
             item.low_power_count         = item.die == "MACH446" ? item.blocks * item.cells : 0;
+            lattice(item);
+            data.push_back(std::move(item));
+        }
+        struct Die
+        {
+            const char *device, *rules;
+            unsigned pins, blocks, slots, rows, fuses;
+            bool zero_hold, pull_up;
+            std::vector<unsigned> io_pins, dedicated_pins, dedicated_sources, clock_pins, mux_sources;
+            std::vector<std::size_t> selects, product_rows, macrocell_words, control_bits;
+            std::vector<MachDeviceLayout::FuseSection> sections;
+        };
+        static const Die dies[] = {
+#include "device_lattice_dies.inc"
+        };
+        for (const auto& die : dies) {
+            auto item   = *std::find_if(data.begin(), data.end(), [&](const auto& d) { return d.device == die.rules; });
+            item.device = die.device;
+            item.die    = die.rules;
+            item.package           = die.device;
+            item.pins              = die.pins;
+            item.blocks            = die.blocks;
+            item.slots             = die.slots;
+            item.rows              = die.rows;
+            item.fuse_count        = die.fuses;
+            item.io_pins           = die.io_pins;
+            item.dedicated_pins    = die.dedicated_pins;
+            item.dedicated_sources = die.dedicated_sources;
+            item.clock_pins        = die.clock_pins;
+            item.mux_sources       = {die.mux_sources};
+            require_valid_encoding(die.mux_sources.size() == item.muxes * item.slots &&
+                                       die.selects.size() == item.blocks * item.muxes * item.slots &&
+                                       die.product_rows.size() == item.blocks * item.rows &&
+                                       die.macrocell_words.size() == item.blocks * item.cells &&
+                                       die.control_bits.size() == item.blocks * 4,
+                                   "die tables differ from its dimensions");
+            item.mux_select_addresses.assign(item.blocks, std::vector<std::vector<std::size_t>>(item.muxes));
+            item.product_row_addresses.assign(item.blocks, {});
+            item.macrocell_word_addresses.assign(item.blocks, {});
+            item.control_bit_addresses.assign(item.blocks, {});
+            for (unsigned b = 0; b < item.blocks; ++b) {
+                for (unsigned mux = 0; mux < item.muxes; ++mux) {
+                    const auto first = die.selects.begin() + (b * item.muxes + mux) * item.slots;
+                    item.mux_select_addresses[b][mux].assign(first, first + item.slots);
+                }
+                const auto rows = die.product_rows.begin() + b * item.rows;
+                item.product_row_addresses[b].assign(rows, rows + item.rows);
+                const auto words = die.macrocell_words.begin() + b * item.cells;
+                item.macrocell_word_addresses[b].assign(words, words + item.cells);
+                const auto clocks = die.control_bits.begin() + b * 4;
+                item.control_bit_addresses[b].assign(clocks, clocks + 4);
+            }
+            item.fuse_sections = die.sections;
+            item.row_width     = 80;
+            // The original geometry fields do not describe these dies.
+            item.block_bases.assign(item.blocks, 0);
+            item.block_offsets.assign(item.blocks, 0);
+            item.macrocell_bases         = {0};
+            item.subblock_stride         = 0;
+            item.zero_hold_bit           = die.zero_hold;
+            item.slew_ascending          = !die.zero_hold;
+            item.pull_up                 = die.pull_up;
+            item.legacy_electrical_count = 0;
+            item.low_power_count         = 0;
             lattice(item);
             data.push_back(std::move(item));
         }
@@ -120,7 +185,7 @@ std::vector<int> mach_steering_clusters(const MachDeviceLayout& layout, int cell
 }
 unsigned mach_node_limit(const MachDeviceLayout& layout)
 {
-    const bool input_registers = layout.device.compare(0, 5, "MACH4") == 0;
+    const bool input_registers = layout.die.compare(0, 5, "MACH4") == 0;
     return layout.blocks * layout.cells + 1 + (input_registers ? unsigned(layout.io_pins.size()) : 0u);
 }
 std::vector<std::string> mach_device_codec_names()
@@ -163,6 +228,8 @@ std::vector<std::size_t> MachDeviceLayout::mux_addresses(unsigned block, unsigne
 {
     validate_block_index(*this, block);
     require_valid_encoding(mux < muxes, "device mux out of range");
+    if (explicit_addresses())
+        return mux_select_addresses[block][mux];
     std::vector<std::size_t> addresses;
     if (legacy110) {
         if (mux == 16 || mux == 17)
@@ -188,6 +255,8 @@ std::size_t MachDeviceLayout::product_address(unsigned block, unsigned row, unsi
 {
     validate_block_index(*this, block);
     require_valid_encoding(row < rows && mux < muxes, "device product address out of range");
+    if (explicit_addresses())
+        return product_row_addresses[block][row] + mux * 2;
     // MACH110 stores products in a separate global AND array.
     auto base = legacy110 ? block * rows * muxes * 2
                           : block_bases[block] + muxes * mux_planes.size() * (subblock_stride ? 2 : 1) +
@@ -203,6 +272,8 @@ std::size_t MachDeviceLayout::macrocell_address(unsigned block, unsigned cell) c
 {
     validate_block_index(*this, block);
     require_valid_encoding(cell < cells, "device macrocell out of range");
+    if (explicit_addresses())
+        return macrocell_word_addresses[block][cell];
     return (legacy110 ? macrocell_bases[block]
                       : block_bases[block] + macrocell_bases[0] + subblock_stride * block_offsets[block]) +
            (alternate_macrocell_bits
@@ -213,6 +284,13 @@ std::size_t MachDeviceLayout::block_control_address(unsigned block) const
 {
     require_valid_encoding(one_hot, "device has no block control field");
     return macrocell_address(block, 0) - 4;
+}
+std::size_t MachDeviceLayout::block_control_bit(unsigned block, unsigned bit) const
+{
+    require_valid_encoding(bit < 4, "block control bit out of range");
+    if (explicit_addresses())
+        return control_bit_addresses[block][bit];
+    return block_control_address(block) + bit;
 }
 MachDevicePhysical empty_mach_device(const MachDeviceLayout& d)
 {
@@ -247,7 +325,9 @@ FuseImage encode_mach_device(const MachDeviceLayout& d, const MachDevicePhysical
     image.device    = d.device;
     image.design    = design;
     image.pin_count = d.pins;
-    image.fuses.resize(d.fuse_count);
+    // Spare fuses of explicitly addressed dies stay 1; every owned fuse is
+    // written below.
+    image.fuses.assign(d.fuse_count, d.explicit_addresses() ? 1 : 0);
     for (unsigned b = 0; b < d.blocks; ++b) {
         const auto& block = p.blocks[b];
         require_valid_encoding(block.mux_codes.size() == d.muxes && block.products.size() == d.rows &&
@@ -273,7 +353,7 @@ FuseImage encode_mach_device(const MachDeviceLayout& d, const MachDevicePhysical
         if (d.one_hot) {
             require_valid_encoding(block.control_word < 16, "block control exceeds physical width");
             for (unsigned bit = 0; bit < 4; ++bit)
-                image.fuses.at(d.block_control_address(b) + bit) = (block.control_word >> bit) & 1;
+                image.fuses.at(d.block_control_bit(b, bit)) = (block.control_word >> bit) & 1;
         }
         for (unsigned cell = 0; cell < d.cells; ++cell) {
             auto word = block.macrocell_words[cell];
@@ -287,8 +367,8 @@ FuseImage encode_mach_device(const MachDeviceLayout& d, const MachDevicePhysical
         const auto ios = d.ios_per_block();
         for (unsigned b = d.blocks; b-- > 0;) {
             image.electrical.push_back(p.block_low_power[b]);
-            for (unsigned io = ios; io-- > 0;)
-                image.electrical.push_back(p.slow_slew[b * ios + io]);
+            for (unsigned k = 0; k < ios; ++k)
+                image.electrical.push_back(p.slow_slew[b * ios + (d.slew_ascending ? k : ios - 1 - k)]);
         }
         if (d.pull_up)
             image.electrical.push_back(p.pull_up);
@@ -323,7 +403,7 @@ MachDevicePhysical decode_mach_device(const FuseImage& image)
             }
         if (d.one_hot)
             for (unsigned bit = 0; bit < 4; ++bit)
-                block.control_word |= image.fuses.at(d.block_control_address(b) + bit) << bit;
+                block.control_word |= image.fuses.at(d.block_control_bit(b, bit)) << bit;
         for (unsigned cell = 0; cell < d.cells; ++cell)
             for (unsigned bit = 0; bit < d.macrocell_width(cell); ++bit)
                 block.macrocell_words[cell] |= image.fuses.at(d.macrocell_address(b, cell) + bit) << bit;
@@ -334,8 +414,8 @@ MachDevicePhysical decode_mach_device(const FuseImage& image)
         auto bit       = image.electrical.begin() + d.electrical_prefix_count;
         for (unsigned b = d.blocks; b-- > 0;) {
             p.block_low_power[b] = *bit++;
-            for (unsigned io = ios; io-- > 0;)
-                p.slow_slew[b * ios + io] = *bit++;
+            for (unsigned k = 0; k < ios; ++k)
+                p.slow_slew[b * ios + (d.slew_ascending ? k : ios - 1 - k)] = *bit++;
         }
         if (d.pull_up)
             p.pull_up = *bit;

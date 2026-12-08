@@ -33,6 +33,21 @@ pull-up bit.
 | M4-256/128, M4A-256/128 | 256 BGA | MACH467, MACH467A | MACH465 |
 | M4A3-256/128 | 256 fpBGA | MACH470A; MACH470 without the pull-up bit | MACH465 |
 
+The smallest Lattice parts have dies of their own. The fitter treats the
+32/32 die like MACH355 (one macrocell per I/O cell, no input registers) and
+the 64/32 die like MACH445, with the dies' own switch matrices and fuse maps.
+Both have two clock pins: block clocks 2 and 3 come from the same pins as
+clocks 0 and 1.
+
+| Lattice part | Package | Device | Die |
+| --- | --- | --- | --- |
+| M4-32/32, M4A-32/32 | 44 PLCC | MACH432, MACH432A | 32/32 |
+| M4-32/32, M4A-32/32 | 44 TQFP | MACH433, MACH433A | 32/32 |
+| M4-32/32, M4A-32/32 | 48 TQFP | MACH434, MACH434A | 32/32 |
+| M4-64/32, M4A-64/32 | 44 PLCC | MACH463, MACH463A | 64/32 |
+| M4-64/32, M4A-64/32 | 44 TQFP | MACH464, MACH464A | 64/32 |
+| M4-64/32, M4A-64/32 | 48 TQFP | MACH468, MACH468A | 64/32 |
+
 Pins of the array packages are numbered by ball index, as in the Lattice
 device data. On the 256-ball BGA, inputs 393 and 394 follow the data sheet
 (ball D10 is pin 132, C10 is pin 131); earlier device data exchanged them.
@@ -208,6 +223,9 @@ these the way the Lattice fitter does by default:
 - An I/O cell whose output can be enabled has a slow slew rate; other I/O
   cells keep the fast setting.
 - The pull-up bit is clear, which selects bus hold on the inputs.
+
+The 32/32 die has no zero-hold-time bit and lists the slew bits of a block
+from I/O cell 0 up.
 
 MachXL 2.1 wrote 129 electrical fuses for MACH446, one power bit per
 macrocell, which does not match the device; OpenMACHXL writes that form only

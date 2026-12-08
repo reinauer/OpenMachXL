@@ -46,20 +46,31 @@ int main(int argc,char**argv) {
         for(unsigned b=0;b<d.blocks;++b) {
             for(unsigned m=0;m<d.muxes;++m)for(auto a:d.mux_addresses(b,m))mark(a);
             for(unsigned r=0;r<d.rows;++r)for(unsigned m=0;m<d.muxes;++m){auto a=d.product_address(b,r,m);mark(a);mark(a+1);}
-            if(d.one_hot)for(unsigned bit=0;bit<4;++bit)mark(d.block_control_address(b)+bit);
+            if (d.one_hot)
+                for (unsigned bit = 0; bit < 4; ++bit)
+                    mark(d.block_control_bit(b, bit));
             for(unsigned c=0;c<d.cells;++c)for(unsigned bit=0;bit<d.macrocell_width(c);++bit)mark(d.macrocell_address(b,c)+bit);
         }
-        check(std::all_of(visits.begin(),visits.end(),[](auto n){return n==1;}),"physical map has overlaps or holes");
+        // Dies with explicit addresses have spare fuses, always 1: the
+        // x-field columns outside the macrocell words and clock bits.
+        const auto spares = std::count(visits.begin(), visits.end(), 0u);
+        check(std::all_of(visits.begin(), visits.end(),
+                          [&](auto n) { return n == 1 || (n == 0 && d.explicit_addresses()); }),
+              "physical map has overlaps or holes");
+        if (d.explicit_addresses())
+            check(spares == (d.blocks == 2 ? 2372 : 4380), "spare fuse count differs from the die");
         if(d.die!=name) {
-            // Lattice packages of a die: no MACHXL reference exists.
+            // Lattice packages and dies: no MACHXL reference exists.
             FuseImage image;image.device=name;image.pin_count=d.pins;image.fuses.resize(d.fuse_count);
-            for(std::size_t i=0;i<image.fuses.size();++i)image.fuses[i]=((i*0x9e37u)>>(i%13))&1;
+            for (std::size_t i = 0; i < image.fuses.size(); ++i)
+                image.fuses[i] = visits[i] ? ((i * 0x9e37u) >> (i % 13)) & 1 : 1;
             image.electrical.resize(d.electrical_count);
             for(std::size_t i=0;i<image.electrical.size();++i)image.electrical[i]=i%3==1;
             auto encoded=encode_mach_device(d,decode_mach_device(image));
             check(encoded.fuses==image.fuses&&encoded.electrical==image.electrical,"package physical bits did not round trip");
             check(encoded.user_code.size()==32,"Lattice package without user signature");
-            std::cout<<name<<" "<<d.fuse_count<<" main / "<<d.electrical_count<<" electrical bits (package of "<<d.die<<")\n";
+            std::cout << name << " " << d.fuse_count << " main / " << d.electrical_count << " electrical bits ("
+                      << (d.explicit_addresses() ? "rules of " : "package of ") << d.die << ")\n";
             continue;
         }
         auto original=read_reference(std::string(argv[1])+"/M"+name.substr(4)+".JED");
@@ -114,6 +125,17 @@ int main(int argc,char**argv) {
     }
     check(mach_device_layout("MACH466").clock_pins==mach_device_layout("MACH465").clock_pins&&
           mach_device_layout("MACH467").clock_pins==std::vector<unsigned>({31,227,226,30}),"package clock order");
+    check(mach_device_layout("MACH432").electrical_count == 34 &&
+              mach_device_layout("MACH432A").electrical_count == 35 &&
+              mach_device_layout("MACH463").electrical_count == 37 &&
+              mach_device_layout("MACH468A").electrical_count == 38,
+          "small-die electrical counts");
+    // 64/32 clock bits: x bits 3, 7, 9, 11 of CSM row 0 (A, B) or 8 (C, D) of a half.
+    check(mach_device_layout("MACH463").control_bit_addresses[3] == std::vector<std::size_t>({709, 713, 715, 717}) &&
+              mach_device_layout("MACH463").control_bit_addresses[1][0] == 15189,
+          "64/32 clock bits");
+    check(mach_device_layout("MACH432").control_bit_addresses[1] == std::vector<std::size_t>({469, 473, 475, 477}),
+          "32/32 clock bits");
     check(mach_package("MACH466A")=="MACH465"&&mach_package("MACH436")=="MACH435"&&mach_package("MACH447")=="MACH447",
           "package identity");
     const auto& a=mach_device_layout("MACH110");

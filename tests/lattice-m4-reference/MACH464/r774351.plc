@@ -1,0 +1,28 @@
+|--------------------------------------------|
+|- ispLEVER Fitter Report File              -|
+|- Version (null)                       -|
+|- (c)Copyright, Lattice Semiconductor 2002 -|
+|--------------------------------------------|
+
+
+; Source file r774351.pla
+; FITTER-generated Placements.
+; DEVICE   mach464
+; DATE     Mon Dec 07 18:51:52 2026
+
+
+Pin   5  clk
+Pin   27  clk2
+Pin   1  i0
+Pin   3  i1
+Pin   2  i2
+Pin   13  o0 Reg  ; S6=1  S9=1  Pair 26
+Pin   37  o1 Comb ; S6=1  S9=1  Pair 80
+Pin   20  o2 Reg  ; S6=1  S9=1  Pair 50
+Pin   42  o3 Reg  ; S6=1  S9=1  Pair 2
+Pin   35  o4 Comb ; S6=1  S9=1  Pair 74
+Node  26  RN_o0 Reg  ; S6=1  S9=1 
+Node  50  RN_o2 Reg  ; S6=1  S9=1 
+Node  2  RN_o3 Reg  ; S6=1  S9=1 
+; Unused Pins & Nodes
+; rst 

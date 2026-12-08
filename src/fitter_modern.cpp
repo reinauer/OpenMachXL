@@ -46,7 +46,7 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
     discard_combinatorial_storage_controls(pla.outputs, pla.terms);
     FitterNoticeGuard notices([&] {
         std::set<std::string> registers;
-        if (d.device != "MACH355")
+        if (d.die != "MACH355")
             for (const auto& pin : original_design.pins)
                 if (!pin.node && !pin.pair.empty())
                     registers.insert(pin.pair);
