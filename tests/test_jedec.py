@@ -39,6 +39,16 @@ class JedecTests(unittest.TestCase):
         b = parse(frame("MACH110\nA*QF4*F0*"))
         self.assertFalse(compare(a, b)["equal"])
 
+    def test_mach5_part_number_note_names_the_device(self):
+        a = parse(frame("File for: a tool\r\nCreated on: a day\r\n*\r\nNOTE DEVICE AMD M5A-128/68-5YC *QF4*F0*"))
+        self.assertEqual(a.device, "M5A-128/68-5YC")
+        b = parse(frame("MACH128100\r\nDESIGN*NOTE DEVICE AMD M5A-128/68-5YC *QF4*F0*"))
+        self.assertTrue(compare(a, b)["equal"])
+        c = parse(frame("MACH128100\r\nDESIGN*NOTE DEVICE AMD M5-128/68-10YC *QF4*F0*"))
+        self.assertFalse(compare(b, c)["equal"])
+        # Other notes name no device.
+        self.assertIsNone(parse(frame("QF4*F0*NOTE PINS M5-128/68-7YC : 5*")).device)
+
     def test_security_and_unknown_records_cannot_differ_silently(self):
         for left, right in [("G0", "G1"), ("X 123", "X 124"), ("V1 0X", "V1 1X")]:
             a = parse(frame(f"QF8*F0*C0000*{left}*"))

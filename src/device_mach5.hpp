@@ -1,5 +1,7 @@
 #pragma once
 
+#include "jedec.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -17,7 +19,8 @@ namespace machxl {
 // lines. Level 3 joins lines of different segments through the
 // segment-interconnect lines of the die.
 //
-// This layer describes the fuse map, the wiring and the pins. It chooses no
+// This layer describes the fuse map, the wiring and the pins, and converts a
+// programmed device between its fields and its fuses. It chooses no
 // placement and no route.
 
 enum class Mach5Family : std::uint8_t
@@ -76,47 +79,54 @@ struct Mach5Fuse
     unsigned bit;
 };
 
-// Macrocell word: the first fuse of each field, counted from the first fuse
-// of the word. A field of several fuses holds its lowest bit first.
+// The 12 fuses of a macrocell word as fields, in fuse order. A field of
+// several fuses holds its lowest bit first. The defaults are the fuses at 1.
 struct Mach5MacrocellWord
 {
     static constexpr unsigned bits = 12;
-    // 0: term 0 of the cluster with this macrocell's number is the second
-    // input of the macrocell's XOR gate, wherever the rest of that cluster
-    // is steered. 1: it is an OR term like the other three.
-    static constexpr unsigned xor_term = 0;
-    static constexpr unsigned polarity = 1;  // 1: inverted
-    // Three bits. They steer the cluster with this macrocell's number: the
+    // Fuse 0. 0: term 0 of the cluster with this macrocell's number is the
+    // second input of the macrocell's XOR gate, wherever the rest of that
+    // cluster is steered. 1: it is an OR term like the other three.
+    std::uint8_t xor_term = 1;
+    // Fuse 1. 1: inverted.
+    std::uint8_t polarity = 1;
+    // Fuses 2-4. They steer the cluster with this macrocell's number: the
     // target macrocell modulo 8.
-    static constexpr unsigned steer = 2;
-    static constexpr unsigned clock = 5;  // two bits: block clock line 0..3
-    // Two bits: 0 always enabled, 1 OE0, 2 OE1, 3 disabled.
-    static constexpr unsigned output_enable = 7;
-    // Two bits: set/reset line RI0..RI2 of a register. 3: no register; the
-    // next bit then tells a latch (0, enabled by RI2) from a combinatorial
+    std::uint8_t steer = 7;
+    // Fuses 5-6: block clock line 0..3.
+    std::uint8_t clock = 3;
+    // Fuses 7-8: 0 always enabled, 1 OE0, 2 OE1, 3 disabled.
+    std::uint8_t output_enable = 3;
+    // Fuses 9-10: set/reset line RI0..RI2 of a register. 3: no register;
+    // `preset` then tells a latch (0, enabled by RI2) from a combinatorial
     // macrocell (1).
-    static constexpr unsigned set_reset = 9;
-    static constexpr unsigned preset    = 11;  // register: 0 reset, 1 preset
+    std::uint8_t set_reset = 3;
+    // Fuse 11. Register: 0 reset, 1 preset.
+    std::uint8_t preset = 1;
 };
 
-// Block word, counted like the macrocell word.
+// The 13 fuses of a block word as fields, in fuse order.
 struct Mach5BlockWord
 {
     static constexpr unsigned bits = 13;
-    // One fuse for each of the two input muxes of a block; 1 when unused.
-    static constexpr unsigned input_mux = 0;
-    // Three selectors of two bits, for clock line 0, for line 1 and for
-    // lines 2 and 3: 3 minus the number of the clock pin.
-    static constexpr unsigned pin_clock = 2;
-    // 1: clock line 0 is the selected pin clock, enabled by CK0.
-    // 0: it is the term CK0 itself.
-    static constexpr unsigned clock0_enable   = 8;
-    static constexpr unsigned clock0_polarity = 9;  // 1: rising edge, true term
-    // 1: clock line 3 is the complement of line 2, and CK3 enables both.
-    // 0: line 3 is the term CK3.
-    static constexpr unsigned clock23_mode = 10;
-    static constexpr unsigned ri1_polarity = 11;  // 1: true term
-    static constexpr unsigned ri2_polarity = 12;  // 1: true term
+    // Fuses 0-1: one for each of the two input muxes of a block; 1 when
+    // unused.
+    std::array<std::uint8_t, 2> input_mux{1, 1};
+    // Fuses 2-7: the clock pin 0..3 behind clock line 0, behind line 1 and
+    // behind lines 2 and 3. Each has two fuses, which hold 3 minus the
+    // number of the pin.
+    std::array<std::uint8_t, 3> pin_clock{0, 0, 0};
+    // Fuse 8. 1: clock line 0 is its pin clock, enabled by CK0. 0: it is
+    // the term CK0 itself.
+    std::uint8_t clock0_enable = 1;
+    // Fuse 9. 1: rising edge, true term.
+    std::uint8_t clock0_polarity = 1;
+    // Fuse 10. 1: clock line 3 is the complement of line 2, and CK3 enables
+    // both. 0: line 3 is the term CK3.
+    std::uint8_t clock23_mode = 1;
+    // Fuses 11 and 12. 1: true term.
+    std::uint8_t ri1_polarity = 1;
+    std::uint8_t ri2_polarity = 1;
 };
 
 enum class Mach5PinKind : std::uint8_t
@@ -279,5 +289,64 @@ const Mach5Part* mach5_find_part(const std::string& type, char package_letter);
 // By ordering part number, such as M5-256/160-7YC: part type, speed,
 // package letter and temperature grade. Speed and grade are not checked.
 const Mach5Part* mach5_find_part(const std::string& number);
+
+// A programmed device, field by field. Every main and electrical fuse
+// belongs to exactly one field, so encode_mach5() and decode_mach5() convert
+// between the two forms without loss. A field holds the value of its fuses,
+// the lowest bit first, unless noted.
+struct Mach5Physical
+{
+    // One array input in a product term: its two fuses, the one of the true
+    // literal lowest. A fuse at 0 connects its literal.
+    enum class Literal : std::uint8_t
+    {
+        Contradiction = 0,  // both literals: the term is constant 0
+        Negative      = 1,  // the complement of the input
+        Positive      = 2,  // the input
+        DontCare      = 3   // the input is not in the term
+    };
+    using Term = std::array<Literal, Mach5DeviceLayout::inputs_per_block>;
+
+    struct Block
+    {
+        // Every main fuse 1 and every electrical fuse 0.
+        Block();
+        // Select of each array input's level-1 mux: 0-6 a line of the
+        // segment, 7 the local source.
+        std::array<std::uint8_t, Mach5DeviceLayout::inputs_per_block> level1_selects;
+        // The unused fuse beside each level-1 select.
+        std::array<std::uint8_t, Mach5DeviceLayout::inputs_per_block> level1_spares;
+        // Select of each source element's level-2 switch: 0-2 a line of the
+        // segment, 3 none.
+        std::array<std::uint8_t, Mach5DeviceLayout::elements_per_block> level2_selects;
+        std::array<Term, Mach5DeviceLayout::control_terms> control_terms;  // by Mach5Control
+        // [4 * cluster + term]
+        std::array<Term, Mach5DeviceLayout::cells_per_block * Mach5DeviceLayout::terms_per_cluster> cluster_terms;
+        std::array<Mach5MacrocellWord, Mach5DeviceLayout::cells_per_block> macrocells;
+        Mach5BlockWord word;
+        // Electrical fuses.
+        Mach5Power power = Mach5Power::Low;
+        std::array<std::uint8_t, Mach5DeviceLayout::cells_per_block> fast_slew{};  // by macrocell
+    };
+    std::vector<Block> blocks;
+    // Select of each clock pin that enters the array as a signal: 0-2 a line
+    // of its segment, 3 none.
+    std::array<std::uint8_t, 4> clock_selects{3, 3, 3, 3};
+    // Level 3, [lines * segment + segment-interconnect line]. Select: 0-2 a
+    // line of the segment, 3 none. Direction: 0 the segment drives the
+    // segment-interconnect line, 1 it listens.
+    std::vector<std::uint8_t> level3_selects, level3_listens;
+    // Electrical fuses.
+    std::uint8_t turbo   = 0;
+    std::uint8_t pull_up = 0;  // M5A only
+};
+// A device with every main fuse at 1 and every electrical fuse at 0.
+Mach5Physical empty_mach5(const Mach5DeviceLayout& layout);
+
+// The image names the device of the layout. Its JEDEC form also needs the
+// ordering part number in FuseImage::device_label.
+FuseImage encode_mach5(const Mach5DeviceLayout& layout, Mach5Family family, const Mach5Physical& physical,
+                       const std::string& design = {});
+Mach5Physical decode_mach5(const Mach5DeviceLayout& layout, Mach5Family family, const FuseImage& image);
 
 }  // namespace machxl
