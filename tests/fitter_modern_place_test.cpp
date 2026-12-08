@@ -297,7 +297,9 @@ int main() {
             }
             return PlacementRouteFeedback{};
         });
-    CHECK(route_attempts==2 && continued.cells[3]==4 && continued.cells[2]==0);
+    // The retried owner advances from cell0 to cell4. The rebuilt suffix
+    // does not take the vacated cell0.
+    CHECK(route_attempts==2 && continued.cells[3]==4 && continued.cells[2]==8);
     auto nine=place_mach_modern(d,design(9));
     CHECK((nine.pins==std::vector<int>{3,4,52,77,29,71,14,56,8,35,50}));
     CHECK((nine.cells==std::vector<int>{-1,-1,68,112,32,96,16,80,0,48,64}));

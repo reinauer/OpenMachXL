@@ -55,7 +55,10 @@ inline bool search_output_candidates(
     // checking output pads. A later block's cell failure therefore retains
     // earlier cells even if their pads would subsequently conflict.
     bool check_pads = false;
-    auto fill       = [&](unsigned block, const std::vector<std::size_t>& order, std::size_t start) {
+    // After a routing failure, the cell the retried owner leaves stays
+    // unavailable to the owners placed after it, as in MACHFITR.
+    int vacated = -1;
+    auto fill   = [&](unsigned block, const std::vector<std::size_t>& order, std::size_t start) {
         std::size_t position = start;
         for (;;) {
             check_fitting_budget();
@@ -78,7 +81,9 @@ inline bool search_output_candidates(
             if (f.initialized && f.cursor < f.list.size() && !reverse_visit_costs.empty())
                 record_fitting_logical_revisit(reverse_visit_costs.at(id));
             if (!f.initialized) {
-                f.list        = operations[id].candidates();
+                f.list = operations[id].candidates();
+                if (vacated >= 0)
+                    f.list.erase(std::remove(f.list.begin(), f.list.end(), unsigned(vacated)), f.list.end());
                 f.cursor      = 0;
                 f.initialized = true;
             }
@@ -152,13 +157,17 @@ inline bool search_output_candidates(
                 selected.push_back(id);
         const auto selected_target = std::find(selected.begin(), selected.end(), *target);
         const auto start           = std::size_t(selected_target - selected.begin());
+        const auto& owner          = frames[*target];
+        vacated = result.routing && owner.placed && owner.cursor > 0 ? int(owner.list[owner.cursor - 1]) : -1;
         for (auto it = selected.end(); it != selected_target;) {
             --it;
             remove(*it);
             if (it != selected_target)
                 frames[*it].initialized = false;
         }
-        if (!fill(block_of[*target], selected, start))
+        const bool refilled = fill(block_of[*target], selected, start);
+        vacated             = -1;
+        if (!refilled)
             return false;
     }
 }

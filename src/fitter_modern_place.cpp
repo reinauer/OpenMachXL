@@ -1487,8 +1487,10 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
                 }
             if (!result.success && failure_callback)
                 failure_callback(trial, movable);
-            if (result.success && route_callback)
-                result = route_callback(trial, movable);
+            if (result.success && route_callback) {
+                result         = route_callback(trial, movable);
+                result.routing = !result.success;
+            }
             if (result.success) {
                 r = std::move(trial);
                 return {};
