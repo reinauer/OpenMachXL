@@ -1314,6 +1314,18 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
         };
         if (!fill_pairs(0))
             throw PhysicalPlacementFailure("input-register pin placement retry");
+        // The Lattice fitter offers floating inputs the dedicated input pins
+        // first, then the clock pins, then the I/O pins; MACHFITR offers all
+        // in pin order. The Lattice parts are the devices that are not an
+        // original die.
+        std::vector<unsigned> input_pin_order;
+        for (unsigned pin = 1; pin <= d.pins; ++pin)
+            input_pin_order.push_back(pin);
+        if (d.device != d.die) {
+            const auto rank = [&](unsigned pin) { return io_for_pin(pin) >= 0 ? 2 : clock_pin(pin) ? 1 : 0; };
+            std::stable_sort(input_pin_order.begin(), input_pin_order.end(),
+                             [&](unsigned x, unsigned y) { return rank(x) < rank(y); });
+        }
         for (;;) {
             check_fitting_budget();
             auto trial          = r;
@@ -1330,7 +1342,7 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
                 }
             for (auto i : trial.global_order)
                 if (!signals[i].output && !signals[i].input_register && trial.pins[i] < 0) {
-                    for (unsigned pin = 1; pin <= d.pins; ++pin)
+                    for (unsigned pin : input_pin_order)
                         if (!trial_occupied[pin] && data_pin(pin)) {
                             const int io = io_for_pin(pin);
                             if (signals[i].order.block >= 0 && (io < 0 || io / int(ios) != signals[i].order.block))
