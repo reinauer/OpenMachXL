@@ -692,13 +692,17 @@ struct ModernProducts
     }
 };
 }  // namespace
-static std::vector<int> complete_output_muxes(const std::vector<int>& used, unsigned ios)
+static std::vector<int> complete_output_muxes(const std::vector<int>& used, unsigned ios, bool wraps = false)
 {
     const auto node = [&](unsigned io, unsigned slot) {
-        return ios == 16 ? (io / 8) * 8 + (io + slot) % 8 : (2 * io + slot) % 16;
+        if (ios == 16)
+            return wraps ? (io + slot) % 16 : (io / 8) * 8 + (io + slot) % 8;
+        return (2 * io + slot) % 16;
     };
     const auto selection = [&](unsigned io, unsigned cell) {
-        return ios == 16 ? int((cell + 8 - io) % 8) : int((cell + 16 - 2 * io) % 16);
+        if (ios == 16)
+            return wraps ? int((cell + 16 - io) % 16) : int((cell + 8 - io) % 8);
+        return int((cell + 16 - 2 * io) % 16);
     };
     if (used.size() % ios)
         fail("invalid output multiplexer block count");
@@ -778,7 +782,7 @@ std::vector<int> complete_mach435_output_muxes(const std::vector<int>& used)
 }
 std::vector<int> complete_modern_output_muxes(const MachDeviceLayout& d, const std::vector<int>& used)
 {
-    return complete_output_muxes(used, d.die == "MACH355" ? 16 : 8);
+    return complete_output_muxes(used, d.die == "MACH355" ? 16 : 8, d.output_switch_wraps);
 }
 ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<Mach111PlaceSignal>& signals,
                                   Mach111PlaceOptions options, const ModernPlacementCallback& route_callback,
@@ -971,6 +975,9 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
     if (outputs.empty())
         fail("no output macrocells");
     std::vector<unsigned> capacity(d.blocks, ios);
+    for (std::size_t io = 0; io < d.io_pins.size(); ++io)
+        if (!d.io_pins[io])
+            --capacity[io / ios];
     std::set<unsigned> output_pins, counted;
     for (auto i : outputs)
         if (r.pins[i] >= 0)
@@ -1099,8 +1106,9 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
                     io_outputs.push_back(i);
         std::vector<int> owner(ios, -1), selected(io_outputs.size(), -1);
         std::vector<bool> fixed(ios);
+        // An unbonded I/O cell (pin 0) can take no output.
         for (unsigned io = 0; io < ios; ++io)
-            fixed[io] = occupied_pins[d.io_pins[b * ios + io]];
+            fixed[io] = !d.io_pins[b * ios + io] || occupied_pins[d.io_pins[b * ios + io]];
         for (auto i : io_outputs)
             if (r.pins[i] >= 0)
                 fixed[unsigned(io_for_pin(unsigned(r.pins[i]))) % ios] = false;
@@ -1108,7 +1116,8 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
             std::vector<unsigned> result;
             const unsigned local = unsigned(r.cells[io_outputs[index]]) % d.cells;
             for (unsigned k = 0; k < (ios == 16 ? 8u : 4u); ++k)
-                result.push_back(ios == 16 ? (local / 8) * 8 + k : (local / 2 + 5 + k) % 8);
+                result.push_back(ios == 16 ? (d.output_switch_wraps ? (local + 9 + k) % 16 : (local / 8) * 8 + k)
+                                           : (local / 2 + 5 + k) % 8);
             return result;
         };
         for (unsigned index = 0; index < io_outputs.size(); ++index) {
@@ -1178,7 +1187,9 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
             const unsigned io = b * ios + unsigned(selected[index]), pin = d.io_pins[io];
             occupied_pins[pin]  = true;
             r.pins[i]           = int(pin);
-            const unsigned slot = ios == 16 ? (local + 8 - io % ios) % 8 : (local + 16 - 2 * (io % ios)) % 16;
+            const unsigned slot = ios != 16               ? (local + 16 - 2 * (io % ios)) % 16
+                                  : d.output_switch_wraps ? (local + 16 - io % ios) % 16
+                                                          : (local + 8 - io % ios) % 8;
             if (slot >= 8 || r.output_muxes[io] >= 0)
                 fail("conflicting output multiplexer");
             r.output_muxes[io] = int(slot);
@@ -1219,7 +1230,10 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
                     continue;
                 if (s.order.fixed_pin >= 0) {
                     const unsigned io = unsigned(io_for_pin(unsigned(r.pins[i]))) % ios;
-                    if (ios == 16 ? local / 8 != io / 8 : (local + 16 - 2 * io) % 16 >= 8)
+                    const bool reachable = ios != 16               ? (local + 16 - 2 * io) % 16 < 8
+                                           : d.output_switch_wraps ? (local + 16 - io) % 16 < 8
+                                                                   : local / 8 == io / 8;
+                    if (!reachable)
                         continue;
                 }
                 if (products[b].allocate(int(local), s.order.product_terms, s.xor_product, async)) {

@@ -74,15 +74,29 @@ const std::vector<MachDeviceLayout>& device_layout_table()
         {
             const char *device, *rules;
             unsigned pins, blocks, slots, rows, fuses;
-            bool zero_hold, pull_up;
+            bool zero_hold, slew_ascending, output_switch_wraps, pull_up;
             std::vector<unsigned> io_pins, dedicated_pins, dedicated_sources, clock_pins, mux_sources;
-            std::vector<std::size_t> selects, product_rows, macrocell_words, control_bits;
+            // Address tables as arithmetic runs: start, count, step.
+            struct Run
+            {
+                long start, count, step;
+            };
+            std::vector<Run> select_runs, product_row_runs, macrocell_word_runs, control_bit_runs;
             std::vector<MachDeviceLayout::FuseSection> sections;
+        };
+        const auto expand = [](const std::vector<Die::Run>& runs) {
+            std::vector<std::size_t> values;
+            for (const auto& run : runs)
+                for (long i = 0; i < run.count; ++i)
+                    values.push_back(std::size_t(run.start + i * run.step));
+            return values;
         };
         static const Die dies[] = {
 #include "device_lattice_dies.inc"
         };
         for (const auto& die : dies) {
+            const auto selects = expand(die.select_runs), product_rows = expand(die.product_row_runs);
+            const auto macrocell_words = expand(die.macrocell_word_runs), control_bits = expand(die.control_bit_runs);
             auto item   = *std::find_if(data.begin(), data.end(), [&](const auto& d) { return d.device == die.rules; });
             item.device = die.device;
             item.die    = die.rules;
@@ -99,10 +113,10 @@ const std::vector<MachDeviceLayout>& device_layout_table()
             item.clock_pins        = die.clock_pins;
             item.mux_sources       = {die.mux_sources};
             require_valid_encoding(die.mux_sources.size() == item.muxes * item.slots &&
-                                       die.selects.size() == item.blocks * item.muxes * item.slots &&
-                                       die.product_rows.size() == item.blocks * item.rows &&
-                                       die.macrocell_words.size() == item.blocks * item.cells &&
-                                       die.control_bits.size() == item.blocks * 4,
+                                       selects.size() == item.blocks * item.muxes * item.slots &&
+                                       product_rows.size() == item.blocks * item.rows &&
+                                       macrocell_words.size() == item.blocks * item.cells &&
+                                       control_bits.size() == item.blocks * 4,
                                    "die tables differ from its dimensions");
             item.mux_select_addresses.assign(item.blocks, std::vector<std::vector<std::size_t>>(item.muxes));
             item.product_row_addresses.assign(item.blocks, {});
@@ -110,14 +124,14 @@ const std::vector<MachDeviceLayout>& device_layout_table()
             item.control_bit_addresses.assign(item.blocks, {});
             for (unsigned b = 0; b < item.blocks; ++b) {
                 for (unsigned mux = 0; mux < item.muxes; ++mux) {
-                    const auto first = die.selects.begin() + (b * item.muxes + mux) * item.slots;
+                    const auto first = selects.begin() + (b * item.muxes + mux) * item.slots;
                     item.mux_select_addresses[b][mux].assign(first, first + item.slots);
                 }
-                const auto rows = die.product_rows.begin() + b * item.rows;
+                const auto rows = product_rows.begin() + b * item.rows;
                 item.product_row_addresses[b].assign(rows, rows + item.rows);
-                const auto words = die.macrocell_words.begin() + b * item.cells;
+                const auto words = macrocell_words.begin() + b * item.cells;
                 item.macrocell_word_addresses[b].assign(words, words + item.cells);
-                const auto clocks = die.control_bits.begin() + b * 4;
+                const auto clocks = control_bits.begin() + b * 4;
                 item.control_bit_addresses[b].assign(clocks, clocks + 4);
             }
             item.fuse_sections = die.sections;
@@ -127,7 +141,8 @@ const std::vector<MachDeviceLayout>& device_layout_table()
             item.macrocell_bases         = {0};
             item.subblock_stride         = 0;
             item.zero_hold_bit           = die.zero_hold;
-            item.slew_ascending          = !die.zero_hold;
+            item.slew_ascending          = die.slew_ascending;
+            item.output_switch_wraps     = die.output_switch_wraps;
             item.pull_up                 = die.pull_up;
             item.legacy_electrical_count = 0;
             item.low_power_count         = 0;

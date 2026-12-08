@@ -35,11 +35,16 @@ pull-up bit.
 
 Other Lattice parts have dies of their own. The fitter uses each die's own
 switch matrices and fuse map with the rules of an original device: the
-32/32 die like MACH355 (one macrocell per I/O cell, no input registers), the
-64/32 and 96/48 dies like MACH445, the 192/96, 384 and 512 dies like
-MACH465. On the 384 and 512 dies, blocks 16 and up are named AX, BX, ... The 32/32
-and 64/32 dies have two clock pins: block clocks 2 and 3 come from the same
-pins as clocks 0 and 1.
+32/32 and 256/160-192 dies like MACH355 (one macrocell per I/O cell, no
+input registers), the 64/32 and 96/48 dies like MACH445, the 192/96, 384
+and 512 dies like MACH465. On the 384 and 512 dies, blocks 16 and up are
+named AX, BX, ... The 32/32 and 64/32 dies have two clock pins: block
+clocks 2 and 3 come from the same pins as clocks 0 and 1. The output switch
+of the 256/160-192 die reaches across the whole block: I/O cell k takes
+macrocells k to k + 7, counted modulo 16.
+
+Packages with fewer pins than the die has I/O cells leave some I/O cells
+unbonded. The fitter places no pin and no output on them.
 
 | Lattice part | Package | Device | Die |
 | --- | --- | --- | --- |
@@ -54,6 +59,12 @@ pins as clocks 0 and 1.
 | M4A3-192/96 | 144 caBGA | MACH4193A; MACH4193 without the pull-up bit | 192/96 |
 | M4A3-384/192 | 256 BGA | MACH4384A; MACH4384 without the pull-up bit | 384 |
 | M4A3-384/192 | 256 fpBGA | MACH4388A; MACH4388 without the pull-up bit | 384 |
+| M4A3-256/160 | 208 PQFP | MACH4257A; MACH4257 without the pull-up bit | 256/160-192 |
+| M4A3-256/192 | 256 fpBGA | MACH4258A; MACH4258 without the pull-up bit | 256/160-192 |
+| M4A3-384/160 | 208 PQFP | MACH4385A; MACH4385 without the pull-up bit | 384 |
+| M4A3-512/160 | 208 PQFP | MACH4515A; MACH4515 without the pull-up bit | 512 |
+| M4A3-512/192 | 256 fpBGA | MACH4516A; MACH4516 without the pull-up bit | 512 |
+| M4A3-512/192 | 256 BGA | MACH4518A; MACH4518 without the pull-up bit | 512 |
 | M4A3-512/256 | 388 fpBGA | MACH4517A; MACH4517 without the pull-up bit | 512 |
 
 Pins of the array packages are numbered by ball index, as in the Lattice

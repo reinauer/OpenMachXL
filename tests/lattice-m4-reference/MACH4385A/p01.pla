@@ -1,0 +1,14 @@
+#AMD TITLE  p01
+#AMD MODULE  p01
+#AMD JEDECFILE  p01
+#AMD DEVICE  mach4385a
+#AMD PIN  10 a:0 b:0 y0:184 y1:25 y2:28 y3:77 y4:80 y5:129 y6:132 y7:181 
+.i 2
+.o 8
+.type f
+.ilb  a b 
+.ob   y0 y1 y2 y3 y4 y5 y6 y7 
+.phase 11111111
+.p 1
+11 11111111
+.e
