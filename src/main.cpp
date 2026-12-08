@@ -187,6 +187,317 @@ int run_machfitr(const std::vector<std::string>& args)
         return 1;
     }
 }
+
+enum class Output
+{
+    None,
+    Pla,
+    Jedec
+};
+// The command line of a compilation.
+struct Invocation
+{
+    std::string source_path, settings_path, placement_path, reports_path, fitter_reports_path;
+    bool compatibility = false, simulate = false;
+    Output mode = Output::None;
+};
+// Fills `run` from the command line. It throws on the first invalid
+// argument, with the source path read so far.
+void parse_arguments(int argc, char** argv, Invocation& run)
+{
+    auto& source_path   = run.source_path;
+    auto& compatibility = run.compatibility;
+    auto& simulate      = run.simulate;
+    auto& mode          = run.mode;
+    // Options that take a value, each allowed once.
+    const std::map<std::string, std::string*> valued{{"--settings", &run.settings_path},
+                                                     {"--placement", &run.placement_path},
+                                                     {"--simulation-reports", &run.reports_path},
+                                                     {"--fitter-reports", &run.fitter_reports_path}};
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        const auto option     = valued.find(arg);
+        if (option != valued.end()) {
+            if (!option->second->empty())
+                throw machxl::LogicError("Repeated argument: " + arg);
+            // Another option where the value should be is a missing value.
+            if (i + 1 >= argc || !*argv[i + 1] || std::string(argv[i + 1]).compare(0, 2, "--") == 0)
+                throw machxl::LogicError("Missing value after " + arg);
+            *option->second = argv[++i];
+        } else if (arg == "--emit-pla" || arg == "--emit-jedec") {
+            if (mode != Output::None)
+                throw machxl::LogicError("Repeated or conflicting argument: " + arg);
+            mode = arg == "--emit-pla" ? Output::Pla : Output::Jedec;
+        } else if (arg == "--simulate" || arg == "--compatibility") {
+            auto& flag = arg == "--simulate" ? simulate : compatibility;
+            if (flag)
+                throw machxl::LogicError("Repeated argument: " + arg);
+            flag = true;
+        } else if (arg.empty() || arg.front() == '-')
+            throw machxl::LogicError("Unknown argument: " + arg);
+        else if (!source_path.empty())
+            throw machxl::LogicError("More than one input file: " + arg);
+        else
+            source_path = arg;
+    }
+}
+void print_usage()
+{
+    std::cerr << "Usage: machxl --emit-pla input.pds [--settings input.mxl] [--compatibility]\n"
+              << "       machxl --emit-jedec input.pds [--settings input.mxl] [--compatibility] [--simulate] "
+                 "[--placement input.plc]\n"
+              << "--simulate runs source test commands and adds JEDEC vectors.\n"
+              << "--simulation-reports DIR writes DOS-format HST/TRF files; requires --simulate.\n"
+              << "--fitter-reports DIR writes RPT/PRD/TAL files; requires --emit-jedec.\n"
+              << "--compatibility reproduces confirmed original DOS defects.\n"
+              << "JEDEC: unsupported device resources fail explicitly.\n";
+}
+// The option combinations and placement settings that cannot be compiled.
+void check_arguments(const Invocation& run, const machxl::CompilerSettings& settings)
+{
+    const auto& reports_path        = run.reports_path;
+    const auto& fitter_reports_path = run.fitter_reports_path;
+    const bool compatibility        = run.compatibility;
+    const bool simulate             = run.simulate;
+    const auto mode                 = run.mode;
+    if (simulate && mode != Output::Jedec)
+        throw machxl::LogicError("--simulate requires --emit-jedec");
+    if (!reports_path.empty() && !simulate)
+        throw machxl::LogicError("--simulation-reports requires --simulate");
+    if (!fitter_reports_path.empty() && mode != Output::Jedec)
+        throw machxl::LogicError("--fitter-reports requires --emit-jedec");
+    if (simulate && !compatibility && settings.get("SIM_PLACE") != "Last successful placement" &&
+        settings.get("SIM_PLACE") != "Design file" && settings.get("SIM_PLACE") != "Saved placement")
+        throw machxl::LogicError("Unknown simulation placement: " + settings.get("SIM_PLACE"));
+    if (mode == Output::Jedec && !compatibility && settings.get("FITR_PLACE") != "Last successful placement" &&
+        settings.get("FITR_PLACE") != "Design file" && settings.get("FITR_PLACE") != "Saved placement")
+        throw machxl::LogicError("Unknown fitter placement: " + settings.get("FITR_PLACE"));
+}
+// SIMF_OPT: the auxiliary NAME.SIM simulation, after the STRING aliases of
+// NAME.TBL when that exists.
+std::string read_auxiliary_simulation(const std::string& source_path)
+{
+    std::string auxiliary_simulation;
+    auto path = std::filesystem::path(source_path);
+    path.replace_extension(".SIM");
+    if (!std::filesystem::exists(path))
+        path.replace_extension(".sim");
+    auxiliary_simulation = read_file(path.string());
+    auto table           = std::filesystem::path(source_path);
+    table.replace_extension(".TBL");
+    if (!std::filesystem::exists(table))
+        table.replace_extension(".tbl");
+    if (std::filesystem::exists(table))
+        auxiliary_simulation = read_file(table.string()) + "\n" + auxiliary_simulation;
+    return auxiliary_simulation;
+}
+machxl::FitterOptions fitter_options(const machxl::CompilerSettings& settings, const Invocation& run,
+                                     const std::string& saved_placement)
+{
+    const auto& placement_path = run.placement_path;
+    machxl::FitterOptions fitting{settings.yes_no("BALANCED_PAR"), settings.yes_no("SPREAD_PL")};
+    if (!run.fitter_reports_path.empty())
+        fitting.report = std::make_shared<machxl::FitterReportData>();
+    fitting.warnings                       = std::make_shared<std::vector<std::string>>();
+    fitting.source_route_limit             = settings.yes_no("ROUTE_PER_PL") ? 2 : 4096;
+    fitting.iterate_partition              = settings.yes_no("ITERATE_FITR");
+    fitting.runtime_quarters               = settings.integer("M3XX_RUNTIME");
+    fitting.automatic_input_pairing        = settings.fitter_yes_no("P_N");
+    fitting.automatic_legacy_input_pairing = settings.fitter_yes_no("PAIR");
+    fitting.use_saved_placement            = !placement_path.empty();
+    fitting.saved_placement                = saved_placement;
+    fitting.preplacement_policy            = settings.get("M3XX_PREPLACE");
+    fitting.ground_implicit_controls       = !settings.yes_no("M3XX_SET_RST");
+    fitting.zero_hold_time                 = settings.yes_no("ZERO_HOLD_TM");
+    fitting.product_term_clocks            = settings.yes_no("PTERM_CLK");
+    fitting.reduce_global_clocks           = settings.yes_no("SIZE_REDUCE") ? settings.integer("SIZE_REDUCE_N") : 0;
+    return fitting;
+}
+// The original prints its messages phase by phase: the global node, the
+// device note, the signal walk, unreferenced pins, unreferenced nodes and
+// last the clock rules.
+void print_fitter_warnings(const std::string& source_path, const machxl::FitterOptions& fitting)
+{
+    const auto phase = [](const std::string& message) {
+        const auto code = message.substr(message.find(": ") + 2, 5);
+        return code == "z5037"   ? 0
+               : code == "z5109" ? 1
+               : code == "z5029" || code == "z5064" || code == "z5065" || code == "z5068" || code == "z5070" ||
+                       code == "z5128"
+                   ? 2
+               : code == "z5073"                    ? 3
+               : code == "z5071"                    ? 4
+               : code == "z5121" || code == "z5056" ? 6
+                                                    : 5;
+    };
+    std::stable_sort(fitting.warnings->begin(), fitting.warnings->end(),
+                     [&](const auto& a, const auto& b) { return phase(a) < phase(b); });
+    for (const auto& warning : *fitting.warnings)
+        std::cerr << source_path << ": " << warning << '\n';
+    fitting.warnings->clear();
+}
+// Refuses report outputs that would overwrite an input, then removes the
+// reports of an earlier run.
+void prepare_report_outputs(const Invocation& run, const machxl::CompilerSettings& settings, bool use_auxiliary)
+{
+    const auto& source_path         = run.source_path;
+    const auto& reports_path        = run.reports_path;
+    const auto& fitter_reports_path = run.fitter_reports_path;
+    std::vector<std::filesystem::path> report_inputs{source_path, run.settings_path, run.placement_path};
+    if (use_auxiliary) {
+        report_inputs.push_back(find_sibling_file(source_path, ".SIM"));
+        report_inputs.push_back(find_sibling_file(source_path, ".TBL"));
+    }
+    if (run.simulate && settings.get("SIM_PLACE") == "Saved placement")
+        report_inputs.push_back(find_sibling_file(source_path, ".BLC"));
+    reject_report_input_overwrites(fitter_reports_path, source_path, {".RPT", ".PRD", ".TAL"}, report_inputs);
+    reject_report_input_overwrites(reports_path, source_path, {".HST", ".TRF"}, report_inputs);
+    clear_previous_reports(fitter_reports_path, source_path, {".RPT", ".PRD", ".TAL"});
+    clear_previous_reports(reports_path, source_path, {".HST", ".TRF"});
+}
+// The reports of a failed fit: the timing report, and the resource and
+// placement reports when the fitter completed its trial.
+void write_failure_reports(const Invocation& run, const machxl::CompilerSettings& settings,
+                           const machxl::Design& design, const machxl::FitterOptions& fitting,
+                           const std::string& filename, const std::string& start_stamp,
+                           std::chrono::steady_clock::time_point start_time)
+{
+    const auto& source_path         = run.source_path;
+    const auto& fitter_reports_path = run.fitter_reports_path;
+    if (fitting.report && !fitting.report->optimized_pla.empty()) {
+        const auto& captured = *fitting.report;
+        const auto timing    = machxl::render_timing_report(
+            captured.optimized_design ? *captured.optimized_design : design, captured.optimized_pla, nullptr, filename);
+        std::string resource, placement;
+        std::vector<std::pair<std::string, const std::string*>> reports{{".TAL", &timing}};
+        if (captured.complete) {
+            const auto end_stamp = report_timestamp(true);
+            resource = machxl::render_fitter_report(design.device, captured, settings, capitalized(filename),
+                                                    end_stamp.substr(4));
+            reports.push_back({".RPT", &resource});
+            if (captured.retained_image) {
+                placement = machxl::render_fitter_place_report(*captured.retained_image, captured, settings,
+                                                               lower_case(filename), start_stamp, end_stamp,
+                                                               elapsed_since(start_time));
+                reports.push_back({".PRD", &placement});
+            }
+        }
+        write_reports(fitter_reports_path, source_path, reports);
+    }
+}
+void write_fitter_reports(const Invocation& run, const machxl::CompilerSettings& settings, const machxl::Design& design,
+                          const machxl::FuseImage& image, const std::string& filename, const std::string& start_stamp,
+                          std::chrono::steady_clock::time_point start_time)
+{
+    const auto& source_path         = run.source_path;
+    const auto& fitter_reports_path = run.fitter_reports_path;
+    if (!image.fitter_report)
+        throw machxl::LogicError("Missing fitting report observations");
+    const auto end_stamp = report_timestamp(true);
+    const auto elapsed   = elapsed_since(start_time);
+    const auto& captured = *image.fitter_report;
+    const auto resource =
+        machxl::render_fitter_report(design.device, captured, settings, capitalized(filename), end_stamp.substr(4));
+    const auto placement = machxl::render_fitter_place_report(image, captured, settings, lower_case(filename),
+                                                              start_stamp, end_stamp, elapsed);
+    const auto timing    = machxl::render_timing_report(captured.optimized_design ? *captured.optimized_design : design,
+                                                        captured.optimized_pla, &captured, filename);
+    write_reports(fitter_reports_path, source_path, {{".RPT", &resource}, {".PRD", &placement}, {".TAL", &timing}});
+}
+// Runs the source's simulation on the fitted device and adds its vectors
+// to `image`; fills the simulation reports when they are requested.
+void simulate_fitted(const Invocation& run, const machxl::CompilerSettings& settings,
+                     const machxl::Design& source_design, bool modern, machxl::FuseImage& image,
+                     std::string& history_report, std::string& trace_report)
+{
+    const auto& source_path  = run.source_path;
+    const auto& reports_path = run.reports_path;
+    const bool compatibility = run.compatibility;
+    machxl::SimulationOptions simulation_options;
+    simulation_options.collect_reports = !reports_path.empty();
+    machxl::SimulationPinMap pin_map{image.pin_signals, image.pin_inverted};
+    pin_map.nodes          = image.node_signals;
+    auto simulation_design = source_design;
+    machxl::SimulationFitModel saved_simulation_model;
+    bool generate_vectors                       = true;
+    simulation_options.placement                = &pin_map;
+    simulation_options.fitted_model             = &image.simulation_model;
+    simulation_options.require_fitted_registers = true;
+    if (settings.get("SIM_PLACE") != "Last successful placement") {
+        simulation_options.fitted_model             = nullptr;
+        simulation_options.require_fitted_registers = false;
+        const bool source_as_placement              = compatibility && settings.get("SIM_PLACE") != "Saved placement" &&
+                                                      settings.get("SIM_PLACE") != "Design file";
+        const bool saved = settings.get("SIM_PLACE") == "Saved placement" || source_as_placement;
+        const auto text =
+            saved ? read_file(source_as_placement ? source_path : find_sibling_file(source_path, ".BLC").string())
+                  : std::string{};
+        auto placement = machxl::prepare_simulation_placement(simulation_design, saved ? &text : nullptr);
+        pin_map        = std::move(placement.pins);
+        simulation_options.register_power_up = std::move(placement.register_power_up);
+        saved_simulation_model               = std::move(placement.model);
+        if (saved)
+            simulation_options.fitted_model = &saved_simulation_model;
+        generate_vectors = !placement.floating_pins;
+        if (!generate_vectors)
+            std::cerr << source_path << ": warning: D2200: floating simulation pins disable JEDEC test vectors\n";
+        else if (modern && !saved) {
+            generate_vectors = false;
+            std::cerr << source_path
+                      << ": warning: D2290: this device requires a placement file for JEDEC test vectors\n";
+        }
+    }
+    simulation_options.legacy_set_reset = settings.yes_no("EQN_22V10");
+    simulation_options.max_vectors      = 30000;
+    auto result                         = machxl::simulate_design(simulation_design, simulation_options);
+    if (!reports_path.empty()) {
+        history_report = machxl::render_simulation_history(simulation_design, result, pin_map);
+        trace_report   = machxl::render_simulation_trace(simulation_design, result, pin_map);
+    }
+    image.has_test_vectors = generate_vectors;
+    if (generate_vectors)
+        image.test_vectors = machxl::encode_simulation_vectors(result, pin_map);
+    for (const auto& mismatch : result.mismatches)
+        std::cerr << source_path << ": warning: simulation CHECK mismatch at vector " << mismatch.vector << " for "
+                  << mismatch.signal << '\n';
+    if (result.vectors_disabled_by_preload)
+        std::cerr << source_path << ": simulation PRELOAD disabled subsequent JEDEC vectors\n";
+}
+// Fits the synthesized design and returns the JEDEC text. On a failed fit
+// it prints the warnings and writes the reports so far before rethrowing.
+std::string fit_jedec(const Invocation& run, const machxl::CompilerSettings& settings, bool use_auxiliary,
+                      const std::string& saved_placement, const machxl::Design& source_design,
+                      const machxl::Design& design, const machxl::SynthesisOptions& options, bool modern,
+                      std::string& history_report, std::string& trace_report)
+{
+    const auto& source_path         = run.source_path;
+    const auto& fitter_reports_path = run.fitter_reports_path;
+    auto fitting                    = fitter_options(settings, run, saved_placement);
+    prepare_report_outputs(run, settings, use_auxiliary);
+    const auto start_time  = std::chrono::steady_clock::now();
+    const auto start_stamp = fitter_reports_path.empty() ? std::string{} : report_timestamp(true);
+    const auto filename    = std::filesystem::path(source_path).filename().string();
+    machxl::FuseImage image;
+    try {
+        image = design.device == "MACH111" ? machxl::fit_mach111_fixed(design, options.optimizer, fitting)
+                : modern                   ? machxl::fit_mach_modern(design, options.optimizer, fitting)
+                                           : machxl::fit_mach_family_fixed(design, options.optimizer, fitting);
+    } catch (...) {
+        print_fitter_warnings(source_path, fitting);
+        // Preserve the actual retained trial while keeping failure status
+        // and withholding all programming output.
+        write_failure_reports(run, settings, design, fitting, filename, start_stamp, start_time);
+        throw;
+    }
+    print_fitter_warnings(source_path, fitting);
+    image.dos_compatibility = run.compatibility;
+    machxl::apply_signature(image, design.signature);
+    if (!fitter_reports_path.empty())
+        write_fitter_reports(run, settings, design, image, filename, start_stamp, start_time);
+    if (run.simulate)
+        simulate_fitted(run, settings, source_design, modern, image, history_report, trace_report);
+    return machxl::serialize_jedec(image);
+}
 }  // namespace
 
 int main(int argc, char** argv)
@@ -203,88 +514,27 @@ int main(int argc, char** argv)
         std::cout << "OpenMachXL " MACHXL_VERSION " (" MACHXL_RELEASE_DATE ")\n";
         return 0;
     }
-    std::string source_path, settings_path, placement_path, reports_path, fitter_reports_path;
-    bool compatibility = false, simulate = false;
+    Invocation run;
+    const auto& source_path = run.source_path;
     try {
-        enum class Output
-        {
-            None,
-            Pla,
-            Jedec
-        };
-        Output mode = Output::None;
-        // Options that take a value, each allowed once.
-        const std::map<std::string, std::string*> valued{{"--settings", &settings_path},
-                                                         {"--placement", &placement_path},
-                                                         {"--simulation-reports", &reports_path},
-                                                         {"--fitter-reports", &fitter_reports_path}};
-        for (int i = 1; i < argc; ++i) {
-            const std::string arg = argv[i];
-            const auto option     = valued.find(arg);
-            if (option != valued.end()) {
-                if (!option->second->empty())
-                    throw machxl::LogicError("Repeated argument: " + arg);
-                // Another option where the value should be is a missing value.
-                if (i + 1 >= argc || !*argv[i + 1] || std::string(argv[i + 1]).compare(0, 2, "--") == 0)
-                    throw machxl::LogicError("Missing value after " + arg);
-                *option->second = argv[++i];
-            } else if (arg == "--emit-pla" || arg == "--emit-jedec") {
-                if (mode != Output::None)
-                    throw machxl::LogicError("Repeated or conflicting argument: " + arg);
-                mode = arg == "--emit-pla" ? Output::Pla : Output::Jedec;
-            } else if (arg == "--simulate" || arg == "--compatibility") {
-                auto& flag = arg == "--simulate" ? simulate : compatibility;
-                if (flag)
-                    throw machxl::LogicError("Repeated argument: " + arg);
-                flag = true;
-            } else if (arg.empty() || arg.front() == '-')
-                throw machxl::LogicError("Unknown argument: " + arg);
-            else if (!source_path.empty())
-                throw machxl::LogicError("More than one input file: " + arg);
-            else
-                source_path = arg;
-        }
-        if (mode == Output::None || source_path.empty()) {
-            std::cerr << "Usage: machxl --emit-pla input.pds [--settings input.mxl] [--compatibility]\n"
-                      << "       machxl --emit-jedec input.pds [--settings input.mxl] [--compatibility] [--simulate] "
-                         "[--placement input.plc]\n"
-                      << "--simulate runs source test commands and adds JEDEC vectors.\n"
-                      << "--simulation-reports DIR writes DOS-format HST/TRF files; requires --simulate.\n"
-                      << "--fitter-reports DIR writes RPT/PRD/TAL files; requires --emit-jedec.\n"
-                      << "--compatibility reproduces confirmed original DOS defects.\n"
-                      << "JEDEC: unsupported device resources fail explicitly.\n";
+        parse_arguments(argc, argv, run);
+        if (run.mode == Output::None || source_path.empty()) {
+            print_usage();
             return 2;
         }
+        const auto& placement_path = run.placement_path;
+        const auto& reports_path   = run.reports_path;
+        const bool compatibility   = run.compatibility;
+        const bool simulate        = run.simulate;
+        const auto mode            = run.mode;
         machxl::CompilerSettings settings;
-        if (!settings_path.empty())
-            settings.parse(read_file(settings_path), compatibility);
-        if (simulate && mode != Output::Jedec)
-            throw machxl::LogicError("--simulate requires --emit-jedec");
-        if (!reports_path.empty() && !simulate)
-            throw machxl::LogicError("--simulation-reports requires --simulate");
-        if (!fitter_reports_path.empty() && mode != Output::Jedec)
-            throw machxl::LogicError("--fitter-reports requires --emit-jedec");
-        if (simulate && !compatibility && settings.get("SIM_PLACE") != "Last successful placement" &&
-            settings.get("SIM_PLACE") != "Design file" && settings.get("SIM_PLACE") != "Saved placement")
-            throw machxl::LogicError("Unknown simulation placement: " + settings.get("SIM_PLACE"));
-        if (mode == Output::Jedec && !compatibility && settings.get("FITR_PLACE") != "Last successful placement" &&
-            settings.get("FITR_PLACE") != "Design file" && settings.get("FITR_PLACE") != "Saved placement")
-            throw machxl::LogicError("Unknown fitter placement: " + settings.get("FITR_PLACE"));
+        if (!run.settings_path.empty())
+            settings.parse(read_file(run.settings_path), compatibility);
+        check_arguments(run, settings);
         std::string auxiliary_simulation;
         const bool use_auxiliary = simulate && settings.yes_no("SIMF_OPT");
-        if (use_auxiliary) {
-            auto path = std::filesystem::path(source_path);
-            path.replace_extension(".SIM");
-            if (!std::filesystem::exists(path))
-                path.replace_extension(".sim");
-            auxiliary_simulation = read_file(path.string());
-            auto table           = std::filesystem::path(source_path);
-            table.replace_extension(".TBL");
-            if (!std::filesystem::exists(table))
-                table.replace_extension(".tbl");
-            if (std::filesystem::exists(table))
-                auxiliary_simulation = read_file(table.string()) + "\n" + auxiliary_simulation;
-        }
+        if (use_auxiliary)
+            auxiliary_simulation = read_auxiliary_simulation(source_path);
         auto options                       = machxl::synthesis_options(settings);
         options.frontend.dos_compatibility = compatibility;
         if (!placement_path.empty() && mode != Output::Jedec)
@@ -294,7 +544,7 @@ int main(int argc, char** argv)
         if (mode == Output::Jedec && placement_path.empty() && !compatibility &&
             settings.get("FITR_PLACE") != "Design file") {
             const auto extension = settings.get("FITR_PLACE") == "Saved placement" ? ".BLC" : ".PLC";
-            placement_path       = find_sibling_file(source_path, extension).string();
+            run.placement_path   = find_sibling_file(source_path, extension).string();
         }
         const auto saved_placement         = placement_path.empty() ? std::string{} : read_file(placement_path);
         auto source_design                 = machxl::parse_design(read_file(source_path), options.frontend,
@@ -303,8 +553,8 @@ int main(int argc, char** argv)
         options.frontend.dos_compatibility = compatibility;
         for (const auto& diagnostic : source_design.diagnostics)
             std::cerr << source_path << ": warning: " << diagnostic << '\n';
-        auto design       = machxl::transform_synthesis(source_design, options);
-        const auto die    = machxl::mach_die(design.device);
+        auto design    = machxl::transform_synthesis(source_design, options);
+        const auto die = machxl::mach_die(design.device);
         const bool modern =
             die == "MACH355" || die == "MACH435" || die == "MACH445" || die == "MACH446" || die == "MACH465";
         // Build the complete result before writing anything on a failed compilation.
@@ -312,164 +562,9 @@ int main(int argc, char** argv)
         if (mode == Output::Pla)
             output =
                 machxl::emit_pla(design, std::filesystem::path(source_path).filename().string(), options.optimizer);
-        else {
-            machxl::FitterOptions fitting{settings.yes_no("BALANCED_PAR"), settings.yes_no("SPREAD_PL")};
-            if (!fitter_reports_path.empty())
-                fitting.report = std::make_shared<machxl::FitterReportData>();
-            fitting.warnings                 = std::make_shared<std::vector<std::string>>();
-            const auto print_fitter_warnings = [&] {
-                // The original prints its messages phase by phase: the global
-                // node, the device note, the signal walk, unreferenced
-                // pins, unreferenced nodes and last the clock rules.
-                const auto phase = [](const std::string& message) {
-                    const auto code = message.substr(message.find(": ") + 2, 5);
-                    return code == "z5037" ? 0 : code == "z5109" ? 1
-                           : code == "z5029" || code == "z5064" || code == "z5065" || code == "z5068" ||
-                                     code == "z5070" || code == "z5128"
-                               ? 2
-                           : code == "z5073"                    ? 3
-                           : code == "z5071"                    ? 4
-                           : code == "z5121" || code == "z5056" ? 6
-                                                                : 5;
-                };
-                std::stable_sort(fitting.warnings->begin(), fitting.warnings->end(),
-                                 [&](const auto& a, const auto& b) { return phase(a) < phase(b); });
-                for (const auto& warning : *fitting.warnings)
-                    std::cerr << source_path << ": " << warning << '\n';
-                fitting.warnings->clear();
-            };
-            fitting.source_route_limit             = settings.yes_no("ROUTE_PER_PL") ? 2 : 4096;
-            fitting.iterate_partition              = settings.yes_no("ITERATE_FITR");
-            fitting.runtime_quarters               = settings.integer("M3XX_RUNTIME");
-            fitting.automatic_input_pairing        = settings.fitter_yes_no("P_N");
-            fitting.automatic_legacy_input_pairing = settings.fitter_yes_no("PAIR");
-            fitting.use_saved_placement            = !placement_path.empty();
-            fitting.saved_placement                = saved_placement;
-            fitting.preplacement_policy            = settings.get("M3XX_PREPLACE");
-            fitting.ground_implicit_controls       = !settings.yes_no("M3XX_SET_RST");
-            fitting.zero_hold_time                 = settings.yes_no("ZERO_HOLD_TM");
-            fitting.product_term_clocks            = settings.yes_no("PTERM_CLK");
-            fitting.reduce_global_clocks = settings.yes_no("SIZE_REDUCE") ? settings.integer("SIZE_REDUCE_N") : 0;
-            std::vector<std::filesystem::path> report_inputs{source_path, settings_path, placement_path};
-            if (use_auxiliary) {
-                report_inputs.push_back(find_sibling_file(source_path, ".SIM"));
-                report_inputs.push_back(find_sibling_file(source_path, ".TBL"));
-            }
-            if (simulate && settings.get("SIM_PLACE") == "Saved placement")
-                report_inputs.push_back(find_sibling_file(source_path, ".BLC"));
-            reject_report_input_overwrites(fitter_reports_path, source_path, {".RPT", ".PRD", ".TAL"}, report_inputs);
-            reject_report_input_overwrites(reports_path, source_path, {".HST", ".TRF"}, report_inputs);
-            clear_previous_reports(fitter_reports_path, source_path, {".RPT", ".PRD", ".TAL"});
-            clear_previous_reports(reports_path, source_path, {".HST", ".TRF"});
-            const auto start_time  = std::chrono::steady_clock::now();
-            const auto start_stamp = fitter_reports_path.empty() ? std::string{} : report_timestamp(true);
-            const auto filename    = std::filesystem::path(source_path).filename().string();
-            machxl::FuseImage image;
-            try {
-                image = design.device == "MACH111" ? machxl::fit_mach111_fixed(design, options.optimizer, fitting)
-                        : modern                   ? machxl::fit_mach_modern(design, options.optimizer, fitting)
-                                                   : machxl::fit_mach_family_fixed(design, options.optimizer, fitting);
-            } catch (...) {
-                print_fitter_warnings();
-                // Preserve the actual retained trial while keeping failure status
-                // and withholding all programming output.
-                if (fitting.report && !fitting.report->optimized_pla.empty()) {
-                    const auto& captured = *fitting.report;
-                    const auto timing =
-                        machxl::render_timing_report(captured.optimized_design ? *captured.optimized_design : design,
-                                                     captured.optimized_pla, nullptr, filename);
-                    std::string resource, placement;
-                    std::vector<std::pair<std::string, const std::string*>> reports{{".TAL", &timing}};
-                    if (captured.complete) {
-                        const auto end_stamp = report_timestamp(true);
-                        resource             = machxl::render_fitter_report(design.device, captured, settings,
-                                                                            capitalized(filename), end_stamp.substr(4));
-                        reports.push_back({".RPT", &resource});
-                        if (captured.retained_image) {
-                            placement = machxl::render_fitter_place_report(*captured.retained_image, captured, settings,
-                                                                           lower_case(filename), start_stamp, end_stamp,
-                                                                           elapsed_since(start_time));
-                            reports.push_back({".PRD", &placement});
-                        }
-                    }
-                    write_reports(fitter_reports_path, source_path, reports);
-                }
-                throw;
-            }
-            print_fitter_warnings();
-            image.dos_compatibility = compatibility;
-            machxl::apply_signature(image, design.signature);
-            if (!fitter_reports_path.empty()) {
-                if (!image.fitter_report)
-                    throw machxl::LogicError("Missing fitting report observations");
-                const auto end_stamp = report_timestamp(true);
-                const auto elapsed   = elapsed_since(start_time);
-                const auto& captured = *image.fitter_report;
-                const auto resource  = machxl::render_fitter_report(design.device, captured, settings,
-                                                                    capitalized(filename), end_stamp.substr(4));
-                const auto placement = machxl::render_fitter_place_report(
-                    image, captured, settings, lower_case(filename), start_stamp, end_stamp, elapsed);
-                const auto timing =
-                    machxl::render_timing_report(captured.optimized_design ? *captured.optimized_design : design,
-                                                 captured.optimized_pla, &captured, filename);
-                write_reports(fitter_reports_path, source_path,
-                              {{".RPT", &resource}, {".PRD", &placement}, {".TAL", &timing}});
-            }
-            if (simulate) {
-                machxl::SimulationOptions simulation_options;
-                simulation_options.collect_reports = !reports_path.empty();
-                machxl::SimulationPinMap pin_map{image.pin_signals, image.pin_inverted};
-                pin_map.nodes          = image.node_signals;
-                auto simulation_design = source_design;
-                machxl::SimulationFitModel saved_simulation_model;
-                bool generate_vectors                       = true;
-                simulation_options.placement                = &pin_map;
-                simulation_options.fitted_model             = &image.simulation_model;
-                simulation_options.require_fitted_registers = true;
-                if (settings.get("SIM_PLACE") != "Last successful placement") {
-                    simulation_options.fitted_model             = nullptr;
-                    simulation_options.require_fitted_registers = false;
-                    const bool source_as_placement = compatibility && settings.get("SIM_PLACE") != "Saved placement" &&
-                                                     settings.get("SIM_PLACE") != "Design file";
-                    const bool saved = settings.get("SIM_PLACE") == "Saved placement" || source_as_placement;
-                    const auto text =
-                        saved ? read_file(source_as_placement ? source_path
-                                                              : find_sibling_file(source_path, ".BLC").string())
-                              : std::string{};
-                    auto placement = machxl::prepare_simulation_placement(simulation_design, saved ? &text : nullptr);
-                    pin_map        = std::move(placement.pins);
-                    simulation_options.register_power_up = std::move(placement.register_power_up);
-                    saved_simulation_model               = std::move(placement.model);
-                    if (saved)
-                        simulation_options.fitted_model = &saved_simulation_model;
-                    generate_vectors = !placement.floating_pins;
-                    if (!generate_vectors)
-                        std::cerr << source_path
-                                  << ": warning: D2200: floating simulation pins disable JEDEC test vectors\n";
-                    else if (modern && !saved) {
-                        generate_vectors = false;
-                        std::cerr << source_path
-                                  << ": warning: D2290: this device requires a placement file for JEDEC test vectors\n";
-                    }
-                }
-                simulation_options.legacy_set_reset = settings.yes_no("EQN_22V10");
-                simulation_options.max_vectors      = 30000;
-                auto result                         = machxl::simulate_design(simulation_design, simulation_options);
-                if (!reports_path.empty()) {
-                    history_report = machxl::render_simulation_history(simulation_design, result, pin_map);
-                    trace_report   = machxl::render_simulation_trace(simulation_design, result, pin_map);
-                }
-                image.has_test_vectors = generate_vectors;
-                if (generate_vectors)
-                    image.test_vectors = machxl::encode_simulation_vectors(result, pin_map);
-                for (const auto& mismatch : result.mismatches)
-                    std::cerr << source_path << ": warning: simulation CHECK mismatch at vector " << mismatch.vector
-                              << " for " << mismatch.signal << '\n';
-                if (result.vectors_disabled_by_preload)
-                    std::cerr << source_path << ": simulation PRELOAD disabled subsequent JEDEC vectors\n";
-            }
-            output = machxl::serialize_jedec(image);
-        }
+        else
+            output = fit_jedec(run, settings, use_auxiliary, saved_placement, source_design, design, options, modern,
+                               history_report, trace_report);
         if (!reports_path.empty())
             write_reports(reports_path, source_path, {{".HST", &history_report}, {".TRF", &trace_report}});
         std::cout << output;
