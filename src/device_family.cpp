@@ -22,6 +22,53 @@ const std::vector<MachDeviceLayout>& device_layout_table()
             item.electrical_count = item.electrical_prefix_count + item.blocks * item.cells;
             data.push_back(std::move(item));
         }
+        for (auto& item : data) {
+            item.die             = item.device;
+            item.package         = item.device;
+            item.low_power_count = item.electrical_count - item.electrical_prefix_count;
+        }
+        const auto lattice = [](MachDeviceLayout& item) {
+            item.lattice_electrical      = true;
+            item.electrical_prefix_count = 1;
+            item.electrical_count        = 1 + item.blocks * (1 + item.ios_per_block()) + (item.pull_up ? 1u : 0u);
+        };
+        // MACH446 writes the Lattice form; MACHXL's per-macrocell form
+        // stays available for --compatibility.
+        auto& mach446 = *std::find_if(data.begin(), data.end(), [](const auto& d) { return d.device == "MACH446"; });
+        mach446.legacy_electrical_count = mach446.electrical_count;
+        lattice(mach446);
+        struct Package
+        {
+            const char *device, *die;
+            unsigned pins;
+            bool pull_up;
+            std::vector<unsigned> io_pins, dedicated_pins, dedicated_sources, clock_pins;
+        };
+        static const Package packages[] = {
+#include "device_lattice_tables.inc"
+        };
+        for (const auto& package : packages) {
+            auto item = *std::find_if(data.begin(), data.end(), [&](const auto& d) { return d.device == package.die; });
+            require_valid_encoding(item.io_pins.size() == package.io_pins.size() &&
+                                       item.dedicated_pins.size() == package.dedicated_pins.size() &&
+                                       item.clock_pins.size() == package.clock_pins.size(),
+                                   "package tables differ from the die");
+            item.device                  = package.device;
+            item.package                 = item.pins == package.pins && item.io_pins == package.io_pins &&
+                                                   item.dedicated_pins == package.dedicated_pins
+                                               ? item.die
+                                               : item.device;
+            item.pins                    = package.pins;
+            item.pull_up                 = package.pull_up;
+            item.io_pins                 = package.io_pins;
+            item.dedicated_pins          = package.dedicated_pins;
+            item.dedicated_sources       = package.dedicated_sources;
+            item.clock_pins              = package.clock_pins;
+            item.legacy_electrical_count = 0;
+            item.low_power_count         = item.die == "MACH446" ? item.blocks * item.cells : 0;
+            lattice(item);
+            data.push_back(std::move(item));
+        }
         return data;
     }();
     return result;
@@ -37,6 +84,20 @@ const MachDeviceLayout& mach_device_layout(const std::string& device)
         if (layout.device == device)
             return layout;
     throw std::invalid_argument("physical codec is not implemented for " + device);
+}
+std::string mach_die(const std::string& device)
+{
+    for (const auto& layout : device_layout_table())
+        if (layout.device == device)
+            return layout.die;
+    return device;
+}
+std::string mach_package(const std::string& device)
+{
+    for (const auto& layout : device_layout_table())
+        if (layout.device == device)
+            return layout.package;
+    return device;
 }
 std::vector<int> mach_steering_clusters(const MachDeviceLayout& layout, int cell)
 {
@@ -162,19 +223,26 @@ MachDevicePhysical empty_mach_device(const MachDeviceLayout& d)
         b.products.resize(d.rows, std::vector<std::uint8_t>(d.muxes));
         b.macrocell_words.resize(d.cells);
     }
-    p.low_power.resize(d.electrical_count - d.electrical_prefix_count);
+    p.low_power.resize(d.low_power_count);
     p.global_configuration.resize(d.electrical_prefix_count);
+    if (d.lattice_electrical) {
+        p.block_low_power.resize(d.blocks);
+        p.slow_slew.resize(d.io_pins.size());
+    }
     return p;
 }
 FuseImage encode_mach_device(const MachDeviceLayout& d, const MachDevicePhysical& p, const std::string& design)
 {
-    require_valid_encoding(p.blocks.size() == d.blocks &&
-                               p.low_power.size() == d.electrical_count - d.electrical_prefix_count &&
+    require_valid_encoding(p.blocks.size() == d.blocks && p.low_power.size() == d.low_power_count &&
                                p.global_configuration.size() == d.electrical_prefix_count,
                            "physical device dimensions differ");
+    require_valid_encoding(!p.legacy_electrical || d.legacy_electrical_count, "device has no per-macrocell power form");
+    require_valid_encoding(!d.lattice_electrical || p.legacy_electrical ||
+                               (p.block_low_power.size() == d.blocks && p.slow_slew.size() == d.io_pins.size()),
+                           "physical electrical dimensions differ");
     FuseImage image;
     image.layout = JedecLayout::MachFamily;
-    if (d.device == "MACH355" || d.device == "MACH445" || d.device == "MACH446" || d.device == "MACH465")
+    if (d.die == "MACH355" || d.die == "MACH445" || d.die == "MACH446" || d.die == "MACH465" || d.lattice_electrical)
         image.user_code.resize(32);
     image.device    = d.device;
     image.design    = design;
@@ -215,7 +283,17 @@ FuseImage encode_mach_device(const MachDeviceLayout& d, const MachDevicePhysical
         }
     }
     image.electrical = p.global_configuration;
-    image.electrical.insert(image.electrical.end(), p.low_power.rbegin(), p.low_power.rend());
+    if (d.lattice_electrical && !p.legacy_electrical) {
+        const auto ios = d.ios_per_block();
+        for (unsigned b = d.blocks; b-- > 0;) {
+            image.electrical.push_back(p.block_low_power[b]);
+            for (unsigned io = ios; io-- > 0;)
+                image.electrical.push_back(p.slow_slew[b * ios + io]);
+        }
+        if (d.pull_up)
+            image.electrical.push_back(p.pull_up);
+    } else
+        image.electrical.insert(image.electrical.end(), p.low_power.rbegin(), p.low_power.rend());
     for (auto bit : image.electrical)
         require_valid_encoding(bit < 2, "electrical fuse must be a bit");
     return image;
@@ -223,8 +301,9 @@ FuseImage encode_mach_device(const MachDeviceLayout& d, const MachDevicePhysical
 MachDevicePhysical decode_mach_device(const FuseImage& image)
 {
     const auto& d = mach_device_layout(image.device);
+    const bool legacy = d.legacy_electrical_count && image.electrical.size() == d.legacy_electrical_count;
     require_valid_encoding(image.pin_count == d.pins && image.fuses.size() == d.fuse_count &&
-                               image.electrical.size() == d.electrical_count,
+                               (legacy || image.electrical.size() == d.electrical_count),
                            "fuse image dimensions differ from device");
     for (const auto* data : {&image.fuses, &image.electrical})
         for (auto bit : *data)
@@ -250,7 +329,26 @@ MachDevicePhysical decode_mach_device(const FuseImage& image)
                 block.macrocell_words[cell] |= image.fuses.at(d.macrocell_address(b, cell) + bit) << bit;
     }
     p.global_configuration.assign(image.electrical.begin(), image.electrical.begin() + d.electrical_prefix_count);
-    p.low_power.assign(image.electrical.rbegin(), image.electrical.rend() - d.electrical_prefix_count);
+    if (d.lattice_electrical && !legacy) {
+        const auto ios = d.ios_per_block();
+        auto bit       = image.electrical.begin() + d.electrical_prefix_count;
+        for (unsigned b = d.blocks; b-- > 0;) {
+            p.block_low_power[b] = *bit++;
+            for (unsigned io = ios; io-- > 0;)
+                p.slow_slew[b * ios + io] = *bit++;
+        }
+        if (d.pull_up)
+            p.pull_up = *bit;
+        for (unsigned cell = 0; cell < p.low_power.size(); ++cell)
+            p.low_power[cell] = p.block_low_power[cell / d.cells];
+    } else {
+        p.legacy_electrical = legacy;
+        p.low_power.assign(image.electrical.rbegin(), image.electrical.rend() - d.electrical_prefix_count);
+        if (legacy) {
+            p.block_low_power.clear();
+            p.slow_slew.clear();
+        }
+    }
     return p;
 }
 }  // namespace machxl

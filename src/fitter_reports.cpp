@@ -86,11 +86,11 @@ std::string render_fitter_report(const std::string& device, const FitterReportDa
         throw std::runtime_error("Fitter report block count mismatch");
     const bool modern = layout.one_hot, dedicated_ir = device[4] == '4' || device == "MACH215";
     const bool has_ir    = device[4] == '2' || device[4] == '4';
-    const bool has_power = (!modern && layout.electrical_count) || device == "MACH446";
+    const bool has_power = (!modern && layout.electrical_count) || mach_die(device) == "MACH446";
     // Legacy failed search frames precede power-bit assembly and omit
     // the unobserved power column.
     const bool power_column    = has_power && (modern || data.successful);
-    const bool separate_clocks = device == "MACH465";
+    const bool separate_clocks = mach_die(device) == "MACH465";
     const unsigned cells = layout.cells, blocks = layout.blocks, ios = unsigned(layout.io_pins.size()) / blocks;
     const unsigned pts_per_cluster = modern ? 5 : 4;
     const unsigned logic_cells     = device == "MACH215" ? cells / 2 : cells;
@@ -270,7 +270,7 @@ std::string render_fitter_report(const std::string& device, const FitterReportDa
     std::string filename = source_filename.substr(source_filename.find_last_of("/\\") + 1);
     std::string out = program_banner("MACHFITR", "\n") + "\n\n";
     out += report_heading("Design Name = " + filename + ", Device = " + device + ", " + timestamp) + "\n";
-    if (device == "MACH446") {
+    if (mach_die(device) == "MACH446") {
         if (data.optimized_design && data.optimized_design->dos_compatibility)
             out += "  Static ICC estimate unavailable in compatibility mode.\n\n";
         else if (data.estimated_static_icc_milliamps) {
@@ -287,7 +287,7 @@ std::string render_fitter_report(const std::string& device, const FitterReportDa
     if (modern) {
         if (!separate_clocks)
             out += format_fields("  Global clocks routable as PT clocks?           %s\n", yes("PTERM_CLK"));
-        if (device == "MACH445" || device == "MACH446" || separate_clocks)
+        if (mach_die(device) == "MACH445" || mach_die(device) == "MACH446" || separate_clocks)
             out += format_fields("  Zero hold time for input register?             %s\n", yes("ZERO_HOLD_TM"));
         out += format_fields("  22V10/MACH1XX/2XX S/R Compatibility?           %s\n", yes("EQN_22V10"));
     }
@@ -964,7 +964,7 @@ std::string render_fitter_report(const std::string& device, const FitterReportDa
         "- Ground\nH             - High\n";
     if (power_column && !modern)
         out += "H             - onode of signal is NOT powered down.\n";
-    if (device == "MACH446")
+    if (mach_die(device) == "MACH446")
         out +=
             "H             - Signal not specified as low power, driven\n                and controlled only by pterms "
             "from \n                high power clusters.\n#H            - Signal specified as low power, driven\n      "
@@ -973,7 +973,7 @@ std::string render_fitter_report(const std::string& device, const FitterReportDa
         "implied       - Node occupying the macrocell drives the output pin\n                but not defined in the "
         "design file.\ninode         - Input node\nInp           - Input\nipair         - Input paired node\nI/O       "
         "    - Input or Output\nL             - Low\n";
-    if (device == "MACH446")
+    if (mach_die(device) == "MACH446")
         out +=
             "L             - Signal driven or controlled only by\n                pterms from low power "
             "cluster(s).\nLHc           - Asynchronous signal driven only by pterm(s)\n                from low power "

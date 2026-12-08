@@ -59,7 +59,8 @@ with tempfile.TemporaryDirectory(prefix='machxl-power-') as temp:
                 fuses=bytearray(original.fuses)
                 for address in case['corrected_default_fuse_flips']:fuses[address]^=1
                 expected_image=replace(original,fuses=bytes(fuses))
-            comparison=compare(expected_image,parse(result.stdout))
+            # Without --compatibility MACH446 writes the Lattice electrical form.
+            comparison=compare(expected_image,parse(result.stdout),mach446_lattice=not compatibility)
             assert comparison['equal'],(name,compatibility,comparison)
             report=(output/(name+'.RPT')).read_bytes()
             assert tables(report)==tables(expected),(name,compatibility,'power report tables differ')

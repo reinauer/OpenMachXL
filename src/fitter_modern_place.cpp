@@ -778,7 +778,7 @@ std::vector<int> complete_mach435_output_muxes(const std::vector<int>& used)
 }
 std::vector<int> complete_modern_output_muxes(const MachDeviceLayout& d, const std::vector<int>& used)
 {
-    return complete_output_muxes(used, d.device == "MACH355" ? 16 : 8);
+    return complete_output_muxes(used, d.die == "MACH355" ? 16 : 8);
 }
 ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<Mach111PlaceSignal>& signals,
                                   Mach111PlaceOptions options, const ModernPlacementCallback& route_callback,
@@ -801,9 +801,8 @@ ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<M
             }
         }
     }
-    const unsigned ios = d.device == "MACH355" ? 16 : 8;
-    if ((d.device != "MACH355" && d.device != "MACH435" && d.device != "MACH445" && d.device != "MACH446" &&
-         d.device != "MACH465") ||
+    const unsigned ios = d.die == "MACH355" ? 16 : 8;
+    if ((d.die != "MACH355" && d.die != "MACH435" && d.die != "MACH445" && d.die != "MACH446" && d.die != "MACH465") ||
         d.cells != 16 || d.io_pins.size() != d.blocks * ios)
         fail("modern output-multiplexer geometry required");
     ModernPlacement r;

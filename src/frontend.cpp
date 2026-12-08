@@ -72,6 +72,7 @@ const std::map<std::string, std::pair<unsigned, std::string>>& frontend_devices(
 {
     static const std::map<std::string, std::pair<unsigned, std::string>> devices = {
 #include "frontend_devices.inc"
+#include "frontend_lattice_devices.inc"
     };
     return devices;
 }
@@ -2737,7 +2738,7 @@ std::string emit_pla(const Design& input_design, const std::string& source_name,
                                                                   [&](const Pin& p) { return p.name == name; });
                                 const auto& clocks = mach_device_layout(design.device).clock_pins;
                                 if (pin != design.pins.end() && pin->number &&
-                                    (design.device == "MACH465" || !options.product_term_clocks)) {
+                                    (mach_die(design.device) == "MACH465" || !options.product_term_clocks)) {
                                     auto c      = std::find(clocks.begin(), clocks.end(), pin->number);
                                     synchronous = c != clocks.end() && std::size_t(c - clocks.begin()) >= 2;
                                 }

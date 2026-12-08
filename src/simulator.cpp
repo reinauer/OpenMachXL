@@ -1,4 +1,5 @@
 #include "simulator.hpp"
+#include "device_family.hpp"
 #include "logic.hpp"
 
 #include <algorithm>
@@ -842,10 +843,13 @@ class Simulator
             {"MACH110", 35}, {"MACH111", 35}, {"MACH120", 50}, {"MACH121", 50}, {"MACH130", 65}, {"MACH131", 65},
             {"MACH210", 35}, {"MACH211", 35}, {"MACH215", 13}, {"MACH220", 50}, {"MACH221", 50}, {"MACH231", 65},
             {"MACH355", 8},  {"MACH435", 20}, {"MACH445", 13}, {"MACH446", 13}, {"MACH465", 187}};
-        auto default_pin = default_clocks.find(design.device);
-        if (default_pin == default_clocks.end())
+        auto default_pin = default_clocks.find(mach_package(design.device));
+        if (default_pin != default_clocks.end())
+            default_clock_pin = default_pin->second;
+        else if (mach_die(design.device) != design.device)
+            default_clock_pin = mach_device_layout(design.device).clock_pins.front();
+        else
             error("unsupported device clock architecture: " + design.device);
-        default_clock_pin  = default_pin->second;
         default_clock_name = "$PIN" + std::to_string(default_clock_pin);
         for (const auto& pin : design.pins)
             if (!pin.node) {
@@ -967,7 +971,7 @@ std::vector<std::string> encode_simulation_vectors(const SimulationResult& simul
         {"MACH445", {{27, '1'}, {53, '1'}, {3, '0'}, {28, '0'}, {77, '0'}}},
         {"MACH446", {{27, '1'}, {53, '1'}, {3, '0'}, {28, '0'}, {77, '0'}}},
         {"MACH465", {{50, '1'}, {106, '1'}, {2, '0'}, {51, '0'}, {154, '0'}}}};
-    auto defaults = reserved.find(simulation.device);
+    auto defaults = reserved.find(mach_package(simulation.device));
     std::vector<std::string> result;
     for (const auto& vector : simulation.vectors) {
         std::string text;

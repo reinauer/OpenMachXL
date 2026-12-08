@@ -37,6 +37,9 @@ struct MachfitrOptions
     // +c: 22V10/MACH1xx/2xx set/reset compatibility. The minimizer's
     // polarity choice may change the external signal phase.
     bool set_reset_compatibility = false;
+    // --compatibility: write what MACHFITR writes where the native fitter
+    // otherwise deliberately differs, such as MACHXL's MACH446 power fuses.
+    bool compatibility = false;
     std::string log_file;
     std::string placement_file;
     bool help = false;

@@ -99,6 +99,7 @@ void apply_placement_metadata(FuseImage& image, const Design& design, const std:
 {
     const std::map<std::string, std::pair<unsigned, std::string>> devices = {
 #include "frontend_devices.inc"
+#include "frontend_lattice_devices.inc"
     };
     const auto& device = devices.at(design.device);
     if (device.first != image.pin_count)

@@ -27,6 +27,24 @@ struct MachDeviceLayout
     // A negative count disables the legacy physical OE constraint table.
     int oe_constraint_count = -1;
     std::vector<int> oe_constraint_indices;
+    // The die whose fitter rules apply. Packages of a die share its fuse
+    // map and differ in their pin tables and electrical fuses.
+    std::string die;
+    // The device whose package and pinout this one has: the die for the
+    // die's own package, else the device itself.
+    std::string package;
+    // Electrical fuses in the Lattice MACH 4 form: zero hold time, then for
+    // each block, the last first, its low-power bit and the slow-slew bits
+    // of its I/O cells from the highest down, then the pull-up bit of a
+    // MACH 4A part.
+    bool lattice_electrical = false;
+    bool pull_up            = false;
+    // Size of the per-macrocell power record kept for the fitter.
+    unsigned low_power_count = 0;
+    // Electrical fuse count of MACHXL's per-macrocell form (MACH446 only),
+    // written under --compatibility and accepted when reading.
+    unsigned legacy_electrical_count = 0;
+    unsigned ios_per_block() const { return unsigned(io_pins.size()) / blocks; }
     unsigned macrocell_width(unsigned cell) const;
     unsigned source(unsigned block, unsigned mux, unsigned slot) const;
     std::uint64_t mux_code(unsigned mux, unsigned slot) const;
@@ -36,6 +54,10 @@ struct MachDeviceLayout
     std::size_t block_control_address(unsigned block) const;
 };
 const MachDeviceLayout& mach_device_layout(const std::string& device);
+// The die of a MACH device and the device with its pinout; other names are
+// returned unchanged.
+std::string mach_die(const std::string& device);
+std::string mach_package(const std::string& device);
 // Highest NODE location number. Macrocell nodes are numbered from 2; MACH4
 // devices follow them with one input-register node per I/O pin.
 unsigned mach_node_limit(const MachDeviceLayout& layout);
@@ -61,6 +83,13 @@ struct MachDevicePhysical
     // Physical cell order, ascending block and macrocell. MACHXL E reverses it.
     std::vector<std::uint8_t> low_power;
     std::vector<std::uint8_t> global_configuration;
+    // Lattice electrical fuses: one low-power bit per block and one slew
+    // bit per I/O cell in layout order (1 = slow).
+    std::vector<std::uint8_t> block_low_power;
+    std::vector<std::uint8_t> slow_slew;
+    std::uint8_t pull_up = 0;
+    // Write MACHXL's per-macrocell power form instead (MACH446).
+    bool legacy_electrical = false;
 };
 MachDevicePhysical empty_mach_device(const MachDeviceLayout& layout);
 FuseImage encode_mach_device(const MachDeviceLayout& layout, const MachDevicePhysical& physical,

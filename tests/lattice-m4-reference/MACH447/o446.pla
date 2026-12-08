@@ -1,0 +1,32 @@
+# Berkeley PLA format generated using LinCUPL 1.0.0
+# Created  Mon Dec  7 14:42:43 2026
+#
+#    Name        o446
+#    Partno      00
+#    Revision    01
+#    Date        12/07/26
+#    Designer    t
+#    Company     t
+#    Assembly    n
+#    Location    n
+#
+#AMD TITLE  o446
+#AMD MODULE  o446
+#AMD JEDECFILE  o446
+#AMD DEVICE  mach447
+#AMD PIN   9 a0:0 a1:0 a2:0 a3:0 oe:0 y0:0 y1:0 y2:0 y3:0 
+.i 5
+.o 8
+.type f
+.ilb  a0 a1 a2 a3 oe 
+.ob   y0 y0.OE y1 y1.OE y2 y2.OE y3 y3.OE 
+.phase 11111111
+.p 7
+11--- 10000000
+----1 01010101
+-1--- 00100000
+--1-- 00100000
+---0- 00001000
+1--0- 00000010
+0--1- 00000010
+.e

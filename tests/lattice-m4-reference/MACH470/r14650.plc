@@ -1,0 +1,78 @@
+|--------------------------------------------|
+|- ispLEVER Fitter Report File              -|
+|- Version (null)                       -|
+|- (c)Copyright, Lattice Semiconductor 2002 -|
+|--------------------------------------------|
+
+
+; Source file r14650.pla
+; FITTER-generated Placements.
+; DEVICE   mach470
+; DATE     Mon Dec 07 17:58:10 2026
+
+
+Pin   144  clk
+Pin   161  clk2
+Pin   147  i0
+Pin   80  i1
+Pin   101  i2
+Pin   40  i3
+Pin   39  i4
+Pin   24  i5
+Pin   97  i6
+Pin   207  o0 Comb ; S6=1  S9=1  Pair 146
+Pin   30  o1 Comb ; S6=1  S9=1  Pair 218
+Pin   243  o2 Reg  ; S6=1  S9=1  Pair 56
+Pin   256  o3 Comb ; S6=1  S9=1  Pair 122
+Pin   51  o4 Reg  ; S6=1  S9=1  Pair 344
+Pin   195  o5 Reg  ; S6=1  S9=1  Pair 32
+Pin   209  o6 Reg  ; S6=1  S9=1  Pair 8
+Pin   245  o7 Reg  ; S6=1  S9=1  Pair 80
+Pin   41  o8 Comb ; S6=1  S9=1  Pair 266
+Pin   251  o9 Reg  ; S6=1  S9=1  Pair 110
+Pin   206  o10 Reg  ; S6=1  S9=1  Pair 152
+Pin   63  o11 Reg  ; S6=1  S9=1  Pair 200
+Pin   22  o12 Reg  ; S6=1  S9=1  Pair 296
+Pin   82  o13 Comb ; S6=1  S9=1  Pair 362
+Pin   14  o14 Reg  ; S6=1  S9=1  Pair 248
+Pin   62  o15 Comb ; S6=1  S9=1  Pair 224
+Pin   38  o16 Reg  ; S6=1  S9=1  Pair 290
+Pin   17  o17 Comb ; S6=1  S9=1  Pair 338
+Pin   18  o18 Reg  ; S6=1  S9=1  Pair 320
+Pin   226  o19 Comb ; S6=1  S9=1  Pair 26
+Pin   236  o20 Reg  ; S6=1  S9=1  Pair 104
+Pin   174  o21 Comb ; S6=1  S9=1  Pair 176
+Pin   64  o22 Reg  ; S6=1  S9=1  Pair 194
+Pin   223  o23 Comb ; S6=1  S9=1  Pair 128
+Pin   246  o24 Reg  ; S6=1  S9=1  Pair 74
+Pin   66  o25 Reg  ; S6=1  S9=1  Pair 368
+Pin   13  o26 Comb ; S6=1  S9=1  Pair 242
+Pin   155  o27 Comb ; S6=1  S9=1  Pair 170
+Pin   193  o28 Reg  ; S6=1  S9=1  Pair 2
+Pin   253  o29 Reg  ; S6=1  S9=1  Pair 98
+Pin   73  o30 Reg  ; S6=1  S9=1  Pair 272
+Pin   244  o31 Comb ; S6=1  S9=1  Pair 50
+Pin   19  o32 Reg  ; S6=1  S9=1  Pair 314
+Pin   95  rst
+Node  56  RN_o2 Reg  ; S6=1  S9=1 
+Node  344  RN_o4 Reg  ; S6=1  S9=1 
+Node  32  RN_o5 Reg  ; S6=1  S9=1 
+Node  8  RN_o6 Reg  ; S6=1  S9=1 
+Node  80  RN_o7 Reg  ; S6=1  S9=1 
+Node  110  RN_o9 Reg  ; S6=1  S9=1 
+Node  152  RN_o10 Reg  ; S6=1  S9=1 
+Node  200  RN_o11 Reg  ; S6=1  S9=1 
+Node  296  RN_o12 Reg  ; S6=1  S9=1 
+Node  248  RN_o14 Reg  ; S6=1  S9=1 
+Node  290  RN_o16 Reg  ; S6=1  S9=1 
+Node  320  RN_o18 Reg  ; S6=1  S9=1 
+Node  104  RN_o20 Reg  ; S6=1  S9=1 
+Node  194  RN_o22 Reg  ; S6=1  S9=1 
+Node  74  RN_o24 Reg  ; S6=1  S9=1 
+Node  368  RN_o25 Reg  ; S6=1  S9=1 
+Node  2  RN_o28 Reg  ; S6=1  S9=1 
+Node  98  RN_o29 Reg  ; S6=1  S9=1 
+Node  272  RN_o30 Reg  ; S6=1  S9=1 
+Node  314  RN_o32 Reg  ; S6=1  S9=1 
+; Unused Pins & Nodes
+; -> None Found.

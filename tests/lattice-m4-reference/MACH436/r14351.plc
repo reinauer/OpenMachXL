@@ -1,0 +1,50 @@
+|--------------------------------------------|
+|- ispLEVER Fitter Report File              -|
+|- Version (null)                       -|
+|- (c)Copyright, Lattice Semiconductor 2002 -|
+|--------------------------------------------|
+
+
+; Source file r14351.pla
+; FITTER-generated Placements.
+; DEVICE   mach436
+; DATE     Mon Dec 07 17:57:53 2026
+
+
+Pin   20  clk
+Pin   23  i0
+Pin   62  i1
+Pin   83  i2
+Pin   41  i3
+Pin   25  o0 Reg  ; S6=1  S9=1  Pair 62
+Pin   12  o1 Reg  ; S6=1  S9=1  Pair 32
+Pin   31  o2 Comb ; S6=1  S9=1  Pair 56
+Pin   73  o3 Reg  ; S6=1  S9=1  Pair 152
+Pin   4  o4 Reg  ; S6=1  S9=1  Pair 14
+Pin   33  o5 Reg  ; S6=1  S9=1  Pair 80
+Pin   14  o6 Comb ; S6=1  S9=1  Pair 26
+Pin   77  o7 Comb ; S6=1  S9=1  Pair 170
+Pin   54  o8 Reg  ; S6=1  S9=1  Pair 128
+Pin   56  o9 Reg  ; S6=1  S9=1  Pair 122
+Pin   50  o10 Comb ; S6=1  S9=1  Pair 98
+Pin   75  o11 Comb ; S6=1  S9=1  Pair 176
+Pin   8  o12 Reg  ; S6=1  S9=1  Pair 2
+Pin   35  o13 Reg  ; S6=1  S9=1  Pair 74
+Pin   29  o14 Comb ; S6=1  S9=1  Pair 50
+Pin   10  o15 Reg  ; S6=1  S9=1  Pair 8
+Pin   71  o16 Reg  ; S6=1  S9=1  Pair 146
+Pin   52  o17 Comb ; S6=1  S9=1  Pair 104
+Pin   65  rst
+Node  62  RN_o0 Reg  ; S6=1  S9=1 
+Node  32  RN_o1 Reg  ; S6=1  S9=1 
+Node  152  RN_o3 Reg  ; S6=1  S9=1 
+Node  14  RN_o4 Reg  ; S6=1  S9=1 
+Node  80  RN_o5 Reg  ; S6=1  S9=1 
+Node  128  RN_o8 Reg  ; S6=1  S9=1 
+Node  122  RN_o9 Reg  ; S6=1  S9=1 
+Node  2  RN_o12 Reg  ; S6=1  S9=1 
+Node  74  RN_o13 Reg  ; S6=1  S9=1 
+Node  8  RN_o15 Reg  ; S6=1  S9=1 
+Node  146  RN_o16 Reg  ; S6=1  S9=1 
+; Unused Pins & Nodes
+; -> None Found.

@@ -30,10 +30,9 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
 {
     Design design = original_design;
     const auto& d = mach_device_layout(design.device);
-    if (d.device != "MACH355" && d.device != "MACH435" && d.device != "MACH445" && d.device != "MACH446" &&
-        d.device != "MACH465")
+    if (d.die != "MACH355" && d.die != "MACH435" && d.die != "MACH445" && d.die != "MACH446" && d.die != "MACH465")
         unsupported("configuration rules for " + d.device);
-    const bool mach355  = d.device == "MACH355";
+    const bool mach355  = d.die == "MACH355";
     const unsigned ios  = mach355 ? 16 : 8;
     const auto data_row = [&](unsigned cell) { return cell * 5 + cell / (mach355 ? 1 : 2) + 1; };
     const auto oe_row   = [&](unsigned io) { return io * (mach355 ? 6 : 11); };
@@ -1575,7 +1574,7 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
                     // distinguishes a product XOR input from grounded XOR input.
                     // Borrowing can move even a one-term equation into the OR leg.
                     node.xor_mode = (modes[cell] & 1) ? 'G' : 'P';
-                    if (d.device == "MACH446")
+                    if (d.die == "MACH446")
                         node.power_annotation = mach446_power_annotation(
                             cell, Mach446PowerRequest::source(low_power.count(out.name) != 0), hw, steering_owners);
                 }
@@ -1733,7 +1732,7 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
             finalize_fitter_report_data(design, image, report);
             for (auto& pin : report.pins)
                 pin.retained_clock = retained_clock_pins.count(pin.name) != 0;
-            if (successful && d.device == "MACH446")
+            if (successful && d.die == "MACH446")
                 report.estimated_static_icc_milliamps = corrected_mach446_icc(hw);
             if (!successful) {
                 report.partitioned = report.partition_total = unsigned(report.nodes.size());
@@ -1853,6 +1852,26 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
                 hw.blocks[b].macrocell_words[local] = std::uint16_t(modes[b * d.cells + local]);
         }
         check_fitting_budget();
+        if (d.lattice_electrical) {
+            if (design.dos_compatibility && d.legacy_electrical_count)
+                hw.legacy_electrical = true;
+            // A block goes to low power when none of its macrocells is in
+            // use, or every one in use asks for low power. An I/O cell
+            // whose output enable can be true gets a slow slew rate.
+            for (unsigned b = 0; b < d.blocks; ++b) {
+                bool low = true;
+                for (unsigned c = 0; c < d.cells; ++c) {
+                    const auto cell = b * d.cells + c;
+                    if (hw.low_power.empty() ? bool(used[cell]) : !hw.low_power[cell])
+                        low = false;
+                }
+                hw.block_low_power[b] = low;
+                for (unsigned io = 0; io < ios; ++io) {
+                    const auto& row            = hw.blocks[b].products[oe_row(io)];
+                    hw.slow_slew[b * ios + io] = std::find(row.begin(), row.end(), 0) == row.end();
+                }
+            }
+        }
         auto image = encode_mach_device(d, hw, design.chip);
         for (const auto& entry : outputs) {
             const auto& out = entry.second;

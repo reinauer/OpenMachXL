@@ -27,6 +27,7 @@ for case in manifest['cases']:
         elif reference.name == 'fixed-pair-reference':
             assert b'B602' not in result.stderr, (name, flags, result.stderr)
         native = jedec.parse(result.stdout)
-        comparison = jedec.compare(original, native)
+        # Without --compatibility MACH446 writes the Lattice electrical form.
+        comparison = jedec.compare(original, native, mach446_lattice='--compatibility' not in flags)
         assert comparison['equal'] and native.transmission_verified, (name, flags, comparison)
     print(name + ': all native main, electrical and auxiliary JEDEC bits match DOS')

@@ -51,8 +51,9 @@ void write_multiline_fuse_record(std::ostream& out, const FuseImage& image, std:
 void write_device_family_records(std::ostream& out, const FuseImage& image)
 {
     const auto& d = mach_device_layout(image.device);
+    const bool legacy_electrical = d.legacy_electrical_count && image.electrical.size() == d.legacy_electrical_count;
     if (image.pin_count != d.pins || image.fuses.size() != d.fuse_count ||
-        image.electrical.size() != d.electrical_count)
+        (image.electrical.size() != d.electrical_count && !legacy_electrical))
         throw std::invalid_argument("JEDEC image differs from physical device dimensions");
     auto note = [&](const std::string& text, unsigned block) {
         out << "NOTE  " << text << " " << char('A' + block) << " *\r\n";
@@ -136,7 +137,12 @@ void write_device_family_records(std::ostream& out, const FuseImage& image)
             modern_block(b);
         }
     }
-    if (d.electrical_count > d.electrical_prefix_count) {
+    if (d.lattice_electrical && !legacy_electrical) {
+        out << "NOTE  Zero hold time bit, then by descending block the power down bit *\r\n";
+        out << "NOTE    and the slow slew rate bits of I/O cells descending *\r\n";
+        if (d.pull_up)
+            out << "NOTE  Last bit: pull-up instead of bus hold on all pins *\r\n";
+    } else if (d.electrical_count > d.electrical_prefix_count || legacy_electrical) {
         out << "NOTE  Power Down bits descending by block *\r\n";
         out << (d.one_hot ? "NOTE    and by product term cluster within blocks.*\r\n"
                           : "NOTE    and by macrocell within blocks.*\r\n");
@@ -244,9 +250,14 @@ std::string serialize_jedec(const FuseImage& image, const std::string& preamble)
             write_fuse_record(frame, image.fuses, start, std::min<std::size_t>(64, image.fuses.size() - start));
     if (!image.electrical.empty()) {
         frame << 'E';
-        const auto row_width = image.layout == JedecLayout::MachFamily ? mach_device_layout(image.device).cells
-                               : image.layout == JedecLayout::Mach111  ? 16u
-                                                                       : 64u;
+        const auto* family = image.layout == JedecLayout::MachFamily ? &mach_device_layout(image.device) : nullptr;
+        // Lattice electrical fuses: one line per block record.
+        const bool lattice =
+            family && family->lattice_electrical && image.electrical.size() == family->electrical_count;
+        const auto row_width = lattice                                ? 1 + family->ios_per_block()
+                               : family                               ? family->cells
+                               : image.layout == JedecLayout::Mach111 ? 16u
+                                                                      : 64u;
         const auto prefix =
             image.layout == JedecLayout::MachFamily ? mach_device_layout(image.device).electrical_prefix_count : 0u;
         for (std::size_t n = 0; n < image.electrical.size(); ++n) {
