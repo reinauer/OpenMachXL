@@ -1,6 +1,8 @@
 #include "pla_input.hpp"
 #include "device_family.hpp"
+#include "device_mach5.hpp"
 #include "fitter_family.hpp"
+#include "fitter_mach5.hpp"
 #include "fitter_modern.hpp"
 #include "signature.hpp"
 #include <algorithm>
@@ -196,8 +198,12 @@ MachfitrPla read_machfitr_pla(const std::string& text)
     }
     if (design.device.empty())
         throw LogicError("PLA has no DEVICE record");
+    // A MACH 5 part is named by its ordering part number, or by its device
+    // and family.
+    const bool mach5 = mach5_select(design.device).part;
     try {
-        mach_device_layout(design.device);
+        if (!mach5)
+            mach_device_layout(design.device);
     } catch (const std::invalid_argument&) {
         throw LogicError("unsupported device " + original_device);
     }
@@ -240,7 +246,8 @@ MachfitrPla read_machfitr_pla(const std::string& text)
     std::set<std::string> written;
     for (std::size_t column = 0; column < parsed.outputs.size(); ++column) {
         const auto label = split_label(parsed.outputs[column]);
-        if (!supported_functions().count(label.function))
+        // MACH 5 registers have a clock enable.
+        if (!supported_functions().count(label.function) && !(mach5 && label.function == "CE"))
             throw LogicError("Extension ." + label.function + " is not supported for '.ob'");
         if (!pin_index.count(label.signal))
             throw LogicError("output " + label.signal + " is not a declared pin or node");
@@ -347,6 +354,8 @@ FuseImage fit_machfitr_pla(const MachfitrPla& input, const MachfitrOptions& opti
     auto design                      = input.design;
     design.dos_compatibility         = options.compatibility;
     const auto& device               = design.device;
+    if (mach5_select(device).part)
+        return fit_mach5_placed(design, fitting);
     const auto die                   = mach_die(device);
     const bool modern =
         die == "MACH355" || die == "MACH435" || die == "MACH445" || die == "MACH446" || die == "MACH465";

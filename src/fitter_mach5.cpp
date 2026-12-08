@@ -1,0 +1,1399 @@
+#include "fitter_mach5.hpp"
+
+#include "device_mach5.hpp"
+#include "logic.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <map>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace machxl {
+namespace {
+using Literal = Mach5Physical::Literal;
+using Term    = Mach5Physical::Term;
+
+constexpr unsigned cells         = Mach5DeviceLayout::cells_per_block;
+constexpr unsigned array_inputs  = Mach5DeviceLayout::inputs_per_block;
+constexpr unsigned control_terms = Mach5DeviceLayout::control_terms;
+constexpr unsigned cluster_terms = Mach5DeviceLayout::terms_per_cluster;
+// Rows of a block that hold product terms: the control terms, then the
+// terms of the clusters.
+constexpr unsigned term_rows = control_terms + cells * cluster_terms;
+
+const std::array<const char*, control_terms> control_names{"OE0", "OE1", "RI0", "RI1", "RI2",
+                                                           "CK0", "CK1", "CK2", "CK3"};
+constexpr unsigned row_oe0 = 0, row_ri0 = 2, row_ri2 = 4, row_ck0 = 5, row_ck1 = 6, row_ck2 = 7, row_ck3 = 8;
+
+std::string upper(std::string text)
+{
+    for (auto& c : text)
+        c = char(std::toupper(static_cast<unsigned char>(c)));
+    return text;
+}
+
+std::string block_name(unsigned block)
+{
+    return std::to_string(block / Mach5DeviceLayout::blocks_per_segment) +
+           char('A' + block % Mach5DeviceLayout::blocks_per_segment);
+}
+
+std::string row_name(unsigned row)
+{
+    if (row < control_terms)
+        return control_names[row];
+    return std::to_string((row - control_terms) / cluster_terms) + "." +
+           std::to_string((row - control_terms) % cluster_terms);
+}
+
+// One record of the placement: its kind in upper case and its fields.
+struct Record
+{
+    unsigned line = 0;
+    std::string kind;
+    std::vector<std::string> fields;
+
+    // Line 0 is a location that the PLA gives a signal.
+    [[noreturn]] void fail(const std::string& message) const
+    {
+        throw LogicError((line ? "placement line " + std::to_string(line) : std::string("PLA location")) + ": " +
+                         message);
+    }
+    // A field that is a number below `limit`.
+    unsigned number(std::size_t field, unsigned limit, const std::string& what) const
+    {
+        const auto& text = fields[field];
+        if (text.empty() || text.size() > 6 || text.find_first_not_of("0123456789") != std::string::npos ||
+            std::stoul(text) >= limit)
+            fail("no " + what + " " + text);
+        return unsigned(std::stoul(text));
+    }
+    // A field that is one of `words`, letter case ignored: its index.
+    unsigned word(std::size_t field, const std::vector<std::string>& words) const
+    {
+        const auto found = std::find(words.begin(), words.end(), upper(fields[field]));
+        if (found == words.end())
+            fail("unknown word " + fields[field]);
+        return unsigned(found - words.begin());
+    }
+};
+
+// The record kinds with their number of fields. Pin and Node are the
+// records of the other families' placements, where a word for the kind of
+// macrocell can follow the signal; it is not used. FillRow lists the array
+// inputs whose two literals make the row constant 0.
+const std::map<std::string, std::pair<unsigned, unsigned>>& record_kinds()
+{
+    static const std::map<std::string, std::pair<unsigned, unsigned>> kinds{
+        {"PIN", {2, 3}},      {"NODE", {2, 3}},         {"POWER", {2, 2}},          {"SLEW", {2, 2}},
+        {"PINCLOCK", {3, 3}}, {"CLOCK", {3, 3}},        {"CONTROL", {3, 3}},        {"CLUSTER", {3, 3}},
+        {"TERM", {4, 4}},     {"INPUT", {4, 4}},        {"FEED", {4, 4}},           {"DRIVE", {4, 4}},
+        {"LISTEN", {4, 4}},   {"FILLINPUT", {3, 3}},    {"FILLSOURCE", {4, 4}},     {"FILLCLUSTER", {3, 3}},
+        {"FILLROW", {3, 34}}, {"FILLSETRESET", {3, 3}}, {"FILLLATCHCLOCK", {2, 2}}, {"FILLPINCLOCK", {3, 3}},
+        {"FILLTURBO", {1, 1}}};
+    return kinds;
+}
+
+// A record a line; a semicolon starts a comment. Unlike the placements of
+// the other families, which are reports with records in them, every line
+// must be a record: a misspelt kind would otherwise leave a choice open.
+std::vector<Record> read_records(const std::string& text)
+{
+    std::vector<Record> records;
+    std::istringstream in(text);
+    unsigned number = 0;
+    for (std::string line; std::getline(in, line);) {
+        ++number;
+        std::istringstream words(line.substr(0, line.find(';')));
+        Record record;
+        record.line = number;
+        if (!(words >> record.kind))
+            continue;
+        for (std::string field; words >> field;)
+            record.fields.push_back(field);
+        const auto original = record.kind;
+        record.kind         = upper(record.kind);
+        const auto kind     = record_kinds().find(record.kind);
+        if (kind == record_kinds().end())
+            record.fail("unknown placement record " + original);
+        if (record.fields.size() < kind->second.first || record.fields.size() > kind->second.second)
+            record.fail("malformed " + original + " record");
+        records.push_back(std::move(record));
+    }
+    return records;
+}
+
+// An output column of the PLA: one function of a signal.
+struct Function
+{
+    int column    = -1;     // -1: the design has no such function
+    bool inverted = false;  // the rows cover the complement
+    std::string label;
+    bool present() const { return column >= 0; }
+};
+
+enum class Storage
+{
+    None,  // an input
+    Combinatorial,
+    Register,
+    Latch
+};
+
+struct Signal
+{
+    std::string name;
+    bool declared_node = false;
+    // Place.
+    unsigned pin  = 0;      // package pin, 0 for none
+    int clock_pin = -1;     // which clock pin that is
+    int pad       = -1;     // 16 * block + pad of an I/O pin
+    int cell      = -1;     // 16 * block + macrocell of the logic
+    bool node     = false;  // placed by a Node record
+    // Logic reads the signal through the pad of its macrocell, which has no
+    // pin signal: the macrocell must drive that pad.
+    bool pad_read = false;
+    // Logic.
+    Storage storage = Storage::None;
+    Function data, exclusive, clock, enable, reset, preset, output_enable;
+    std::vector<bool> placed_terms;  // the terms of `data` that have a row
+    // Choices of the placement.
+    int clock_line     = -1;     // Clock: a clock line that is a clock pin
+    int clock_term     = -1;     // Control: CK0 or CK3 as the clock, 0 or 3
+    int enable_term    = -1;     // Control: CK0 to CK3 as the clock enable, 0-3
+    int latch_term     = -1;     // Control: RI2 as the latch enable, 0
+    int set_reset_line = -1;     // Control or FillSetReset: RI0 to RI2, 0-2
+    bool idle_preset   = false;  // FillSetReset: Preset
+    bool idle_line     = false;  // the line comes from FillSetReset
+    int output_term    = -1;     // Control: OE0 or OE1, 0-1
+    int latch_clock    = -1;     // FillLatchClock
+};
+
+// What a row of the AND array has to hold.
+struct Content
+{
+    enum Kind
+    {
+        Free,   // nothing asks for the row
+        Blank,  // logic 1: every fuse intact
+        Zero,   // constant 0: the placement names the literals
+        Product
+    };
+    Kind kind = Free;
+    Term term{};
+    std::string user;     // what asked for it
+    bool filled = false;  // a FillRow record gave the literals
+    Term fill{};
+};
+
+bool blank(const Term& term)
+{
+    return std::all_of(term.begin(), term.end(), [](Literal literal) { return literal == Literal::DontCare; });
+}
+
+bool same(const Content& a, const Content& b)
+{
+    return a.kind == b.kind && (a.kind != Content::Product || a.term == b.term);
+}
+
+class PlacedFit
+{
+   public:
+    PlacedFit(const Design& design, const FitterPla& pla, const Mach5Selection& selection)
+        : design_(design),
+          pla_(pla),
+          layout_(mach5_device_layout(selection.part->device)),
+          physical_(empty_mach5(layout_)),
+          rows_(std::size_t(layout_.blocks()) * term_rows),
+          cell_owner_(layout_.macrocells, -1),
+          pad_owner_(layout_.macrocells, -1),
+          cluster_owner_(layout_.macrocells, -1),
+          cluster_filled_(layout_.macrocells, false),
+          input_signal_(std::size_t(layout_.blocks()) * array_inputs, -1),
+          input_filled_(std::size_t(layout_.blocks()) * array_inputs, false),
+          element_used_(std::size_t(layout_.blocks()) * Mach5DeviceLayout::elements_per_block, false),
+          pin_clock_(std::size_t(layout_.blocks()) * 3, -1),
+          pin_clock_set_(std::size_t(layout_.blocks()) * 3, false),
+          power_set_(layout_.blocks(), false),
+          slew_set_(layout_.macrocells, false)
+    {
+        read_design();
+    }
+
+    Mach5Physical run(const std::vector<Record>& records)
+    {
+        // Places first, then the routes, which name signals by their place,
+        // then the logic, which reads its inputs through the routes.
+        static const std::vector<std::vector<std::string>> passes{
+            {"PIN", "NODE"},
+            {},  // the macrocells of the outputs
+            {"FEED", "DRIVE", "LISTEN"},
+            {"INPUT"},
+            {"CLUSTER", "FILLCLUSTER", "PINCLOCK"},
+            {"TERM", "CLOCK", "CONTROL", "FILLSETRESET", "FILLLATCHCLOCK", "POWER", "SLEW", "FILLTURBO"},
+            {},  // the logic of every macrocell
+            {"FILLINPUT", "FILLSOURCE", "FILLROW", "FILLPINCLOCK"}};
+        for (std::size_t pass = 0; pass < passes.size(); ++pass) {
+            if (pass == 1)
+                place_logic();
+            if (pass == 3)
+                check_routes();
+            if (pass == 6)
+                build_logic();
+            for (const auto& record : records)
+                if (std::find(passes[pass].begin(), passes[pass].end(), record.kind) != passes[pass].end())
+                    apply(record);
+        }
+        finish();
+        return physical_;
+    }
+
+    void notes(FuseImage& image) const
+    {
+        image.pin_signals.assign(layout_.pins + 1, {});
+        image.node_signals.assign(layout_.macrocells, {});
+        for (const auto& signal : signals_) {
+            if (signal.pin)
+                image.pin_signals[signal.pin] = signal.name;
+            if (signal.node)
+                image.node_signals[std::size_t(signal.cell)] = signal.name;
+        }
+    }
+
+   private:
+    // ---- the design ------------------------------------------------------
+    void read_design()
+    {
+        for (const auto& pin : design_.pins) {
+            if (pin.inverted || !pin.pair.empty())
+                throw LogicError(pin.name + ": MACH 5 designs declare no pin polarity and no input pairing");
+            Signal signal;
+            signal.name          = pin.name;
+            signal.declared_node = pin.node;
+            index_.emplace(pin.name, int(signals_.size()));
+            signals_.push_back(signal);
+        }
+        for (std::size_t column = 0; column < pla_.outputs.size(); ++column) {
+            auto label = pla_.outputs[column];
+            Function function;
+            function.column = int(column);
+            function.label  = label;
+            while (!label.empty() && (label.back() == '-' || label.back() == '%')) {
+                function.inverted = !function.inverted;
+                label.pop_back();
+            }
+            const auto dot   = label.rfind('.');
+            const auto name  = label.substr(0, dot);
+            auto kind        = dot == std::string::npos ? std::string{} : label.substr(dot + 1);
+            const auto found = index_.find(name);
+            if (found == index_.end())
+                throw LogicError("output " + name + " is not a declared pin or node");
+            auto& signal         = signals_[std::size_t(found->second)];
+            const bool exclusive = kind.compare(0, 3, "XOR") == 0;
+            const bool left      = kind.compare(0, 4, "XORL") == 0;
+            if (exclusive)
+                kind = kind.size() > 4 ? kind.substr(5) : std::string{};
+            if (kind.empty() || kind == "REG" || kind == "G") {
+                const auto storage = kind.empty()    ? Storage::Combinatorial
+                                     : kind == "REG" ? Storage::Register
+                                                     : Storage::Latch;
+                auto& slot         = left ? signal.exclusive : signal.data;
+                if (slot.present() || (signal.storage != Storage::None && signal.storage != storage))
+                    throw LogicError("output written twice: " + function.label);
+                signal.storage = storage;
+                slot           = function;
+            } else if (kind == "T") {
+                throw LogicError("MACH 5 macrocells have no T flip-flop: " + function.label);
+            } else {
+                auto* slot = kind == "C"    ? &signal.clock
+                             : kind == "CE" ? &signal.enable
+                             : kind == "RE" ? &signal.reset
+                             : kind == "PR" ? &signal.preset
+                             : kind == "OE" ? &signal.output_enable
+                                            : nullptr;
+                if (!slot)
+                    throw LogicError("Extension ." + kind + " is not supported for '.ob'");
+                *slot = function;
+            }
+        }
+        for (auto& signal : signals_) {
+            const auto controls = {&signal.clock, &signal.enable, &signal.reset, &signal.preset, &signal.output_enable};
+            if (signal.exclusive.present() && !signal.data.present())
+                throw LogicError(signal.exclusive.label + " has no XORR function beside it");
+            if (signal.exclusive.present() && signal.exclusive.inverted != signal.data.inverted)
+                throw LogicError(signal.name + ": the two XOR functions differ in polarity");
+            for (const auto* function : controls) {
+                if (!function->present())
+                    continue;
+                if (!signal.data.present())
+                    throw LogicError(function->label + ": " + signal.name + " has no logic");
+                if (terms(*function).size() > 1)
+                    throw LogicError(function->label + " has more than one product term");
+            }
+            if (terms(signal.exclusive).size() > 1)
+                throw LogicError(signal.exclusive.label + " has more than one product term");
+            if (signal.enable.inverted || signal.output_enable.inverted)
+                throw LogicError(signal.name + ": a clock enable or output enable cannot be complemented");
+            if (signal.reset.present() && signal.preset.present())
+                throw LogicError(signal.name + ": a MACH 5 macrocell has a set or a reset, not both");
+            const bool set_reset = signal.reset.present() || signal.preset.present();
+            if (signal.storage == Storage::Combinatorial &&
+                (signal.clock.present() || signal.enable.present() || set_reset))
+                throw LogicError(signal.name + ": clock, set or reset without a register");
+            if (signal.storage == Storage::Latch && (signal.enable.present() || set_reset))
+                throw LogicError(signal.name + ": a MACH 5 latch has no clock enable, set or reset");
+            if ((signal.storage == Storage::Register || signal.storage == Storage::Latch) && !signal.clock.present())
+                throw LogicError(signal.name + ": the " +
+                                 (signal.storage == Storage::Latch ? "latch has no enable" : "register has no clock"));
+            if (signal.data.present())
+                signal.placed_terms.assign(terms(signal.data).size(), false);
+        }
+    }
+
+    const std::vector<std::string>& terms(const Function& function) const
+    {
+        static const std::vector<std::string> none;
+        return function.present() ? pla_.terms[std::size_t(function.column)] : none;
+    }
+
+    // ---- helpers ---------------------------------------------------------
+    Signal& signal(const Record& record, std::size_t field)
+    {
+        const auto found = index_.find(record.fields[field]);
+        if (found == index_.end())
+            record.fail("the design has no signal " + record.fields[field]);
+        return signals_[std::size_t(found->second)];
+    }
+    int number_of(const Signal& signal) const { return int(&signal - signals_.data()); }
+
+    // "0A": segment and block letter.
+    unsigned block(const Record& record, std::size_t field) const
+    {
+        const auto text = upper(record.fields[field]);
+        if (text.size() < 2 || text.find_first_not_of("0123456789") != text.size() - 1 || text.size() > 4 ||
+            text.back() < 'A' || text.back() > 'D' || std::stoul(text) >= layout_.segments)
+            record.fail("no block " + record.fields[field]);
+        return unsigned(std::stoul(text)) * Mach5DeviceLayout::blocks_per_segment + unsigned(text.back() - 'A');
+    }
+    // A control term by name, or CLUSTER.TERM.
+    unsigned row(const Record& record, std::size_t field) const
+    {
+        const auto text = upper(record.fields[field]);
+        const auto name = std::find(control_names.begin(), control_names.end(), text);
+        if (name != control_names.end())
+            return unsigned(name - control_names.begin());
+        const auto dot    = text.find('.');
+        const auto digits = [](const std::string& part) {
+            return !part.empty() && part.size() <= 2 && part.find_first_not_of("0123456789") == std::string::npos;
+        };
+        if (dot == std::string::npos || !digits(text.substr(0, dot)) || !digits(text.substr(dot + 1)) ||
+            std::stoul(text.substr(0, dot)) >= cells || std::stoul(text.substr(dot + 1)) >= cluster_terms)
+            record.fail("no row " + record.fields[field]);
+        return control_terms + unsigned(std::stoul(text.substr(0, dot))) * cluster_terms +
+               unsigned(std::stoul(text.substr(dot + 1)));
+    }
+    Content& content(unsigned block, unsigned row) { return rows_[std::size_t(block) * term_rows + row]; }
+
+    template <class Table>
+    int choice(unsigned choices, unsigned line, Table&& table) const
+    {
+        for (unsigned n = 0; n < choices; ++n)
+            if (table(n) == line)
+                return int(n);
+        return -1;
+    }
+
+    // The term of a PLA row in a block: each literal on the array input that
+    // carries its signal there.
+    Term product(unsigned block, const std::string& pattern, const std::string& user) const
+    {
+        Term term;
+        term.fill(Literal::DontCare);
+        for (std::size_t column = 0; column < pattern.size(); ++column) {
+            if (pattern[column] == '-')
+                continue;
+            if (pattern[column] != '0' && pattern[column] != '1')
+                throw LogicError(user + ": the PLA row " + pattern + " is no product term");
+            const auto& name = pla_.inputs[column];
+            const auto input = signal_input_.find({block, index_.at(name)});
+            if (input == signal_input_.end())
+                throw LogicError(user + " reads " + name + ", which no array input of block " + block_name(block) +
+                                 " carries");
+            term[input->second] = pattern[column] == '1' ? Literal::Positive : Literal::Negative;
+        }
+        return term;
+    }
+    // What a function with at most one product term asks of its row.
+    Content function_content(unsigned block, const Function& function) const
+    {
+        Content result;
+        result.user = function.label;
+        if (terms(function).empty()) {
+            result.kind = Content::Zero;
+            return result;
+        }
+        result.term = product(block, terms(function).front(), function.label);
+        result.kind = blank(result.term) ? Content::Blank : Content::Product;
+        return result;
+    }
+    void claim(unsigned block, unsigned row, const Content& wanted)
+    {
+        auto& held = content(block, row);
+        if (held.kind == Content::Free) {
+            const bool filled = held.filled;
+            const auto fill   = held.fill;
+            held              = wanted;
+            held.filled       = filled;
+            held.fill         = fill;
+        } else if (!same(held, wanted)) {
+            throw LogicError("row " + row_name(row) + " of block " + block_name(block) + " cannot serve " + held.user +
+                             " and " + wanted.user + ": they need different terms");
+        }
+    }
+    void claim(unsigned block, unsigned row, Content::Kind kind, const std::string& user)
+    {
+        Content wanted;
+        wanted.kind = kind;
+        wanted.user = user;
+        claim(block, row, wanted);
+    }
+
+    // ---- places ----------------------------------------------------------
+    void apply(const Record& record)
+    {
+        const auto& kind = record.kind;
+        if (kind == "PIN")
+            place_pin(record, record.fields[0], signal(record, 1));
+        else if (kind == "NODE")
+            place_node(record, record.number(0, layout_.macrocells + 2, "node"), signal(record, 1));
+        else if (kind == "FEED")
+            feed(record);
+        else if (kind == "DRIVE")
+            drive(record);
+        else if (kind == "LISTEN")
+            listen(record);
+        else if (kind == "INPUT")
+            input(record);
+        else if (kind == "CLUSTER")
+            cluster(record);
+        else if (kind == "TERM")
+            term(record);
+        else if (kind == "PINCLOCK")
+            pin_clock(record);
+        else if (kind == "CLOCK")
+            clock(record);
+        else if (kind == "CONTROL")
+            control(record);
+        else if (kind == "POWER")
+            power(record);
+        else if (kind == "SLEW")
+            slew(record);
+        else if (kind == "FILLSETRESET")
+            fill_set_reset(record);
+        else if (kind == "FILLLATCHCLOCK")
+            fill_latch_clock(record);
+        else if (kind == "FILLTURBO")
+            fill_turbo(record);
+        else if (kind == "FILLINPUT")
+            fill_input(record);
+        else if (kind == "FILLSOURCE")
+            fill_source(record);
+        else if (kind == "FILLCLUSTER")
+            fill_cluster(record);
+        else if (kind == "FILLROW")
+            fill_row(record);
+        else if (kind == "FILLPINCLOCK")
+            fill_pin_clock(record);
+    }
+
+    void place_pin(const Record& record, const std::string& name, Signal& signal)
+    {
+        const unsigned number = layout_.pin_number(upper(name));
+        if (!number)
+            record.fail(layout_.device + " has no pin " + name);
+        if (signal.declared_node)
+            record.fail("placement pin/node type differs for " + signal.name);
+        if (signal.pin || signal.node)
+            record.fail(signal.name + " has a place already");
+        const auto pin = layout_.pin(number);
+        if (pin.kind == Mach5PinKind::Io) {
+            const auto pad = std::size_t(pin.block) * cells + pin.pad;
+            if (pad_owner_[pad] >= 0)
+                record.fail("pin " + name + " carries " + signals_[std::size_t(pad_owner_[pad])].name + " already");
+            pad_owner_[pad] = number_of(signal);
+            signal.pad      = int(pad);
+        } else if (pin.kind == Mach5PinKind::Clock) {
+            if (clock_owner_[pin.clock] >= 0)
+                record.fail("pin " + name + " carries " + signals_[std::size_t(clock_owner_[pin.clock])].name +
+                            " already");
+            clock_owner_[pin.clock] = number_of(signal);
+            signal.clock_pin        = int(pin.clock);
+        } else {
+            record.fail("pin " + name + " is no I/O or clock pin");
+        }
+        signal.pin = number;
+    }
+
+    // Macrocell nodes are numbered from 2, as on the other families.
+    void place_node(const Record& record, unsigned number, Signal& signal)
+    {
+        if (number < 2)
+            record.fail("no node " + std::to_string(number));
+        if (!signal.declared_node)
+            record.fail("placement pin/node type differs for " + signal.name);
+        if (signal.pin || signal.node)
+            record.fail(signal.name + " has a place already");
+        if (!signal.data.present())
+            record.fail("node " + signal.name + " has no logic");
+        signal.node = true;
+        signal.cell = int(number - 2);
+    }
+
+    // The macrocell of every signal with logic: a node's own, a pin's the
+    // one of its pad.
+    void place_logic()
+    {
+        for (const auto& pin : design_.pins) {
+            // A location in the PLA is a placement record of its own.
+            auto& signal = signals_[std::size_t(index_.at(pin.name))];
+            if (!pin.number || signal.pin || signal.node)
+                continue;
+            // The PLA numbers the pins; an array package names them by ball.
+            Record record;
+            record.kind   = pin.node ? "NODE" : "PIN";
+            record.fields = {std::to_string(pin.number), pin.name};
+            if (pin.node)
+                place_node(record, record.number(0, layout_.macrocells + 2, "node"), signal);
+            else if (pin.number > layout_.pins)
+                record.fail(layout_.device + " has no pin " + record.fields[0]);
+            else
+                place_pin(record, layout_.pin_name(pin.number), signal);
+        }
+        for (auto& signal : signals_) {
+            if (!signal.data.present())
+                continue;
+            if (!signal.node) {
+                if (signal.clock_pin >= 0)
+                    throw LogicError(signal.name + " has logic and cannot be on a clock pin");
+                if (signal.pad < 0)
+                    throw LogicError(signal.name + " has no place: the placement names no pin or node for it");
+                signal.cell = signal.pad;
+            }
+            auto& owner = cell_owner_[std::size_t(signal.cell)];
+            if (owner >= 0)
+                throw LogicError(signals_[std::size_t(owner)].name + " and " + signal.name +
+                                 " are placed on one macrocell");
+            owner = number_of(signal);
+        }
+        // Every signal that logic reads needs a place to be read from.
+        std::set<std::size_t> read;
+        for (const auto& rows : pla_.terms)
+            for (const auto& pattern : rows)
+                for (std::size_t column = 0; column < pattern.size(); ++column)
+                    if (pattern[column] != '-')
+                        read.insert(column);
+        for (const auto column : read) {
+            const auto& signal = signals_[std::size_t(index_.at(pla_.inputs[column]))];
+            if (!signal.pin && signal.cell < 0)
+                throw LogicError(signal.name + " has no place: the placement names no pin or node for it");
+        }
+    }
+
+    // ---- routes ----------------------------------------------------------
+    // A block-interconnect line of a segment, as the records name it.
+    std::pair<unsigned, unsigned> segment_line(const Record& record, std::size_t field) const
+    {
+        const unsigned segment = record.number(field, layout_.segments, "segment");
+        return {segment, record.number(field + 1, 128, "block-interconnect line")};
+    }
+    struct Line
+    {
+        int signal      = -1;
+        int from        = -1;  // the segment-interconnect line it listens to, -1 for a source of the segment
+        unsigned record = 0;
+    };
+    struct LongLine
+    {
+        int signal       = -1;
+        unsigned segment = 0, line = 0;
+        unsigned record = 0;
+    };
+    void occupy(const Record& record, std::pair<unsigned, unsigned> where, const Signal& signal, int from)
+    {
+        auto& line = lines_[where];
+        if (line.signal >= 0)
+            record.fail("line " + std::to_string(where.second) + " of segment " + std::to_string(where.first) +
+                        " carries " + signals_[std::size_t(line.signal)].name + " already");
+        line.signal = number_of(signal);
+        line.from   = from;
+        line.record = record.line;
+    }
+
+    // Feed SEGMENT LINE SIGNAL Cell|Pad|Clock: a source element of the
+    // segment drives a block-interconnect line.
+    void feed(const Record& record)
+    {
+        const auto where = segment_line(record, 0);
+        auto& source     = signal(record, 2);
+        const auto kind  = record.word(3, {"CELL", "PAD", "CLOCK"});
+        if (kind == 2) {
+            if (source.clock_pin < 0)
+                record.fail(source.name + " is on no clock pin");
+            const auto clock = unsigned(source.clock_pin);
+            if (layout_.clock_segments[clock] != where.first)
+                record.fail("the clock pin of " + source.name + " enters segment " +
+                            std::to_string(layout_.clock_segments[clock]));
+            const int select = choice(Mach5DeviceLayout::clock_choices, where.second,
+                                      [&](unsigned n) { return layout_.clock_line(clock, n); });
+            if (select < 0)
+                record.fail("the clock pin of " + source.name + " cannot drive line " + record.fields[1]);
+            if (physical_.clock_selects[clock] != Mach5DeviceLayout::unconnected)
+                record.fail("the clock pin of " + source.name + " drives a line already");
+            physical_.clock_selects[clock] = std::uint8_t(select);
+        } else {
+            const auto element = source_element(record, source, kind == 1);
+            const auto block   = element / Mach5DeviceLayout::elements_per_block;
+            const auto index   = element % Mach5DeviceLayout::elements_per_block;
+            if (block / Mach5DeviceLayout::blocks_per_segment != where.first)
+                record.fail(source.name + " is in segment " +
+                            std::to_string(block / Mach5DeviceLayout::blocks_per_segment));
+            const int select = choice(Mach5DeviceLayout::level2_choices, where.second,
+                                      [&](unsigned n) { return layout_.level2_line(block, index, n); });
+            if (select < 0)
+                record.fail("the " + std::string(kind ? "pad" : "macrocell") + " of " + source.name +
+                            " cannot drive line " + record.fields[1]);
+            if (element_used_[element])
+                record.fail("the " + std::string(kind ? "pad" : "macrocell") + " of " + source.name +
+                            " drives a line already");
+            element_used_[element]                        = true;
+            physical_.blocks[block].level2_selects[index] = std::uint8_t(select);
+        }
+        occupy(record, where, source, -1);
+    }
+
+    // The source element of a signal, [32 * block + element]: its macrocell
+    // feedback or its pad.
+    unsigned source_element(const Record& record, Signal& source, bool pad)
+    {
+        if (!pad) {
+            if (source.cell < 0)
+                record.fail(source.name + " has no macrocell");
+            return unsigned(source.cell) / cells * Mach5DeviceLayout::elements_per_block +
+                   unsigned(source.cell) % cells;
+        }
+        int place = source.pad;
+        if (place < 0) {
+            // A node without a pin of its own is read through the pad of its
+            // macrocell, which must be free for it.
+            if (source.cell < 0)
+                record.fail(source.name + " has no pad");
+            if (pad_owner_[std::size_t(source.cell)] >= 0)
+                record.fail("the pad of " + source.name + " carries " +
+                            signals_[std::size_t(pad_owner_[std::size_t(source.cell)])].name);
+            source.pad_read = true;
+            place           = source.cell;
+        }
+        return unsigned(place) / cells * Mach5DeviceLayout::elements_per_block + cells + unsigned(place) % cells;
+    }
+
+    // Drive LONG SIGNAL SEGMENT LINE: a block-interconnect line of a
+    // segment drives a segment-interconnect line.
+    void drive(const Record& record)
+    {
+        const unsigned g   = record.number(0, layout_.lines, "segment-interconnect line");
+        const auto& source = signal(record, 1);
+        const auto where   = segment_line(record, 2);
+        auto& line         = long_lines_[g];
+        if (line.signal >= 0)
+            record.fail("segment-interconnect line " + record.fields[0] + " carries " +
+                        signals_[std::size_t(line.signal)].name + " already");
+        connect(record, g, where, false);
+        line = {number_of(source), where.first, where.second, record.line};
+    }
+
+    // Listen SEGMENT LINE SIGNAL LONG: a block-interconnect line of a
+    // segment takes a segment-interconnect line.
+    void listen(const Record& record)
+    {
+        const auto where   = segment_line(record, 0);
+        const auto& source = signal(record, 2);
+        const unsigned g   = record.number(3, layout_.lines, "segment-interconnect line");
+        connect(record, g, where, true);
+        occupy(record, where, source, int(g));
+    }
+
+    void connect(const Record& record, unsigned g, std::pair<unsigned, unsigned> where, bool listens)
+    {
+        const int select = choice(Mach5DeviceLayout::level3_choices, where.second,
+                                  [&](unsigned n) { return layout_.level3_line(where.first, g, n); });
+        if (select < 0)
+            record.fail("segment-interconnect line " + std::to_string(g) + " does not reach line " +
+                        std::to_string(where.second) + " of segment " + std::to_string(where.first));
+        const auto index = std::size_t(layout_.lines) * where.first + g;
+        if (physical_.level3_selects[index] != Mach5DeviceLayout::unconnected)
+            record.fail("segment-interconnect line " + std::to_string(g) + " is connected in segment " +
+                        std::to_string(where.first) + " already");
+        physical_.level3_selects[index] = std::uint8_t(select);
+        physical_.level3_listens[index] = listens;
+    }
+
+    // Every line must carry the signal of its record from a source element.
+    void check_routes()
+    {
+        for (const auto& [g, line] : long_lines_) {
+            const auto origin = lines_.find({line.segment, line.line});
+            if (origin == lines_.end() || origin->second.signal != line.signal)
+                throw LogicError("placement line " + std::to_string(line.record) + ": line " +
+                                 std::to_string(line.line) + " of segment " + std::to_string(line.segment) +
+                                 " does not carry " + signals_[std::size_t(line.signal)].name);
+        }
+        for (const auto& [where, line] : lines_) {
+            std::set<std::pair<unsigned, unsigned>> seen{where};
+            auto at = line;
+            while (at.from >= 0) {
+                const auto source = long_lines_.find(unsigned(at.from));
+                if (source == long_lines_.end() || source->second.signal != line.signal)
+                    throw LogicError("placement line " + std::to_string(at.record) + ": segment-interconnect line " +
+                                     std::to_string(at.from) + " does not carry " +
+                                     signals_[std::size_t(line.signal)].name);
+                const std::pair<unsigned, unsigned> next{source->second.segment, source->second.line};
+                if (!seen.insert(next).second)
+                    throw LogicError("placement line " + std::to_string(at.record) + ": " +
+                                     signals_[std::size_t(line.signal)].name + " is routed in a loop without a source");
+                at = lines_.at(next);
+            }
+        }
+    }
+
+    // Input BLOCK INPUT SIGNAL LINE|Local: an array input reads a signal
+    // from a block-interconnect line of its segment or from its local
+    // source, the macrocell or pad of its own number.
+    void input(const Record& record)
+    {
+        const unsigned b     = block(record, 0);
+        const unsigned index = record.number(1, array_inputs, "array input");
+        auto& source         = signal(record, 2);
+        auto& held           = input_signal_[std::size_t(b) * array_inputs + index];
+        if (held >= 0)
+            record.fail("array input " + record.fields[1] + " of block " + block_name(b) + " reads " +
+                        signals_[std::size_t(held)].name + " already");
+        if (upper(record.fields[3]) == "LOCAL") {
+            const auto place = int(b * cells + index % cells);
+            if (index < cells) {
+                if (source.cell != place)
+                    record.fail("the local source of that array input is not the macrocell of " + source.name);
+            } else if (pad_owner_[std::size_t(place)] >= 0 ? source.pad != place : source.cell != place || source.pin) {
+                record.fail("the local source of that array input is not the pad of " + source.name);
+            } else if (source.pad != place) {
+                source.pad_read = true;
+            }
+        } else {
+            const unsigned line = record.number(3, 128, "block-interconnect line");
+            const int select    = choice(Mach5DeviceLayout::level1_choices, line,
+                                         [&](unsigned n) { return layout_.level1_line(b, index, n); });
+            if (select < 0)
+                record.fail("array input " + record.fields[1] + " of block " + block_name(b) + " cannot read line " +
+                            record.fields[3]);
+            const auto carried = lines_.find({b / Mach5DeviceLayout::blocks_per_segment, line});
+            if (carried == lines_.end() || carried->second.signal != number_of(source))
+                record.fail("line " + record.fields[3] + " of segment " +
+                            std::to_string(b / Mach5DeviceLayout::blocks_per_segment) + " does not carry " +
+                            source.name);
+            physical_.blocks[b].level1_selects[index] = std::uint8_t(select);
+        }
+        held = number_of(source);
+        if (!signal_input_.emplace(std::make_pair(b, number_of(source)), index).second)
+            record.fail("block " + block_name(b) + " reads " + source.name + " through another array input already");
+    }
+
+    // ---- logic -----------------------------------------------------------
+    // The block of a signal's macrocell, which a record names as well.
+    unsigned own_block(const Record& record, const Signal& signal, unsigned named) const
+    {
+        if (signal.cell < 0)
+            record.fail(signal.name + " has no macrocell");
+        if (unsigned(signal.cell) / cells != named)
+            record.fail(signal.name + " is in block " + block_name(unsigned(signal.cell) / cells));
+        return named;
+    }
+
+    // Cluster BLOCK CLUSTER SIGNAL: the terms of a cluster go to the
+    // macrocell of a signal.
+    void cluster(const Record& record)
+    {
+        const unsigned b = block(record, 0);
+        const unsigned c = record.number(1, cells, "cluster");
+        const auto& user = signal(record, 2);
+        own_block(record, user, b);
+        const unsigned cell = unsigned(user.cell) % cells;
+        const auto reach    = mach5_steering_clusters(cell);
+        if (c < reach.first || c > reach.last)
+            record.fail("the macrocell of " + user.name + " cannot take cluster " + record.fields[1]);
+        auto& owner = cluster_owner_[std::size_t(b) * cells + c];
+        if (owner >= 0)
+            record.fail("cluster " + record.fields[1] + " of block " + block_name(b) + " serves " +
+                        signals_[std::size_t(owner)].name + " already");
+        if (cluster_filled_[std::size_t(b) * cells + c])
+            record.fail("cluster " + record.fields[1] + " of block " + block_name(b) + " is steered already");
+        owner                                   = number_of(user);
+        physical_.blocks[b].macrocells[c].steer = std::uint8_t(cell % 8);
+    }
+
+    // Term BLOCK CLUSTER.TERM SIGNAL NUMBER: a row of a cluster holds a
+    // product term of a signal, counted from 0 in the order of the PLA.
+    void term(const Record& record)
+    {
+        const unsigned b = block(record, 0);
+        const unsigned r = row(record, 1);
+        auto& user       = signal(record, 2);
+        own_block(record, user, b);
+        if (r < control_terms)
+            record.fail("row " + record.fields[1] + " is a control term");
+        const unsigned c = (r - control_terms) / cluster_terms;
+        if (cluster_owner_[std::size_t(b) * cells + c] != number_of(user))
+            record.fail("cluster " + std::to_string(c) + " of block " + block_name(b) + " does not serve " + user.name);
+        const unsigned number = record.number(3, unsigned(user.placed_terms.size()), "product term of " + user.name);
+        if (user.placed_terms[number])
+            record.fail("product term " + record.fields[3] + " of " + user.name + " has a row already");
+        if (content(b, r).kind != Content::Free)
+            record.fail("row " + record.fields[1] + " of block " + block_name(b) + " holds a term already");
+        user.placed_terms[number] = true;
+        Content wanted;
+        wanted.user = user.data.label;
+        wanted.term = product(b, terms(user.data)[number], user.data.label);
+        // A term without literals is logic 1; its row stays blank.
+        wanted.kind = blank(wanted.term) ? Content::Blank : Content::Product;
+        claim(b, r, wanted);
+    }
+
+    // PinClock BLOCK SELECTOR SIGNAL: the clock pin of a signal serves clock
+    // line 0, clock line 1, or clock lines 2 and 3 of a block.
+    void pin_clock(const Record& record)
+    {
+        const unsigned b        = block(record, 0);
+        const unsigned selector = record.number(1, 3, "pin-clock selector");
+        const auto& source      = signal(record, 2);
+        if (source.clock_pin < 0)
+            record.fail(source.name + " is on no clock pin");
+        auto& held = pin_clock_[std::size_t(b) * 3 + selector];
+        if (held >= 0)
+            record.fail("that pin-clock selector takes " + signals_[std::size_t(held)].name + " already");
+        held                                          = number_of(source);
+        pin_clock_set_[std::size_t(b) * 3 + selector] = true;
+        physical_.blocks[b].word.pin_clock[selector]  = std::uint8_t(source.clock_pin);
+    }
+
+    // Clock BLOCK LINE SIGNAL: a register takes a clock line of its block
+    // that is a clock pin.
+    void clock(const Record& record)
+    {
+        const unsigned b = block(record, 0);
+        auto& user       = signal(record, 2);
+        own_block(record, user, b);
+        if (user.storage != Storage::Register)
+            record.fail(user.name + " is no register");
+        if (user.clock_line >= 0 || user.clock_term >= 0)
+            record.fail(user.name + " has a clock already");
+        user.clock_line = int(record.number(1, 4, "clock line"));
+    }
+
+    // Control BLOCK TERM SIGNAL.FUNCTION: a control term of a block holds a
+    // function of a signal: its output enable (OE0, OE1), its set or reset
+    // (RI0 to RI2), its latch enable (RI2), its product-term clock (CK0,
+    // CK3) or the enable of its pin clock (CK0 to CK3, as the clock line
+    // has it).
+    void control(const Record& record)
+    {
+        const unsigned b = block(record, 0);
+        const unsigned r = row(record, 1);
+        const auto dot   = record.fields[2].rfind('.');
+        if (dot == std::string::npos || r >= control_terms)
+            record.fail("malformed Control record");
+        auto named      = record;
+        named.fields[2] = record.fields[2].substr(0, dot);
+        auto& user      = signal(named, 2);
+        own_block(record, user, b);
+        const auto kind = upper(record.fields[2].substr(dot + 1));
+        const auto need = [&](const Function& function, unsigned first, unsigned last, int& slot) {
+            if (!function.present())
+                record.fail("the design has no function " + record.fields[2]);
+            if (r < first || r > last)
+                record.fail(std::string(control_names[r]) + " cannot serve " + record.fields[2]);
+            if (slot >= 0)
+                record.fail(record.fields[2] + " has a control term already");
+            slot = int(r - first);
+        };
+        if (kind == "OE") {
+            need(user.output_enable, row_oe0, row_oe0 + 1, user.output_term);
+        } else if (kind == "RE" || kind == "PR") {
+            need(kind == "RE" ? user.reset : user.preset, row_ri0, row_ri2, user.set_reset_line);
+        } else if (kind == "CE") {
+            need(user.enable, row_ck0, row_ck3, user.enable_term);
+        } else if (kind == "C" && user.storage == Storage::Latch) {
+            need(user.clock, row_ri2, row_ri2, user.latch_term);
+        } else if (kind == "C") {
+            if (user.clock_line >= 0)
+                record.fail(user.name + " has a clock already");
+            if (r != row_ck0 && r != row_ck3)
+                record.fail(std::string(control_names[r]) + " cannot serve " + record.fields[2]);
+            need(user.clock, r, r, user.clock_term);
+            user.clock_term = r == row_ck0 ? 0 : 3;
+        } else {
+            record.fail("no control term serves " + record.fields[2]);
+        }
+    }
+
+    // FillSetReset SIGNAL RIn Reset|Preset: the set/reset line that a
+    // register without set or reset names. The line is constant 0.
+    void fill_set_reset(const Record& record)
+    {
+        auto& user = signal(record, 0);
+        if (user.storage != Storage::Register || user.reset.present() || user.preset.present())
+            record.fail(user.name + " is no register without set and reset");
+        if (user.idle_line)
+            record.fail(user.name + " has a set/reset line already");
+        user.set_reset_line = int(record.word(1, {"RI0", "RI1", "RI2"}));
+        user.idle_preset    = record.word(2, {"RESET", "PRESET"}) == 1;
+        user.idle_line      = true;
+    }
+
+    // FillLatchClock SIGNAL LINE: the clock line that a latch names. A
+    // latch has no clock; its enable is RI2.
+    void fill_latch_clock(const Record& record)
+    {
+        auto& user = signal(record, 0);
+        if (user.storage != Storage::Latch)
+            record.fail(user.name + " is no latch");
+        if (user.latch_clock >= 0)
+            record.fail(user.name + " has a clock line already");
+        user.latch_clock = int(record.number(1, 4, "clock line"));
+    }
+
+    // Power BLOCK Low|MedLow|MedHigh|High
+    void power(const Record& record)
+    {
+        const unsigned b = block(record, 0);
+        if (power_set_[b])
+            record.fail("block " + block_name(b) + " has a power level already");
+        power_set_[b]             = true;
+        physical_.blocks[b].power = Mach5Power(record.word(1, {"LOW", "MEDLOW", "MEDHIGH", "HIGH"}));
+    }
+
+    // Slew SIGNAL Fast|Slow
+    void slew(const Record& record)
+    {
+        const auto& user = signal(record, 0);
+        if (user.cell < 0)
+            record.fail(user.name + " has no macrocell");
+        if (slew_set_[std::size_t(user.cell)])
+            record.fail(user.name + " has a slew rate already");
+        slew_set_[std::size_t(user.cell)] = true;
+        physical_.blocks[unsigned(user.cell) / cells].fast_slew[unsigned(user.cell) % cells] =
+            std::uint8_t(record.word(1, {"SLOW", "FAST"}));
+    }
+
+    // FillTurbo On|Off
+    void fill_turbo(const Record& record)
+    {
+        if (turbo_set_)
+            record.fail("the turbo fuse is set already");
+        turbo_set_      = true;
+        physical_.turbo = std::uint8_t(record.word(0, {"OFF", "ON"}));
+    }
+
+    // The clock of a line, as one of its registers asks for it.
+    struct ClockUse
+    {
+        bool pin    = false;  // a clock pin, else a product term
+        bool rising = true;   // pin: the edge; term: not complemented
+        Content content;      // pin: the enable; term: the clock
+        std::string user;
+    };
+    void agree(unsigned block, unsigned line, std::optional<ClockUse>& held, const ClockUse& wanted)
+    {
+        if (!held) {
+            held = wanted;
+        } else if (held->pin != wanted.pin || held->rising != wanted.rising || !same(held->content, wanted.content)) {
+            throw LogicError("clock line " + std::to_string(line) + " of block " + block_name(block) +
+                             " cannot serve " + held->user + " and " + wanted.user + ": they need different clocks");
+        }
+    }
+
+    // Words and rows of every macrocell with logic, from its functions and
+    // the choices of the placement.
+    void build_logic()
+    {
+        // The terms of a cluster go where its steering field points: to
+        // the macrocell of a Cluster or FillCluster record, else to the one
+        // the erased field names. If that macrocell has logic, a row of the
+        // cluster without a term would add logic 1 to its sum, so the row
+        // must be constant 0. Term 0 of a cluster is the XOR input of its
+        // own macrocell instead when that macrocell uses it.
+        for (unsigned b = 0; b < layout_.blocks(); ++b)
+            for (unsigned c = 0; c < cells; ++c) {
+                const int target     = mach5_steering_target(c, physical_.blocks[b].macrocells[c].steer);
+                const int fed        = target < 0 ? -1 : cell_owner_[std::size_t(b) * cells + unsigned(target)];
+                const int own        = cell_owner_[std::size_t(b) * cells + c];
+                const bool exclusive = own >= 0 && signals_[std::size_t(own)].exclusive.present();
+                for (unsigned k = 0; k < cluster_terms; ++k) {
+                    const unsigned r = control_terms + c * cluster_terms + k;
+                    if (k == 0 && exclusive) {
+                        if (content(b, r).kind != Content::Free)
+                            throw LogicError("row " + row_name(r) + " of block " + block_name(b) +
+                                             " is the XOR input of " + signals_[std::size_t(own)].name);
+                        claim(b, r, function_content(b, signals_[std::size_t(own)].exclusive));
+                    } else if (fed >= 0 && content(b, r).kind == Content::Free) {
+                        claim(b, r, Content::Zero,
+                              "the sum of " + signals_[std::size_t(fed)].name + ", which has no term there");
+                    }
+                }
+            }
+        std::vector<std::array<std::optional<ClockUse>, 4>> clocks(layout_.blocks());
+        std::vector<std::array<std::optional<bool>, 3>> inverted(layout_.blocks());
+        for (auto& signal : signals_) {
+            if (!signal.data.present())
+                continue;
+            if (std::find(signal.placed_terms.begin(), signal.placed_terms.end(), false) != signal.placed_terms.end())
+                throw LogicError("a product term of " + signal.name + " has no row: Term record missing");
+            if (!slew_set_[std::size_t(signal.cell)])
+                throw LogicError(signal.name + " has no slew rate: Slew record missing");
+            const unsigned b = unsigned(signal.cell) / cells;
+            if (!power_set_[b])
+                throw LogicError("block " + block_name(b) + ", which holds " + signal.name +
+                                 ", has no power level: Power record missing");
+            auto& word                    = physical_.blocks[b].macrocells[unsigned(signal.cell) % cells];
+            word.xor_term                 = !signal.exclusive.present();
+            word.polarity                 = signal.data.inverted;
+            word.clock                    = 3;
+            word.set_reset                = 3;
+            word.preset                   = signal.storage != Storage::Latch;
+            const auto set_reset_polarity = [&](unsigned line, bool complemented, const std::string& user) {
+                auto& held = inverted[b][line];
+                if (complemented && line == 0)
+                    throw LogicError(user + ": RI0 cannot be complemented");
+                if (held && *held != complemented)
+                    throw LogicError("RI" + std::to_string(line) + " of block " + block_name(b) +
+                                     " serves functions of both polarities");
+                held = complemented;
+            };
+            if (signal.storage == Storage::Register) {
+                register_clock(signal, b, clocks[b]);
+                word.clock           = std::uint8_t(signal.clock_line >= 0 ? signal.clock_line : signal.clock_term);
+                const auto& function = signal.reset.present() ? signal.reset : signal.preset;
+                if (signal.set_reset_line < 0)
+                    throw LogicError(signal.name + " has no set/reset line: " +
+                                     (function.present() ? "Control" : "FillSetReset") + " record missing");
+                if (function.present() && signal.idle_line)
+                    throw LogicError(signal.name + " has a Control record and a FillSetReset record");
+                const auto line = unsigned(signal.set_reset_line);
+                word.set_reset  = std::uint8_t(line);
+                word.preset     = function.present() ? signal.preset.present() : signal.idle_preset;
+                if (function.present()) {
+                    claim(b, row_ri0 + line, function_content(b, function));
+                    set_reset_polarity(line, function.inverted, function.label);
+                } else {
+                    claim(b, row_ri0 + line, Content::Zero, "the register " + signal.name + " without set and reset");
+                    set_reset_polarity(line, false, signal.name);
+                }
+            } else if (signal.storage == Storage::Latch) {
+                if (signal.latch_term < 0)
+                    throw LogicError(signal.clock.label + " has no control term: Control record missing");
+                claim(b, row_ri2, function_content(b, signal.clock));
+                set_reset_polarity(2, signal.clock.inverted, signal.clock.label);
+                if (signal.latch_clock >= 0)
+                    word.clock = std::uint8_t(signal.latch_clock);
+            }
+            // A pin's macrocell drives the pin, through an enable term if
+            // it has one. A node drives nothing, unless logic reads it
+            // through its pad.
+            if (signal.output_enable.present()) {
+                if (signal.output_term < 0)
+                    throw LogicError(signal.output_enable.label + " has no control term: Control record missing");
+                claim(b, row_oe0 + unsigned(signal.output_term), function_content(b, signal.output_enable));
+                word.output_enable = std::uint8_t(1 + signal.output_term);
+            } else {
+                word.output_enable = !signal.node || signal.pad_read ? 0 : 3;
+            }
+        }
+        for (unsigned b = 0; b < layout_.blocks(); ++b)
+            block_word(b, clocks[b], inverted[b]);
+    }
+
+    void register_clock(const Signal& signal, unsigned b, std::array<std::optional<ClockUse>, 4>& clocks)
+    {
+        ClockUse use;
+        use.user = signal.name;
+        if (signal.clock_term >= 0) {
+            // The product term CK0 or CK3; only CK0 can be complemented.
+            if (signal.enable.present())
+                throw LogicError(signal.name + ": a product-term clock has no clock enable");
+            if (signal.clock.inverted && signal.clock_term != 0)
+                throw LogicError(signal.clock.label + ": CK3 cannot be complemented");
+            use.rising  = !signal.clock.inverted;
+            use.content = function_content(b, signal.clock);
+            agree(b, unsigned(signal.clock_term), clocks[std::size_t(signal.clock_term)], use);
+            return;
+        }
+        if (signal.clock_line < 0)
+            throw LogicError(signal.name + " has no clock line: Clock or Control record missing");
+        const auto line     = unsigned(signal.clock_line);
+        const int pin_clock = pin_clock_[std::size_t(b) * 3 + std::min(line, 2u)];
+        if (pin_clock < 0)
+            throw LogicError("clock line " + std::to_string(line) + " of block " + block_name(b) + ", which " +
+                             signal.name + " takes, has no clock pin: PinClock record missing");
+        // The clock is one literal of the clock pin's signal: the rising
+        // edge, or the falling edge when complemented.
+        const auto& rows     = terms(signal.clock);
+        const auto& name     = signals_[std::size_t(pin_clock)].name;
+        std::size_t literals = 0, column = 0;
+        if (!rows.empty())
+            for (std::size_t i = 0; i < rows.front().size(); ++i)
+                if (rows.front()[i] != '-') {
+                    ++literals;
+                    column = i;
+                }
+        if (signal.clock.inverted || literals != 1 || pla_.inputs[column] != name)
+            throw LogicError(signal.clock.label + " is not the clock pin " + name + " of clock line " +
+                             std::to_string(line) + " of block " + block_name(b));
+        use.pin    = true;
+        use.rising = rows.front()[column] == '1';
+        if ((line == 2 && !use.rising) || (line == 3 && use.rising))
+            throw LogicError(signal.name +
+                             ": clock line 2 is the rising edge of its clock pin and clock line 3 "
+                             "the falling edge");
+        if (signal.enable.present()) {
+            // CK0 enables line 0, CK1 the rising and CK2 the falling edge of
+            // line 1, CK3 lines 2 and 3.
+            const int expected = line == 0 ? 0 : line == 1 ? (use.rising ? 1 : 2) : 3;
+            if (signal.enable_term < 0)
+                throw LogicError(signal.enable.label + " has no control term: Control record missing");
+            if (signal.enable_term != expected)
+                throw LogicError("CK" + std::to_string(signal.enable_term) + " cannot serve " + signal.enable.label +
+                                 ": the enable of that clock is CK" + std::to_string(expected));
+            use.content = function_content(b, signal.enable);
+        } else {
+            use.content.kind = Content::Blank;
+        }
+        use.content.user = "the clock enable of " + signal.name;
+        pin_clock_used_.insert({b, std::min(line, 2u)});
+        agree(b, line, clocks[line], use);
+    }
+
+    // The clock generator and the set/reset polarities of a block.
+    void block_word(unsigned b, const std::array<std::optional<ClockUse>, 4>& clocks,
+                    const std::array<std::optional<bool>, 3>& inverted)
+    {
+        auto& word = physical_.blocks[b].word;
+        // Line 0: a clock pin that CK0 enables, or the term CK0. The
+        // polarity fuse is 0 for the falling edge and for the complement.
+        if (clocks[0]) {
+            word.clock0_enable   = clocks[0]->pin;
+            word.clock0_polarity = clocks[0]->rising;
+            claim(b, row_ck0, clocks[0]->content);
+        }
+        // Line 1: a clock pin; CK1 enables its rising edge and CK2 its
+        // falling edge. The term of the edge that is not used is constant 0.
+        if (clocks[1]) {
+            claim(b, clocks[1]->rising ? row_ck1 : row_ck2, clocks[1]->content);
+            claim(b, clocks[1]->rising ? row_ck2 : row_ck1, Content::Zero,
+                  "the unused edge of the clock of " + clocks[1]->user);
+        }
+        // Lines 2 and 3: the rising and the falling edge of one clock pin,
+        // both enabled by CK3; or line 3 is the term CK3 and line 2 has no
+        // enable.
+        const auto& rising = clocks[2];
+        const auto& other  = clocks[3];
+        if (other && !other->pin) {
+            if (rising && rising->content.kind != Content::Blank)
+                throw LogicError("block " + block_name(b) + ": " + rising->user +
+                                 " needs CK3 as its clock enable and " + other->user + " as its clock");
+            word.clock23_mode = 0;
+            claim(b, row_ck3, other->content);
+        } else if (rising || other) {
+            if (rising && other && !same(rising->content, other->content))
+                throw LogicError("block " + block_name(b) + ": " + rising->user + " and " + other->user +
+                                 " need different clock enables in CK3");
+            claim(b, row_ck3, (rising ? rising : other)->content);
+        }
+        word.ri1_polarity = !(inverted[1] && *inverted[1]);
+        word.ri2_polarity = !(inverted[2] && *inverted[2]);
+    }
+
+    // ---- fill ------------------------------------------------------------
+    // FillInput BLOCK INPUT LINE: the line that an array input without a
+    // signal rests on.
+    void fill_input(const Record& record)
+    {
+        const unsigned b     = block(record, 0);
+        const unsigned index = record.number(1, array_inputs, "array input");
+        const unsigned line  = record.number(2, 128, "block-interconnect line");
+        const auto at        = std::size_t(b) * array_inputs + index;
+        if (input_signal_[at] >= 0 || input_filled_[at])
+            record.fail("array input " + record.fields[1] + " of block " + block_name(b) + " has a source already");
+        const int select = choice(Mach5DeviceLayout::level1_choices, line,
+                                  [&](unsigned n) { return layout_.level1_line(b, index, n); });
+        if (select < 0)
+            record.fail("array input " + record.fields[1] + " of block " + block_name(b) + " cannot read line " +
+                        record.fields[2]);
+        input_filled_[at]                         = true;
+        physical_.blocks[b].level1_selects[index] = std::uint8_t(select);
+    }
+
+    // FillSource BLOCK Cell|Pad NUMBER LINE: the line that a source element
+    // drives although no logic reads it there.
+    void fill_source(const Record& record)
+    {
+        const unsigned b     = block(record, 0);
+        const unsigned index = record.word(1, {"CELL", "PAD"}) * cells + record.number(2, cells, "source element");
+        const unsigned line  = record.number(3, 128, "block-interconnect line");
+        const auto element   = std::size_t(b) * Mach5DeviceLayout::elements_per_block + index;
+        if (element_used_[element])
+            record.fail("that source element drives a line already");
+        const int select = choice(Mach5DeviceLayout::level2_choices, line,
+                                  [&](unsigned n) { return layout_.level2_line(b, index, n); });
+        if (select < 0)
+            record.fail("that source element cannot drive line " + record.fields[3]);
+        const auto carried = lines_.find({b / Mach5DeviceLayout::blocks_per_segment, line});
+        if (carried != lines_.end())
+            record.fail("line " + record.fields[3] + " carries " + signals_[std::size_t(carried->second.signal)].name);
+        element_used_[element]                    = true;
+        physical_.blocks[b].level2_selects[index] = std::uint8_t(select);
+    }
+
+    // FillCluster BLOCK CLUSTER MACROCELL: a cluster without terms is
+    // steered to a macrocell. If that macrocell has logic, the rows of the
+    // cluster must be constant 0.
+    void fill_cluster(const Record& record)
+    {
+        const unsigned b    = block(record, 0);
+        const unsigned c    = record.number(1, cells, "cluster");
+        const unsigned cell = record.number(2, cells, "macrocell");
+        const auto reach    = mach5_steering_clusters(cell);
+        const auto at       = std::size_t(b) * cells + c;
+        if (c < reach.first || c > reach.last)
+            record.fail("macrocell " + record.fields[2] + " cannot take cluster " + record.fields[1]);
+        if (cluster_owner_[at] >= 0 || cluster_filled_[at])
+            record.fail("cluster " + record.fields[1] + " of block " + block_name(b) + " is steered already");
+        cluster_filled_[at]                     = true;
+        physical_.blocks[b].macrocells[c].steer = std::uint8_t(cell % 8);
+    }
+
+    // FillRow BLOCK ROW INPUT...: a row is constant 0 by both literals of
+    // the array inputs listed.
+    void fill_row(const Record& record)
+    {
+        const unsigned b = block(record, 0);
+        const unsigned r = row(record, 1);
+        auto& held       = content(b, r);
+        if (held.filled)
+            record.fail("row " + record.fields[1] + " of block " + block_name(b) + " is constant 0 already");
+        if (held.kind == Content::Blank || held.kind == Content::Product)
+            record.fail("row " + record.fields[1] + " of block " + block_name(b) + " serves " + held.user +
+                        " and is not constant 0");
+        held.filled = true;
+        held.fill.fill(Literal::DontCare);
+        for (std::size_t field = 2; field < record.fields.size(); ++field) {
+            auto& literal = held.fill[record.number(field, array_inputs, "array input")];
+            if (literal == Literal::Contradiction)
+                record.fail("array input " + record.fields[field] + " is listed twice");
+            literal = Literal::Contradiction;
+        }
+    }
+
+    // FillPinClock BLOCK SELECTOR CLOCK: the clock pin, 0 to 3, that a
+    // pin-clock selector without a register names.
+    void fill_pin_clock(const Record& record)
+    {
+        const unsigned b        = block(record, 0);
+        const unsigned selector = record.number(1, 3, "pin-clock selector");
+        const auto at           = std::size_t(b) * 3 + selector;
+        if (pin_clock_set_[at])
+            record.fail("that pin-clock selector is set already");
+        pin_clock_set_[at]                           = true;
+        physical_.blocks[b].word.pin_clock[selector] = std::uint8_t(record.number(2, 4, "clock pin"));
+    }
+
+    // ---- the rest --------------------------------------------------------
+    void finish()
+    {
+        for (unsigned b = 0; b < layout_.blocks(); ++b) {
+            auto& fields = physical_.blocks[b];
+            for (unsigned r = 0; r < term_rows; ++r) {
+                const auto& held = content(b, r);
+                if (held.kind == Content::Zero && !held.filled)
+                    throw LogicError("row " + row_name(r) + " of block " + block_name(b) + " must be constant 0 for " +
+                                     held.user + ": FillRow record missing");
+                auto& term = r < control_terms ? fields.control_terms[r] : fields.cluster_terms[r - control_terms];
+                if (held.filled)
+                    term = held.fill;
+                else if (held.kind == Content::Product)
+                    term = held.term;
+            }
+            for (unsigned selector = 0; selector < 3; ++selector)
+                if (pin_clock_[std::size_t(b) * 3 + selector] >= 0 && !pin_clock_used_.count({b, selector}))
+                    throw LogicError("no register of block " + block_name(b) + " takes the clock pin of " +
+                                     signals_[std::size_t(pin_clock_[std::size_t(b) * 3 + selector])].name +
+                                     ", which a PinClock record gives it");
+        }
+    }
+
+    const Design& design_;
+    const FitterPla& pla_;
+    const Mach5DeviceLayout& layout_;
+    Mach5Physical physical_;
+    std::vector<Signal> signals_;
+    std::map<std::string, int> index_;
+    std::vector<Content> rows_;    // [term_rows * block + row]
+    std::vector<int> cell_owner_;  // signal with logic on each macrocell
+    std::vector<int> pad_owner_;   // signal on the pin of each pad
+    std::array<int, 4> clock_owner_{-1, -1, -1, -1};
+    std::vector<int> cluster_owner_;  // signal that each cluster serves
+    std::vector<bool> cluster_filled_;
+    std::vector<int> input_signal_;  // signal on each array input
+    std::vector<bool> input_filled_;
+    std::map<std::pair<unsigned, int>, unsigned> signal_input_;  // (block, signal) -> array input
+    std::vector<bool> element_used_;                             // source elements that drive a line
+    std::map<std::pair<unsigned, unsigned>, Line> lines_;        // (segment, line)
+    std::map<unsigned, LongLine> long_lines_;
+    std::vector<int> pin_clock_;  // signal of each pin-clock selector
+    std::vector<bool> pin_clock_set_;
+    std::set<std::pair<unsigned, unsigned>> pin_clock_used_;  // (block, selector) that a register takes
+    std::vector<bool> power_set_;
+    std::vector<bool> slew_set_;  // by macrocell
+    bool turbo_set_ = false;
+};
+}  // namespace
+
+FuseImage fit_mach5_placed(const Design& design, const FitterOptions& fitting)
+{
+    const auto selection = mach5_select(design.device);
+    if (!selection.part)
+        throw LogicError("unsupported device " + design.device);
+    if (!fitting.supplied_pla)
+        throw LogicError("MACH 5 devices are fitted from a PLA");
+    if (!fitting.use_saved_placement)
+        throw LogicError(
+            "automatic fitting of MACH 5 devices is not implemented yet: give a placement that states "
+            "every choice of the fit with +p FILE");
+    const auto& layout = mach5_device_layout(selection.part->device);
+    PlacedFit fit(design, *fitting.supplied_pla, selection);
+    auto physical = fit.run(read_records(fitting.saved_placement));
+    if (fitting.pull_up && selection.part->family != Mach5Family::M5A)
+        fitting.warn("pull-up: " + selection.number + " has no pull-up option");
+    physical.pull_up = fitting.pull_up && selection.part->family == Mach5Family::M5A;
+    if (!design.signature.empty())
+        fitting.warn("SIGNATURE is not written for MACH 5 devices");
+    if (!design.groups.empty())
+        fitting.warn("GROUP records are not used for MACH 5 devices: the placement states power and slew rate");
+    auto image         = encode_mach5(layout, selection.part->family, physical, design.chip);
+    image.device_label = selection.number;
+    fit.notes(image);
+    return image;
+}
+}  // namespace machxl
