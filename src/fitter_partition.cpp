@@ -333,6 +333,82 @@ bool rescue(std::array<Block, 2>& blocks, const Clusters& clusters, std::size_t 
     }
     return false;
 }
+// Visits each list backwards. Adding a cluster to a second block cannot
+// lower maximum fanin before removing the old membership, so undo each
+// strict-improvement trial. Preserve its output-enable row effects: an
+// insertion may use an earlier hole than an existing key, and removal
+// releases only the newly encountered first match.
+void improve_fanin(std::array<Block, 2>& blocks, const Clusters& clusters,
+                   const std::array<unsigned, 2>& output_capacity)
+{
+    for (unsigned x = 0; x < 2; ++x)
+        for (std::size_t pos = blocks[x].size(); pos > 0; --pos) {
+            const auto id = blocks[x][pos - 1];
+            if (clusters[id].fixed_block >= 0)
+                continue;
+            const unsigned target = 1 - x;
+            if (block_accepts_cluster(blocks[target], clusters, id, output_capacity[target])) {
+                blocks[target].push_back(id);
+                remove_cluster_from_block(blocks[target], id);
+            }
+        }
+}
+
+// Exchanges pairs of clusters between the blocks where that does not
+// raise the maximum fanin. Reads live lists at every index: successful
+// swaps append entries and change subsequent pairs. Retains equal-cost swaps.
+void exchange_pairs(std::array<Block, 2>& blocks, const Clusters& clusters,
+                    const std::array<unsigned, 2>& output_capacity)
+{
+    for (std::size_t ai = blocks[0].size(); ai > 0; --ai) {
+        if (clusters[blocks[0][ai - 1]].fixed_block >= 0)
+            break;
+        for (std::size_t bi = blocks[1].size(); bi > 0; --bi) {
+            const auto a = blocks[0][ai - 1], b = blocks[1][bi - 1];
+            if (clusters[b].fixed_block >= 0)
+                break;
+            if (!reset_compatible(blocks[0], clusters, b, a) || !reset_compatible(blocks[1], clusters, a, b))
+                continue;
+            if (!oe_compatible(blocks[0], clusters, b, a) || !oe_compatible(blocks[1], clusters, a, b))
+                continue;
+            // Check output resources before removing either member.
+            if (count_output_clusters(blocks[0], clusters) - clusters[a].output + clusters[b].output >
+                    output_capacity[0] ||
+                count_output_clusters(blocks[1], clusters) - clusters[b].output + clusters[a].output >
+                    output_capacity[1])
+                continue;
+            unsigned groups_a = 0, groups_b = 0;
+            for (auto id : blocks[0])
+                groups_a += clusters[id].product_groups;
+            for (auto id : blocks[1])
+                groups_b += clusters[id].product_groups;
+            if (groups_a - clusters[a].product_groups + clusters[b].product_groups > 16 ||
+                groups_b - clusters[b].product_groups + clusters[a].product_groups > 16)
+                continue;
+            const auto before = maximum_block_fanin_count(blocks, clusters);
+            remove_cluster_from_block(blocks[0], a);
+            if (!resource_limits_allow(blocks[0], clusters, b)) {
+                blocks[0].push_back(a);
+                continue;
+            }
+            blocks[0].push_back(b);
+            remove_cluster_from_block(blocks[1], b);
+            if (!resource_limits_allow(blocks[1], clusters, a)) {
+                remove_cluster_from_block(blocks[0], b);
+                blocks[0].push_back(a);
+                blocks[1].push_back(b);
+                continue;
+            }
+            blocks[1].push_back(a);
+            if (before < maximum_block_fanin_count(blocks, clusters)) {
+                remove_cluster_from_block(blocks[1], a);
+                remove_cluster_from_block(blocks[0], b);
+                blocks[0].push_back(a);
+                blocks[1].push_back(b);
+            }
+        }
+    }
+}
 }  // namespace
 
 void rank_mach111_single_group(std::vector<Mach111PartitionCluster>& clusters)
@@ -488,73 +564,8 @@ std::array<std::vector<std::size_t>, 2> partition_mach111_single_group(
         if (complete)
             break;
     }
-    // Visit each list backwards. Adding a cluster to a second block cannot
-    // lower maximum fanin before removing the old membership, so undo each
-    // strict-improvement trial. Preserve its output-enable row effects: an
-    // insertion may use an earlier hole than an existing key, and removal
-    // releases only the newly encountered first match.
-    for (unsigned x = 0; x < 2; ++x)
-        for (std::size_t pos = blocks[x].size(); pos > 0; --pos) {
-            const auto id = blocks[x][pos - 1];
-            if (clusters[id].fixed_block >= 0)
-                continue;
-            const unsigned target = 1 - x;
-            if (block_accepts_cluster(blocks[target], clusters, id, output_capacity[target])) {
-                blocks[target].push_back(id);
-                remove_cluster_from_block(blocks[target], id);
-            }
-        }
-
-    // Read live lists at every index: successful swaps append entries and
-    // change subsequent pairs. Retain equal-cost swaps.
-    for (std::size_t ai = blocks[0].size(); ai > 0; --ai) {
-        if (clusters[blocks[0][ai - 1]].fixed_block >= 0)
-            break;
-        for (std::size_t bi = blocks[1].size(); bi > 0; --bi) {
-            const auto a = blocks[0][ai - 1], b = blocks[1][bi - 1];
-            if (clusters[b].fixed_block >= 0)
-                break;
-            if (!reset_compatible(blocks[0], clusters, b, a) || !reset_compatible(blocks[1], clusters, a, b))
-                continue;
-            if (!oe_compatible(blocks[0], clusters, b, a) || !oe_compatible(blocks[1], clusters, a, b))
-                continue;
-            // Check output resources before removing either member.
-            if (count_output_clusters(blocks[0], clusters) - clusters[a].output + clusters[b].output >
-                    output_capacity[0] ||
-                count_output_clusters(blocks[1], clusters) - clusters[b].output + clusters[a].output >
-                    output_capacity[1])
-                continue;
-            unsigned groups_a = 0, groups_b = 0;
-            for (auto id : blocks[0])
-                groups_a += clusters[id].product_groups;
-            for (auto id : blocks[1])
-                groups_b += clusters[id].product_groups;
-            if (groups_a - clusters[a].product_groups + clusters[b].product_groups > 16 ||
-                groups_b - clusters[b].product_groups + clusters[a].product_groups > 16)
-                continue;
-            const auto before = maximum_block_fanin_count(blocks, clusters);
-            remove_cluster_from_block(blocks[0], a);
-            if (!resource_limits_allow(blocks[0], clusters, b)) {
-                blocks[0].push_back(a);
-                continue;
-            }
-            blocks[0].push_back(b);
-            remove_cluster_from_block(blocks[1], b);
-            if (!resource_limits_allow(blocks[1], clusters, a)) {
-                remove_cluster_from_block(blocks[0], b);
-                blocks[0].push_back(a);
-                blocks[1].push_back(b);
-                continue;
-            }
-            blocks[1].push_back(a);
-            if (before < maximum_block_fanin_count(blocks, clusters)) {
-                remove_cluster_from_block(blocks[1], a);
-                remove_cluster_from_block(blocks[0], b);
-                blocks[0].push_back(a);
-                blocks[1].push_back(b);
-            }
-        }
-    }
+    improve_fanin(blocks, clusters, output_capacity);
+    exchange_pairs(blocks, clusters, output_capacity);
     if (oe_order)
         for (unsigned b = 0; b < 2; ++b)
             (*oe_order)[b] = blocks[b].oe_order;
