@@ -5070,7 +5070,7 @@
   {
    "pla": "r12311.pla",
    "options": [],
-   "reason": "native placement differs from DOS MACHFITR"
+   "reason": "native placement differs from DOS MACHFITR: the first output retry differs (DOS moves o22, native o32); with the outputs fixed at either fitter's final pins both write the same fuses"
   },
   {
    "pla": "r14462.pla",
