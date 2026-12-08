@@ -723,20 +723,59 @@ bool rescue(std::vector<Block>& blocks, const Clusters& c, std::size_t incoming,
     }
     return false;
 }
-std::vector<Block> partition(const MachDeviceLayout& d, Clusters clusters, const std::vector<unsigned>& capacity,
-                             bool balanced, std::vector<GlobalControlSlots>* controls,
-                             std::vector<std::size_t>* final_order, std::vector<bool>* product_clocks,
-                             std::vector<std::vector<std::string>>* oe_order = nullptr,
-                             std::vector<unsigned>* implicit_controls        = nullptr,
-                             PartitionIterationState* iteration              = nullptr,
-                             std::vector<unsigned>* used_product_groups      = nullptr,
-                             const PartitionObserver& observer               = {})
+// The search of one partition() call: the clusters as the ranking phases
+// change them, the blocks of the current attempt and the strategy state
+// that partition() hands back through PartitionIterationState.
+struct FamilyPartition
+{
+    const MachDeviceLayout& d;
+    const std::vector<unsigned>& capacity;
+    const bool balanced;
+    PartitionIterationState* iteration;
+    const PartitionObserver& observer;
+    Clusters clusters;
+    Clusters original_clusters;
+    std::vector<PartitionOrderKey> keys;
+    std::vector<std::size_t> order;
+    std::vector<Block> blocks;
+    std::vector<bool> promoted_predecessor;
+    unsigned phase         = 0;
+    bool balanced_mode     = false;
+    bool grounded_implicit = false;
+    bool auxiliary_retry   = false;
+    std::vector<unsigned> grounded;
+    std::size_t best_progress  = 0;
+    bool best_product_pressure = false;
+    bool best_fixed_failure    = false;
+    std::optional<PartitionObservation> best_observation;
+
+    FamilyPartition(const MachDeviceLayout& d, Clusters input, const std::vector<unsigned>& capacity, bool balanced,
+                    PartitionIterationState* iteration, const PartitionObserver& observer);
+    PartitionObservation observe(std::optional<std::size_t> failed) const;
+    std::vector<std::string> failure_reasons(const Block& block, std::size_t failed, unsigned capacity_index,
+                                             const std::set<std::uint16_t>& inputs) const;
+    void clear_blocks();
+    void retry(std::size_t position);
+    void restart_rank_phases(std::size_t id);
+    void restore_grounded_controls();
+    bool attempt();
+    void run();
+    void improve_fanin();
+    void exchange_pairs();
+    void publish(std::vector<GlobalControlSlots>* controls, std::vector<std::size_t>* final_order,
+                 std::vector<bool>* product_clocks, std::vector<std::vector<std::string>>* oe_order,
+                 std::vector<unsigned>* implicit_controls, std::vector<unsigned>* used_product_groups);
+};
+
+FamilyPartition::FamilyPartition(const MachDeviceLayout& d, Clusters input, const std::vector<unsigned>& capacity,
+                                 bool balanced, PartitionIterationState* iteration, const PartitionObserver& observer)
+    : d(d), capacity(capacity), balanced(balanced), iteration(iteration), observer(observer), clusters(std::move(input))
 {
     if (d.device == "MACH215")
         for (auto& c : clusters)
             c.implicit_storage_controls = c.macrocell && c.clocked_storage;
-    const auto original_clusters = clusters;
-    const bool resumed           = iteration && iteration->completed;
+    original_clusters  = clusters;
+    const bool resumed = iteration && iteration->completed;
     if (resumed) {
         if (iteration->grounded.size() != clusters.size())
             throw std::logic_error("partition iteration cluster shape");
@@ -752,267 +791,292 @@ std::vector<Block> partition(const MachDeviceLayout& d, Clusters clusters, const
                                iteration->grounded_implicit);
     } else
         rank_mach111_single_group(clusters);
-    std::vector<PartitionOrderKey> keys;
     for (const auto& c : clusters)
         keys.push_back(c.order);
-    auto order = partition_signal_order(keys);
-    std::vector<Block> blocks(d.blocks);
+    order = partition_signal_order(keys);
+    blocks.resize(d.blocks);
     for (auto& block : blocks) {
         block.clusters           = &clusters;
         block.legacy_oe          = !d.one_hot && d.device[4] == '1';
         block.legacy_oe_capacity = d.one_hot || d.device == "MACH215" ? 0 : d.device[4] == '1' ? 4 : 2;
     }
-    std::vector<bool> promoted_predecessor(clusters.size());
-    unsigned phase                 = resumed ? iteration->phase : 0;
-    bool balanced_mode             = resumed ? iteration->balanced_phase : balanced;
-    bool grounded_implicit         = resumed && iteration->grounded_implicit;
-    bool auxiliary_retry           = resumed && iteration->auxiliary_retry;
-    std::vector<unsigned> grounded = resumed ? iteration->grounded : std::vector<unsigned>(clusters.size());
-    std::size_t best_progress      = resumed ? iteration->best_progress : 0;
-    bool best_product_pressure     = resumed && iteration->best_product_pressure;
-    bool best_fixed_failure        = resumed && iteration->best_fixed_failure;
-    std::optional<PartitionObservation> best_observation;
-    auto observe = [&](std::optional<std::size_t> failed, unsigned progress) {
-        PartitionObservation frame;
-        frame.order               = order;
-        frame.failed_cluster      = failed;
-        frame.progress            = 0;
-        frame.fixed_seed_complete = !failed || clusters[*failed].fixed_block < 0;
-        (void)progress;
-        frame.asynchronous.resize(clusters.size());
-        for (const auto& block : blocks) {
-            frame.members.emplace_back(block.begin(), block.end());
-            frame.progress += unsigned(block.size());
-            const auto inputs = collect_block_fanins(block, clusters);
-            frame.fanins.emplace_back(inputs.begin(), inputs.end());
-            frame.product_groups.push_back(product_groups(block, clusters));
-            frame.clock_members.emplace_back(block.clock_members.begin(), block.clock_members.end());
-            for (auto c : block)
-                frame.asynchronous[c] = clusters[c].local_clock || clusters[c].force_async ||
-                                        !block.shared_controls(clusters[c]) || block.product_clock(clusters[c]);
-            std::vector<std::string> reasons;
-            if (failed) {
-                const auto& c                 = clusters[*failed];
-                const unsigned capacity_index = unsigned(frame.members.size() - 1);
-                const auto available          = [&](const auto& key) {
-                    return !key || !block.controls[0].key || !block.controls[1].key || block.controls[0].key == key ||
-                           block.controls[1].key == key;
-                };
-                if (d.one_hot && modern_control_violations(block, clusters, *failed)) {
-                    if (c.preset && !available(c.global_preset))
-                        reasons.push_back("SET equation does not fit in the block.");
-                    if (c.reset && !available(c.global_reset))
-                        reasons.push_back("RESET equation does not fit in the block.");
-                    if (reasons.empty())
-                        reasons.push_back("Cannot satisfy all block clock requirements from dedicated clock pins.");
-                } else if (!d.one_hot && d.device != "MACH215") {
-                    bool preset = false, reset = false;
-                    for (auto other : block) {
-                        preset |= c.preset && clusters[other].preset && c.preset != clusters[other].preset;
-                        reset |= c.reset && clusters[other].reset && c.reset != clusters[other].reset;
-                    }
-                    if (preset)
-                        reasons.push_back("SET equation does not fit in the block.");
-                    if (reset)
-                        reasons.push_back("RESET equation does not fit in the block.");
-                }
-                if (!oe_compatible(block, clusters, *failed, d))
-                    reasons.push_back("OUTPUT ENABLE equation does not fit in the block.");
-                if (pin_count(block, clusters) + c.output > capacity[capacity_index])
-                    reasons.push_back("OUTPUT PIN does not fit in the block.");
-                auto incoming = inputs;
-                incoming.insert(c.fanins.begin(), c.fanins.end());
-                if (d.one_hot && block.product_clock(c) && c.clock_fanin)
-                    incoming.insert(*c.clock_fanin);
-                if (incoming.size() > d.muxes)
-                    reasons.push_back("Block FANIN LIMIT ( " + std::to_string(d.muxes) + " ) exceeded.");
-                const unsigned groups = d.device == "MACH215" ? d.cells / 2 : d.cells;
-                if (product_groups(block, clusters) + block.product_charge(c) > groups) {
-                    reasons.push_back("PRODUCT TERM does not fit in the block.");
-                    reasons.push_back("   Insufficient clusters.  It requires " +
-                                      std::to_string(block.product_charge(c)) + " but only " +
-                                      std::to_string(groups - product_groups(block, clusters)) + " available.");
-                }
-                if (macrocell_count(block, clusters) + c.macrocell > groups)
-                    reasons.push_back("BURIED REGISTER does not fit in the block.");
-            }
-            frame.failure_reasons.push_back(std::move(reasons));
-        }
-        return frame;
+    promoted_predecessor.resize(clusters.size());
+    phase                 = resumed ? iteration->phase : 0;
+    balanced_mode         = resumed ? iteration->balanced_phase : balanced;
+    grounded_implicit     = resumed && iteration->grounded_implicit;
+    auxiliary_retry       = resumed && iteration->auxiliary_retry;
+    grounded              = resumed ? iteration->grounded : std::vector<unsigned>(clusters.size());
+    best_progress         = resumed ? iteration->best_progress : 0;
+    best_product_pressure = resumed && iteration->best_product_pressure;
+    best_fixed_failure    = resumed && iteration->best_fixed_failure;
+}
+
+// The blocks as they stand, for the reports; `failed` names the cluster
+// that did not fit.
+PartitionObservation FamilyPartition::observe(std::optional<std::size_t> failed) const
+{
+    PartitionObservation frame;
+    frame.order               = order;
+    frame.failed_cluster      = failed;
+    frame.progress            = 0;
+    frame.fixed_seed_complete = !failed || clusters[*failed].fixed_block < 0;
+    frame.asynchronous.resize(clusters.size());
+    for (const auto& block : blocks) {
+        frame.members.emplace_back(block.begin(), block.end());
+        frame.progress += unsigned(block.size());
+        const auto inputs = collect_block_fanins(block, clusters);
+        frame.fanins.emplace_back(inputs.begin(), inputs.end());
+        frame.product_groups.push_back(product_groups(block, clusters));
+        frame.clock_members.emplace_back(block.clock_members.begin(), block.clock_members.end());
+        for (auto c : block)
+            frame.asynchronous[c] = clusters[c].local_clock || clusters[c].force_async ||
+                                    !block.shared_controls(clusters[c]) || block.product_clock(clusters[c]);
+        std::vector<std::string> reasons;
+        if (failed)
+            reasons = failure_reasons(block, *failed, unsigned(frame.members.size() - 1), inputs);
+        frame.failure_reasons.push_back(std::move(reasons));
+    }
+    return frame;
+}
+
+// Why cluster `failed` does not fit into `block`, in report wording.
+std::vector<std::string> FamilyPartition::failure_reasons(const Block& block, std::size_t failed,
+                                                          unsigned capacity_index,
+                                                          const std::set<std::uint16_t>& inputs) const
+{
+    std::vector<std::string> reasons;
+    const auto& c        = clusters[failed];
+    const auto available = [&](const auto& key) {
+        return !key || !block.controls[0].key || !block.controls[1].key || block.controls[0].key == key ||
+               block.controls[1].key == key;
     };
-    auto clear_blocks = [&] {
-        for (auto& block : blocks) {
-            const auto legacy           = block.legacy_oe;
-            const auto oe_capacity      = block.legacy_oe_capacity;
-            const auto b                = std::size_t(&block - blocks.data());
-            block                       = Block{};
-            block.clusters              = &clusters;
-            block.legacy_oe             = legacy;
-            block.legacy_oe_capacity    = oe_capacity;
-            block.fixed_product_balance = d.one_hot;
-            block.reserved_product_groups =
-                iteration && b < iteration->product_reservations.size() && iteration->product_reservations[b] ? 1u : 0u;
+    if (d.one_hot && modern_control_violations(block, clusters, failed)) {
+        if (c.preset && !available(c.global_preset))
+            reasons.push_back("SET equation does not fit in the block.");
+        if (c.reset && !available(c.global_reset))
+            reasons.push_back("RESET equation does not fit in the block.");
+        if (reasons.empty())
+            reasons.push_back("Cannot satisfy all block clock requirements from dedicated clock pins.");
+    } else if (!d.one_hot && d.device != "MACH215") {
+        bool preset = false, reset = false;
+        for (auto other : block) {
+            preset |= c.preset && clusters[other].preset && c.preset != clusters[other].preset;
+            reset |= c.reset && clusters[other].reset && c.reset != clusters[other].reset;
         }
-    };
-    auto retry = [&](std::size_t position) {
-        const auto id = order[position];
-        // Reporting retains the most complete native frame, including
-        // failed promotion trials. This does not alter the strategy's
-        // separate exhausted-pass best_progress counter below.
-        if (observer) {
-            auto frame = observe(id, unsigned(position));
-            if (!best_observation || frame.progress > best_observation->progress)
-                best_observation = std::move(frame);
-        }
-        // Apply failed-cluster promotion after both fixed seeding and ordinary
-        // insertion failures on every device family.
-        for (std::size_t previous = position; previous > 0; --previous) {
-            const auto earlier = order[previous - 1];
-            if (promoted_predecessor[earlier])
-                continue;
-            if (keys[earlier].rank == keys[id].rank)
-                keys[id].fanout_sum = std::uint16_t(keys[earlier].fanout_sum - 1);
-            else
-                keys[id].rank = std::uint16_t(keys[earlier].rank + 1);
-            promoted_predecessor[earlier] = true;
-            order                         = partition_signal_order(keys);
-            return;
-        }
-        // Snapshot only an exhausted promotion pass, including passes that
-        // failed while seeding fixed clusters.
-        if (position > best_progress) {
-            best_progress         = position;
-            best_product_pressure = false;
-            best_fixed_failure    = clusters[id].fixed_block >= 0;
-            const auto groups     = d.device == "MACH215" ? d.cells / 2 : d.cells;
-            for (unsigned b = 0; b < blocks.size(); ++b) {
-                if (clusters[id].fixed_block >= 0 && unsigned(clusters[id].fixed_block) != b)
-                    continue;
-                best_product_pressure |=
-                    product_groups(blocks[b], clusters) + blocks[b].product_charge(clusters[id]) > groups;
-            }
-        }
-        if (phase == 4) {
-            // Ground absent reset and preset controls on clocked macrocells, including
-            // their global-row candidates. Keep these changes through all five ranks.
-            bool changed = false;
-            if (!grounded_implicit) {
-                grounded = ground_implicit_partition_controls(clusters);
-                changed  = std::any_of(grounded.begin(), grounded.end(), [](unsigned bits) { return bits != 0; });
-            }
-            if (changed)
-                grounded_implicit = true;
-            else {
-                // Allow deferred asynchronous groups to consume the balance only
-                // after a fixed-seed product allocation failure.
-                if (grounded_implicit && best_fixed_failure && best_product_pressure && !auxiliary_retry) {
-                    for (auto& c : clusters)
-                        if (c.async_product_flags & 0x1000) {
-                            c.async_product_flags |= 1;
-                            changed = true;
-                        }
-                    if (changed) {
-                        auxiliary_retry   = true;
-                        grounded_implicit = false;
-                        // Restore only controls introduced by implicit grounding; retain
-                        // explicit GND controls.
-                        for (std::size_t j = 0; j < clusters.size(); ++j) {
-                            if (grounded[j] & 1) {
-                                clusters[j].reset        = original_clusters[j].reset;
-                                clusters[j].global_reset = original_clusters[j].global_reset;
-                            }
-                            if (grounded[j] & 2) {
-                                clusters[j].preset        = original_clusters[j].preset;
-                                clusters[j].global_preset = original_clusters[j].global_preset;
-                            }
-                        }
-                        std::fill(grounded.begin(), grounded.end(), 0);
-                    }
-                }
-                if (!changed && iteration && iteration->previous_success) {
-                    // After a successful partition, restore implicit controls and reserve
-                    // one final physical attempt while retaining auxiliary flags.
-                    for (std::size_t j = 0; j < clusters.size(); ++j) {
-                        if (grounded[j] & 1) {
-                            clusters[j].reset        = original_clusters[j].reset;
-                            clusters[j].global_reset = original_clusters[j].global_reset;
-                        }
-                        if (grounded[j] & 2) {
-                            clusters[j].preset        = original_clusters[j].preset;
-                            clusters[j].global_preset = original_clusters[j].global_preset;
-                        }
-                    }
-                    std::fill(grounded.begin(), grounded.end(), 0);
-                    grounded_implicit           = false;
-                    iteration->previous_success = false;
-                    iteration->remaining        = 1;
-                    iteration->restricted       = true;
-                    changed                     = true;
-                }
-                if (!changed) {
-                    if (observer) {
-                        auto frame = observe(id, unsigned(position));
-                        observer(best_observation && frame.progress < best_observation->progress ? *best_observation
-                                                                                                 : frame);
-                    }
-                    fail("z8007: partition failed after all rank strategies for " + d.device);
-                }
-            }
-            phase         = 0;
-            balanced_mode = balanced && !(iteration && iteration->restricted);
-        } else if (phase == 0 && balanced_mode)
-            balanced_mode = false;
+        if (preset)
+            reasons.push_back("SET equation does not fit in the block.");
+        if (reset)
+            reasons.push_back("RESET equation does not fit in the block.");
+    }
+    if (!oe_compatible(block, clusters, failed, d))
+        reasons.push_back("OUTPUT ENABLE equation does not fit in the block.");
+    if (pin_count(block, clusters) + c.output > capacity[capacity_index])
+        reasons.push_back("OUTPUT PIN does not fit in the block.");
+    auto incoming = inputs;
+    incoming.insert(c.fanins.begin(), c.fanins.end());
+    if (d.one_hot && block.product_clock(c) && c.clock_fanin)
+        incoming.insert(*c.clock_fanin);
+    if (incoming.size() > d.muxes)
+        reasons.push_back("Block FANIN LIMIT ( " + std::to_string(d.muxes) + " ) exceeded.");
+    const unsigned groups = d.device == "MACH215" ? d.cells / 2 : d.cells;
+    if (product_groups(block, clusters) + block.product_charge(c) > groups) {
+        reasons.push_back("PRODUCT TERM does not fit in the block.");
+        reasons.push_back("   Insufficient clusters.  It requires " + std::to_string(block.product_charge(c)) +
+                          " but only " + std::to_string(groups - product_groups(block, clusters)) + " available.");
+    }
+    if (macrocell_count(block, clusters) + c.macrocell > groups)
+        reasons.push_back("BURIED REGISTER does not fit in the block.");
+    return reasons;
+}
+
+void FamilyPartition::clear_blocks()
+{
+    for (auto& block : blocks) {
+        const auto legacy           = block.legacy_oe;
+        const auto oe_capacity      = block.legacy_oe_capacity;
+        const auto b                = std::size_t(&block - blocks.data());
+        block                       = Block{};
+        block.clusters              = &clusters;
+        block.legacy_oe             = legacy;
+        block.legacy_oe_capacity    = oe_capacity;
+        block.fixed_product_balance = d.one_hot;
+        block.reserved_product_groups =
+            iteration && b < iteration->product_reservations.size() && iteration->product_reservations[b] ? 1u : 0u;
+    }
+}
+
+// Reacts to the cluster at `position` of the order failing to fit: promote
+// it over an earlier cluster, or else move on to the next rank strategy.
+void FamilyPartition::retry(std::size_t position)
+{
+    const auto id = order[position];
+    // Reporting retains the most complete native frame, including
+    // failed promotion trials. This does not alter the strategy's
+    // separate exhausted-pass best_progress counter below.
+    if (observer) {
+        auto frame = observe(id);
+        if (!best_observation || frame.progress > best_observation->progress)
+            best_observation = std::move(frame);
+    }
+    // Apply failed-cluster promotion after both fixed seeding and ordinary
+    // insertion failures on every device family.
+    for (std::size_t previous = position; previous > 0; --previous) {
+        const auto earlier = order[previous - 1];
+        if (promoted_predecessor[earlier])
+            continue;
+        if (keys[earlier].rank == keys[id].rank)
+            keys[id].fanout_sum = std::uint16_t(keys[earlier].fanout_sum - 1);
         else
-            ++phase;
-        // Reset promotion marks and recompute ranking keys for all device families.
-        rank_mach_modern_phase(clusters, phase, best_product_pressure, grounded_implicit);
-        for (std::size_t j = 0; j < clusters.size(); ++j)
-            keys[j] = clusters[j].order;
-        std::fill(promoted_predecessor.begin(), promoted_predecessor.end(), false);
-        order = partition_signal_order(keys);
-    };
+            keys[id].rank = std::uint16_t(keys[earlier].rank + 1);
+        promoted_predecessor[earlier] = true;
+        order                         = partition_signal_order(keys);
+        return;
+    }
+    // Snapshot only an exhausted promotion pass, including passes that
+    // failed while seeding fixed clusters.
+    if (position > best_progress) {
+        best_progress         = position;
+        best_product_pressure = false;
+        best_fixed_failure    = clusters[id].fixed_block >= 0;
+        const auto groups     = d.device == "MACH215" ? d.cells / 2 : d.cells;
+        for (unsigned b = 0; b < blocks.size(); ++b) {
+            if (clusters[id].fixed_block >= 0 && unsigned(clusters[id].fixed_block) != b)
+                continue;
+            best_product_pressure |=
+                product_groups(blocks[b], clusters) + blocks[b].product_charge(clusters[id]) > groups;
+        }
+    }
+    if (phase == 4)
+        restart_rank_phases(id);
+    else if (phase == 0 && balanced_mode)
+        balanced_mode = false;
+    else
+        ++phase;
+    // Reset promotion marks and recompute ranking keys for all device families.
+    rank_mach_modern_phase(clusters, phase, best_product_pressure, grounded_implicit);
+    for (std::size_t j = 0; j < clusters.size(); ++j)
+        keys[j] = clusters[j].order;
+    std::fill(promoted_predecessor.begin(), promoted_predecessor.end(), false);
+    order = partition_signal_order(keys);
+}
+
+// After the last rank phase: change the clusters for another round of
+// all five phases, or fail when nothing is left to change.
+void FamilyPartition::restart_rank_phases(std::size_t id)
+{
+    // Ground absent reset and preset controls on clocked macrocells, including
+    // their global-row candidates. Keep these changes through all five ranks.
+    bool changed = false;
+    if (!grounded_implicit) {
+        grounded = ground_implicit_partition_controls(clusters);
+        changed  = std::any_of(grounded.begin(), grounded.end(), [](unsigned bits) { return bits != 0; });
+    }
+    if (changed)
+        grounded_implicit = true;
+    else {
+        // Allow deferred asynchronous groups to consume the balance only
+        // after a fixed-seed product allocation failure.
+        if (grounded_implicit && best_fixed_failure && best_product_pressure && !auxiliary_retry) {
+            for (auto& c : clusters)
+                if (c.async_product_flags & 0x1000) {
+                    c.async_product_flags |= 1;
+                    changed = true;
+                }
+            if (changed) {
+                auxiliary_retry   = true;
+                grounded_implicit = false;
+                // Restore only controls introduced by implicit grounding; retain
+                // explicit GND controls.
+                restore_grounded_controls();
+            }
+        }
+        if (!changed && iteration && iteration->previous_success) {
+            // After a successful partition, restore implicit controls and reserve
+            // one final physical attempt while retaining auxiliary flags.
+            restore_grounded_controls();
+            grounded_implicit           = false;
+            iteration->previous_success = false;
+            iteration->remaining        = 1;
+            iteration->restricted       = true;
+            changed                     = true;
+        }
+        if (!changed) {
+            if (observer) {
+                auto frame = observe(id);
+                observer(best_observation && frame.progress < best_observation->progress ? *best_observation : frame);
+            }
+            fail("z8007: partition failed after all rank strategies for " + d.device);
+        }
+    }
+    phase         = 0;
+    balanced_mode = balanced && !(iteration && iteration->restricted);
+}
+
+void FamilyPartition::restore_grounded_controls()
+{
+    for (std::size_t j = 0; j < clusters.size(); ++j) {
+        if (grounded[j] & 1) {
+            clusters[j].reset        = original_clusters[j].reset;
+            clusters[j].global_reset = original_clusters[j].global_reset;
+        }
+        if (grounded[j] & 2) {
+            clusters[j].preset        = original_clusters[j].preset;
+            clusters[j].global_preset = original_clusters[j].global_preset;
+        }
+    }
+    std::fill(grounded.begin(), grounded.end(), 0);
+}
+
+// One attempt in the current order: seed the fixed clusters, then insert
+// the others. Returns false after the first cluster that does not fit.
+bool FamilyPartition::attempt()
+{
+    // For each retry, sort clusters, clear resource tables and seed fixed
+    // clusters again. Never carry stale resource records into a new attempt.
+    clear_blocks();
+    for (std::size_t p = 0; p < order.size(); ++p) {
+        const auto i = order[p];
+        if (clusters[i].fixed_block < 0)
+            continue;
+        const auto b = unsigned(clusters[i].fixed_block);
+        if (block_accepts_cluster(blocks[b], clusters, i, d, capacity[b])) {
+            blocks[b].push_back(i);
+            continue;
+        }
+        retry(p);
+        return false;
+    }
+    for (std::size_t p = 0; p < order.size(); ++p) {
+        const auto i = order[p];
+        if (clusters[i].fixed_block >= 0)
+            continue;
+        const int chosen = select(blocks, clusters, i, d, capacity, balanced_mode);
+        if (chosen >= 0) {
+            blocks[chosen].push_back(i);
+            continue;
+        }
+        if (rescue(blocks, clusters, i, d, capacity, balanced_mode))
+            continue;
+        retry(p);
+        return false;
+    }
+    return true;
+}
+
+void FamilyPartition::run()
+{
     for (;;) {
         check_fitting_budget();
-        // For each retry, sort clusters, clear resource tables and seed fixed
-        // clusters again. Never carry stale resource records into a new attempt.
-        clear_blocks();
-        bool complete = true;
-        for (std::size_t p = 0; p < order.size(); ++p) {
-            const auto i = order[p];
-            if (clusters[i].fixed_block < 0)
-                continue;
-            const auto b = unsigned(clusters[i].fixed_block);
-            if (block_accepts_cluster(blocks[b], clusters, i, d, capacity[b])) {
-                blocks[b].push_back(i);
-                continue;
-            }
-            retry(p);
-            complete = false;
-            break;
-        }
-        if (!complete)
-            continue;
-        for (std::size_t p = 0; p < order.size(); ++p) {
-            const auto i = order[p];
-            if (clusters[i].fixed_block >= 0)
-                continue;
-            const int chosen = select(blocks, clusters, i, d, capacity, balanced_mode);
-            if (chosen >= 0) {
-                blocks[chosen].push_back(i);
-                continue;
-            }
-            if (rescue(blocks, clusters, i, d, capacity, balanced_mode))
-                continue;
-            retry(p);
-            complete = false;
-            break;
-        }
-        if (complete)
+        if (attempt())
             break;
     }
-    // Adding a cluster cannot improve maximum fanin before removing its old
-    // membership. The rejected target insertion and removal can still change
-    // ordered output-enable records; preserve these effects on legacy devices.
+}
+
+// Adding a cluster cannot improve maximum fanin before removing its old
+// membership. The rejected target insertion and removal can still change
+// ordered output-enable records; preserve these effects on legacy devices.
+void FamilyPartition::improve_fanin()
+{
     if (!d.one_hot)
         for (unsigned x = 0; x < d.blocks; ++x)
             for (std::size_t pos = blocks[x].size(); pos > 0; --pos) {
@@ -1025,8 +1089,12 @@ std::vector<Block> partition(const MachDeviceLayout& d, Clusters clusters, const
                     remove_cluster_from_block(blocks[unsigned(target)], id);
                 }
             }
-    // Traverse blocks, reverse entries, later blocks and their reverse entries.
-    // Rejected post-removal checks append restored entries, preserving DOS order.
+}
+
+// Traverse blocks, reverse entries, later blocks and their reverse entries.
+// Rejected post-removal checks append restored entries, preserving DOS order.
+void FamilyPartition::exchange_pairs()
+{
     for (unsigned x = 0; x < d.blocks; ++x)
         for (std::size_t ai = blocks[x].size(); ai > 0; --ai) {
             if (clusters[blocks[x][ai - 1]].fixed_block >= 0)
@@ -1061,8 +1129,14 @@ std::vector<Block> partition(const MachDeviceLayout& d, Clusters clusters, const
                     }
                 }
         }
-    if (observer)
-        observer(observe({}, unsigned(order.size())));
+}
+
+// Hands the result to the caller's optional outputs and records the
+// strategy state for the next partition run.
+void FamilyPartition::publish(std::vector<GlobalControlSlots>* controls, std::vector<std::size_t>* final_order,
+                              std::vector<bool>* product_clocks, std::vector<std::vector<std::string>>* oe_order,
+                              std::vector<unsigned>* implicit_controls, std::vector<unsigned>* used_product_groups)
+{
     if (oe_order) {
         oe_order->clear();
         for (const auto& block : blocks) {
@@ -1104,7 +1178,24 @@ std::vector<Block> partition(const MachDeviceLayout& d, Clusters clusters, const
         for (const auto& block : blocks)
             used_product_groups->push_back(product_groups(block, clusters));
     }
-    return blocks;
+}
+std::vector<Block> partition(const MachDeviceLayout& d, Clusters clusters, const std::vector<unsigned>& capacity,
+                             bool balanced, std::vector<GlobalControlSlots>* controls,
+                             std::vector<std::size_t>* final_order, std::vector<bool>* product_clocks,
+                             std::vector<std::vector<std::string>>* oe_order = nullptr,
+                             std::vector<unsigned>* implicit_controls        = nullptr,
+                             PartitionIterationState* iteration              = nullptr,
+                             std::vector<unsigned>* used_product_groups      = nullptr,
+                             const PartitionObserver& observer               = {})
+{
+    FamilyPartition search(d, std::move(clusters), capacity, balanced, iteration, observer);
+    search.run();
+    search.improve_fanin();
+    search.exchange_pairs();
+    if (observer)
+        observer(search.observe({}));
+    search.publish(controls, final_order, product_clocks, oe_order, implicit_controls, used_product_groups);
+    return std::move(search.blocks);
 }
 struct ProductAllocator
 {
