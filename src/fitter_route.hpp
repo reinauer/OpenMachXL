@@ -36,8 +36,9 @@ struct RouteResult
 RouteResult route_ordered(const RouteProblem& problem);
 
 // One variable IMX source. Alternatives follow the original valid-selector
-// order; relevant_sources lists all live sources belonging to that IMX
-// group, including sources whose number does not change with this choice.
+// order; relevant_sources lists the group's other members (pad pair and
+// macrocell feedback), including sources whose number does not change with
+// this choice. A member may be listed twice.
 struct RouteSourceChoice
 {
     unsigned source = 0;

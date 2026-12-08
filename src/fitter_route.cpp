@@ -155,16 +155,16 @@ RouteChoiceResult route_source_choices(const std::vector<RouteProblem>& blocks,
         for (unsigned group = 0; group < choices.size(); ++group) {
             const auto& choice = choices[group];
             const auto& inputs = blocks[unsigned(failed)].signal_sources;
-            // Toggle relevance once per live logical member. This is a parity test:
-            // a raw pad and its input register feeding the same block cancel.
-            const bool relevant =
-                std::count_if(inputs.begin(), inputs.end(),
-                              [&](unsigned source) {
-                                  return source == choice.source ||
-                                         std::find(choice.relevant_sources.begin(), choice.relevant_sources.end(),
-                                                   source) != choice.relevant_sources.end();
-                              }) %
-                2;
+            // Toggle relevance once per group member that feeds the failed block.
+            // This is a parity test: a raw pad and its input register feeding the
+            // same block cancel, and a member listed twice cancels itself.
+            const auto feeds = [&](unsigned source) {
+                return std::find(inputs.begin(), inputs.end(), source) != inputs.end();
+            };
+            unsigned members = feeds(choice.source);
+            for (auto source : choice.relevant_sources)
+                members += feeds(source);
+            const bool relevant = members % 2;
             if (!relevant)
                 continue;
             if (result.selected[group] + 1 < choice.alternatives.size()) {
