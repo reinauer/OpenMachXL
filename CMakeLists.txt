@@ -2,6 +2,17 @@ cmake_minimum_required(VERSION 3.16)
 project(machxl_native VERSION 0.2 LANGUAGES C CXX)
 include(GNUInstallDirs)
 
+# Another project can build the programs with add_subdirectory(). It then
+# gets the machxl and machfitr targets only: no install rules, tests or
+# format targets unless it asks for them.
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  set(MACHXL_TOP_LEVEL ON)
+else()
+  set(MACHXL_TOP_LEVEL OFF)
+endif()
+option(MACHXL_INSTALL "Install machxl and machfitr" ${MACHXL_TOP_LEVEL})
+option(MACHXL_TESTS "Build the tests" ${MACHXL_TOP_LEVEL})
+
 # Version and release date of the program, printed by --version and at the
 # top of every report. A version tag (vX.Y) in the checked-out history wins
 # over the project version above. The date is that of the last commit, or of
@@ -38,7 +49,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 find_program(MACHXL_CLANG_FORMAT NAMES clang-format
   HINTS /opt/homebrew/opt/llvm/bin
         /Library/Developer/CommandLineTools/usr/bin)
-if(MACHXL_CLANG_FORMAT)
+if(MACHXL_CLANG_FORMAT AND MACHXL_TOP_LEVEL)
   file(GLOB MACHXL_FORMAT_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/*.h"
@@ -59,18 +70,30 @@ add_library(machxl_frontend src/logic.cpp src/frontend.cpp src/jedec.cpp src/sig
   src/optimizer.cpp src/optimizer_bridge.c)
 target_link_libraries(machxl_frontend PRIVATE machxl_espresso)
 target_include_directories(machxl_frontend PUBLIC src ${CMAKE_CURRENT_BINARY_DIR}/generated)
-target_compile_options(machxl_frontend PRIVATE -Wall -Wextra -Wpedantic)
+if(MSVC)
+  # optimizer_bridge.c includes the Espresso headers; see third_party/espresso.
+  target_compile_options(machxl_frontend PRIVATE /W3 /bigobj /utf-8 $<$<COMPILE_LANGUAGE:CXX>:/permissive->
+                                                 $<$<COMPILE_LANGUAGE:C>:/std:c11 /Zc:__STDC__>)
+  target_compile_definitions(machxl_frontend PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+else()
+  target_compile_options(machxl_frontend PRIVATE -Wall -Wextra -Wpedantic)
+endif()
 add_executable(machxl src/main.cpp)
 target_link_libraries(machxl PRIVATE machxl_frontend)
 # The same program under MACHFITR's name takes MACHFITR's command line.
 add_executable(machfitr src/main.cpp)
 target_link_libraries(machfitr PRIVATE machxl_frontend)
-install(TARGETS machxl machfitr RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES third_party/espresso/COPYRIGHT
-  DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/machxl
-  RENAME espresso-COPYRIGHT)
-include(CTest)
-if(BUILD_TESTING)
+if(MACHXL_INSTALL)
+  install(TARGETS machxl machfitr RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/machxl)
+  install(FILES third_party/espresso/COPYRIGHT
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/machxl
+    RENAME espresso-COPYRIGHT)
+endif()
+if(MACHXL_TESTS)
+  include(CTest)
+endif()
+if(MACHXL_TESTS AND BUILD_TESTING)
   add_executable(espresso_set_test tests/espresso_set_test.c)
   target_link_libraries(espresso_set_test PRIVATE machxl_espresso)
   add_test(NAME espresso_packed_sets COMMAND espresso_set_test)
