@@ -172,6 +172,8 @@ if(MACHXL_TESTS AND BUILD_TESTING)
   if(Python3_Interpreter_FOUND)
     add_executable(jedec_fixture tests/jedec_fixture.cpp)
     target_link_libraries(jedec_fixture PRIVATE machxl_frontend)
+    add_executable(mach5_fixture tests/mach5_fixture.cpp)
+    target_link_libraries(mach5_fixture PRIVATE machxl_frontend)
     add_executable(simulator_reference_driver tests/simulator_driver.cpp)
     target_link_libraries(simulator_reference_driver PRIVATE machxl_frontend)
     add_executable(simulation_reports_driver tests/simulation_reports_driver.cpp)
@@ -230,6 +232,8 @@ if(MACHXL_TESTS AND BUILD_TESTING)
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/machfitr_pla_reference.py $<TARGET_FILE:machfitr>)
     add_test(NAME lattice_m4_packages
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/lattice_m4_reference.py $<TARGET_FILE:machfitr>)
+    add_test(NAME mach5_jedec_roundtrip
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5_reference.py $<TARGET_FILE:mach5_fixture>)
     add_test(NAME native_modern_fitter
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/modern_fitter_reference.py $<TARGET_FILE:machxl>)
     add_test(NAME original_blizzard_helpers
