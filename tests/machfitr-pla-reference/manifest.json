@@ -5008,6 +5008,28 @@
    }
   },
   {
+   "name": "r14352",
+   "pla": "r14352.pla",
+   "options": [],
+   "jedec": "r14352.jed",
+   "sha256": {
+    "r14352.pla": "f9715733d6cd00be881bd98a22f1b31852ab901b4596de37fb6558e36dc613b0",
+    "r14352.pld": "ba5c1a3e707cabf67be829404869e9cadd6c8f97898c7f3b9a2ad35ccd78b6f0",
+    "r14352.jed": "fed129e1496486190fa41e684a2832c62e6751d5546b1033bd6d2a6c7e52dc75"
+   }
+  },
+  {
+   "name": "r14451",
+   "pla": "r14451.pla",
+   "options": [],
+   "jedec": "r14451.jed",
+   "sha256": {
+    "r14451.pla": "06f57eb9f6489cbf118966a3235bcc519913e321a583477acbf667f532bc6c5a",
+    "r14451.pld": "988ecd0774447da876b7eea667d55682bf5bcf37809aef5ed87a3d02e74efaa4",
+    "r14451.jed": "2339ced95980f75ce2257837bb57724572f52a6524de74b26ddaaa8e08a591b2"
+   }
+  },
+  {
    "name": "k110 +r +s x=524288",
    "pla": "k110.pla",
    "options": [
@@ -5041,16 +5063,6 @@
   },
   {
    "pla": "r12311.pla",
-   "options": [],
-   "reason": "native placement differs from DOS MACHFITR"
-  },
-  {
-   "pla": "r14352.pla",
-   "options": [],
-   "reason": "native placement differs from DOS MACHFITR"
-  },
-  {
-   "pla": "r14451.pla",
    "options": [],
    "reason": "native placement differs from DOS MACHFITR"
   },
