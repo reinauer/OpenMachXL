@@ -1,3 +1,4 @@
+#include "binary_stdio.hpp"
 #include "simulator.hpp"
 #include "synthesis.hpp"
 #include <fstream>
@@ -9,6 +10,7 @@
 #include <filesystem>
 
 int main(int argc,char** argv) {
+    machxl::use_binary_stdio();
     try {
         if(argc<2||argc>4)throw std::invalid_argument("expected PDS [original PLC [MXL]]");
         std::ifstream input(argv[1]);

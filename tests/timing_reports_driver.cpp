@@ -1,3 +1,4 @@
+#include "binary_stdio.hpp"
 #include "frontend.hpp"
 #include "synthesis.hpp"
 #include "fitter.hpp"
@@ -16,6 +17,7 @@ std::string read(const char* path) {
 }
 }
 int main(int argc,char** argv) {
+    machxl::use_binary_stdio();
     try {
         if(argc!=3)throw std::runtime_error("Expected PDS MXL");
         machxl::CompilerSettings settings;settings.parse(read(argv[2]),true);
