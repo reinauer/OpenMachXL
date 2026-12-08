@@ -338,6 +338,13 @@ the XOR forms are accepted, as are the names D, AR, AP, L, LE and LH for
 them. A dotted input such as `q0.R` names the signal `q0_R`, and signals that
 only the PLA names become floating nodes.
 
+On MACH 2 devices, MACHFITR can choose input pins differently after an
+output retry. A retry that moves a combinatorial output to another pin
+takes effect in the final routing, but MACHFITR's search for input pins
+still routes the output from its old pin. It can therefore reject pins
+that would route. The native fitter routes the output from its new pin.
+The reference design r12100 shows the difference.
+
 ## Simulation and reports
 
 Add `--simulate` to execute the source's `SIMULATION` section, including
