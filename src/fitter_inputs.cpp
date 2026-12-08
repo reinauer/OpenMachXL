@@ -133,6 +133,35 @@ InputPinResult route_input_pins(const InputPinProblem& p, unsigned limit)
                     return;
                 }
         };
+        // A failed preliminary route moves an eligible owner of a mux of
+        // its first unrouted signal, else that signal itself. Without
+        // remaining candidates the caller retries the latest output of
+        // the failed block.
+        const auto select_preliminary_outer = [&](unsigned block_index, const RouteProblem& block,
+                                                  const RouteResult& route) {
+            std::vector<unsigned> members;
+            for (auto i : p.block_signals[block_index])
+                if (p.feedback[i])
+                    members.push_back(i);
+            result.failed_block = int(block_index);
+            for (unsigned n = 0; n < route.signal_to_mux.size(); ++n)
+                if (route.signal_to_mux[n] < 0) {
+                    const auto& candidates = block.sources[block.signal_sources[n]];
+                    for (unsigned k = 0; k < candidates.primary_count; ++k) {
+                        const int owner = route.mux_to_signal[candidates.muxes[k]];
+                        if (owner < 0)
+                            continue;
+                        const auto i = members[unsigned(owner)];
+                        if (external(i) && !p.node_feedback.empty() && p.node_feedback[i]) {
+                            result.outer_signal = int(i);
+                            return;
+                        }
+                    }
+                    if (external(members[n]))
+                        result.outer_signal = int(members[n]);
+                    return;
+                }
+        };
         if (!initialized) {
             // Preliminary routing excludes floating input pins and reserves
             // feedback CSM muxes for subsequent input-candidate feasibility checks.
@@ -147,7 +176,7 @@ InputPinResult route_input_pins(const InputPinProblem& p, unsigned limit)
                     }
                 partial[block_index] = route_ordered(block);
                 if (partial[block_index].unrouted) {
-                    select_outer();
+                    select_preliminary_outer(block_index, block, partial[block_index]);
                     return result;
                 }
             }
