@@ -51,14 +51,33 @@ TCR, Clocked Output-to-Register Time,
      a clocked register and the register it drives ( before clock ).
      TCR is reported on the driving register.
 )";
-}  // namespace
-std::string render_timing_report(const Design& design, const std::string& pla, const FitterReportData* fitted,
-                                 const std::string& source_filename)
+// The timing analysis of a fitted PLA. The stages read the signals and
+// equations of the PLA and walk the switch-matrix passes between them, in
+// the order render_timing_report() calls them.
+struct TimingAnalysis
 {
+    void read_declarations(const std::string& pla);
+    void read_equations(const std::string& pla);
+    void mark_outputs();
+    void apply_fitted_pairs(const Design& design, const FitterReportData* fitted);
+    void order_signals();
+    void collect_fanins();
+    void walk_delays();
+    std::string write(const std::string& source_filename) const;
+
     std::map<std::string, Signal> signals;
     std::vector<std::string> declaration_order, inputs, outputs;
     std::vector<std::vector<std::string>> terms;
     Design declarations;
+    std::set<std::string> primary, used, enabled;
+    std::map<std::string, std::array<std::set<std::string>, 2>> dependencies;
+    std::map<std::string, std::string> feedback, partner;
+    std::vector<std::string> order;
+    bool indeterminate = false;
+};
+// The pins and nodes the PLA declares, in declaration order.
+void TimingAnalysis::read_declarations(const std::string& pla)
+{
     std::istringstream text(pla);
     std::string line;
     while (std::getline(text, line)) {
@@ -101,6 +120,10 @@ std::string render_timing_report(const Design& design, const std::string& pla, c
             continue;
         }
     }
+}
+// The data equations of the PLA and the signals each one reads.
+void TimingAnalysis::read_equations(const std::string& pla)
+{
     {
         auto parsed = parse_pla_text(pla);
         inputs      = std::move(parsed.inputs);
@@ -109,8 +132,6 @@ std::string render_timing_report(const Design& design, const std::string& pla, c
     }
     discard_combinatorial_storage_controls(outputs, terms);
     retain_reachable_equations(declarations, inputs, outputs, terms);
-    std::set<std::string> primary, used, enabled;
-    std::map<std::string, std::array<std::set<std::string>, 2>> dependencies;
     for (unsigned col = 0; col < outputs.size(); ++col) {
         auto label = strip_pla_phase(outputs[col]);
         auto dot   = label.find('.');
@@ -141,6 +162,9 @@ std::string render_timing_report(const Design& design, const std::string& pla, c
         if (!s.pad && !s.pair.empty() && signals.count(s.pair) && signals.at(s.pair).pad && !used.count(s.name))
             primary.erase(s.name);
     }
+}
+void TimingAnalysis::mark_outputs()
+{
     for (auto& item : signals) {
         auto& s  = item.second;
         s.output = s.pad && primary.count(s.name);
@@ -152,6 +176,9 @@ std::string render_timing_report(const Design& design, const std::string& pla, c
                 s.output = true;
         }
     }
+}
+void TimingAnalysis::apply_fitted_pairs(const Design& design, const FitterReportData* fitted)
+{
     // Physical input-register allocation can reject an otherwise valid
     // automatic pair (for example the fifth clock domain in a block).
     if (fitted && fitted->successful) {
@@ -169,8 +196,11 @@ std::string render_timing_report(const Design& design, const std::string& pla, c
                     }
         }
     }
-    std::map<std::string, std::string> feedback, partner;
-    std::vector<std::string> order;
+}
+// The report order of the signals, with the RN_ nodes of registered pads
+// that feed back.
+void TimingAnalysis::order_signals()
+{
     for (const auto& name : declaration_order) {
         auto& s = signals.at(name);
         if (!primary.count(name)) {
@@ -210,6 +240,9 @@ std::string render_timing_report(const Design& design, const std::string& pla, c
     for (const auto& name : primary)
         if (std::find(order.begin(), order.end(), name) == order.end())
             order.push_back(name);
+}
+void TimingAnalysis::collect_fanins()
+{
     for (auto& item : signals) {
         auto& s = item.second;
         for (unsigned leg = 0; leg < 2; ++leg)
@@ -220,7 +253,9 @@ std::string render_timing_report(const Design& design, const std::string& pla, c
         if (s.input_pair)
             record_delay_bounds(s, 0, 0);
     }
-    bool indeterminate = false;
+}
+void TimingAnalysis::walk_delays()
+{
     for (const auto& root : order) {
         unsigned visits = 0;
         std::set<std::string> stack{root};
@@ -266,6 +301,9 @@ std::string render_timing_report(const Design& design, const std::string& pla, c
         if (!indeterminate)
             walk(root, 1);
     }
+}
+std::string TimingAnalysis::write(const std::string& source_filename) const
+{
     auto filename    = source_filename.substr(source_filename.find_last_of("/\\") + 1);
     const auto title = "Design Name = " + filename;
     std::ostringstream out;
@@ -301,5 +339,19 @@ std::string render_timing_report(const Design& design, const std::string& pla, c
         result += c;
     }
     return result;
+}
+}  // namespace
+std::string render_timing_report(const Design& design, const std::string& pla, const FitterReportData* fitted,
+                                 const std::string& source_filename)
+{
+    TimingAnalysis analysis;
+    analysis.read_declarations(pla);
+    analysis.read_equations(pla);
+    analysis.mark_outputs();
+    analysis.apply_fitted_pairs(design, fitted);
+    analysis.order_signals();
+    analysis.collect_fanins();
+    analysis.walk_delays();
+    return analysis.write(source_filename);
 }
 }  // namespace machxl
