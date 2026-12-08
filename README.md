@@ -36,7 +36,8 @@ pull-up bit.
 Other Lattice parts have dies of their own. The fitter uses each die's own
 switch matrices and fuse map with the rules of an original device: the
 32/32 die like MACH355 (one macrocell per I/O cell, no input registers), the
-64/32 and 96/48 dies like MACH445, the 192/96 die like MACH465. The 32/32
+64/32 and 96/48 dies like MACH445, the 192/96, 384 and 512 dies like
+MACH465. On the 384 and 512 dies, blocks 16 and up are named AX, BX, ... The 32/32
 and 64/32 dies have two clock pins: block clocks 2 and 3 come from the same
 pins as clocks 0 and 1.
 
@@ -51,6 +52,9 @@ pins as clocks 0 and 1.
 | M4-96/48, M4A-96/48 | 100 TQFP | MACH496, MACH496A | 96/48 |
 | M4-192/96, M4A-192/96 | 144 TQFP | MACH4192, MACH4192A | 192/96 |
 | M4A3-192/96 | 144 caBGA | MACH4193A; MACH4193 without the pull-up bit | 192/96 |
+| M4A3-384/192 | 256 BGA | MACH4384A; MACH4384 without the pull-up bit | 384 |
+| M4A3-384/192 | 256 fpBGA | MACH4388A; MACH4388 without the pull-up bit | 384 |
+| M4A3-512/256 | 388 fpBGA | MACH4517A; MACH4517 without the pull-up bit | 512 |
 
 Pins of the array packages are numbered by ball index, as in the Lattice
 device data. On the 256-ball BGA, inputs 393 and 394 follow the data sheet
@@ -238,8 +242,8 @@ block, from the last to the first, a low-power bit and a slow-slew bit for
 each I/O cell, and on MACH 4A parts a final pull-up bit. The fitter sets
 these the way the Lattice fitter does by default:
 
-- A block is at low power when it has no macrocell in use, or when every
-  macrocell in use is in `LOW_POWER_LIST`.
+- A block is at low power when it has no macrocell and no I/O cell in use,
+  or when every macrocell in use is in `LOW_POWER_LIST`.
 - An I/O cell whose output can be enabled has a slow slew rate; other I/O
   cells keep the fast setting.
 - The pull-up bit is clear, which selects bus hold on the inputs.

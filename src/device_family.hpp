@@ -113,6 +113,11 @@ struct MachDevicePhysical
     bool legacy_electrical = false;
 };
 MachDevicePhysical empty_mach_device(const MachDeviceLayout& layout);
+// All select fuses of a mux with `slots` inputs, up to 64.
+inline std::uint64_t mux_select_mask(unsigned slots)
+{
+    return slots >= 64 ? ~std::uint64_t(0) : (std::uint64_t(1) << slots) - 1;
+}
 FuseImage encode_mach_device(const MachDeviceLayout& layout, const MachDevicePhysical& physical,
                              const std::string& design = {});
 MachDevicePhysical decode_mach_device(const FuseImage& image);
