@@ -19,8 +19,8 @@ namespace machxl {
 // placer. `fitting.used_placement` receives the placement with these
 // choices. A T register becomes a D register whose XOR term reads its own
 // output. The select codes, literal fuses and word fields come from the
-// tables of the device. Resources that no logic uses are filled the way
-// DesignDirect's fitter fills them.
+// tables of the device. Resources that no logic uses are filled by fixed
+// rules.
 //
 // Throws LogicError when the design cannot be placed or routed, when the
 // placement states a group of records in part or states records that
