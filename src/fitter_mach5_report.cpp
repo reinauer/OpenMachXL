@@ -36,17 +36,28 @@ std::string heading(const std::string& title)
     return title + "\n" + std::string(title.size(), '~') + "\n";
 }
 
+// How far the fit of a report got.
+enum class Known : std::uint8_t
+{
+    Design,  // the design alone: no signal has a place
+    Places,  // every signal has its place; the fit has no routes
+    Fit
+};
+
 class Report
 {
    public:
-    explicit Report(const Mach5ReportData& data) : data_(data), layout_(*data.layout)
+    explicit Report(const Mach5ReportData& data, Known known = Known::Fit)
+        : data_(data), layout_(*data.layout), known_(known)
     {
         for (std::size_t n = 0; n < data_.signals.size(); ++n) {
             const auto& signal = data_.signals[n];
+            // Without places a pin is what the design declares as one.
+            const bool pin = known_ == Known::Design ? !signal.node : signal.pin != 0;
             if (signal.kind == Kind::Input) {
-                if (signal.pin)
+                if (pin)
                     inputs_.push_back(int(n));
-            } else if (!signal.pin) {
+            } else if (!pin) {
                 buried_.push_back(int(n));
             } else if (signal.output_enable && signal.pad_read) {
                 bidirs_.push_back(int(n));
@@ -86,10 +97,46 @@ class Report
         reading_.assign(data_.signals.size(), std::vector<bool>(layout_.blocks(), false));
         for (unsigned b = 0; b < layout_.blocks(); ++b)
             for (unsigned i = 0; i < array_inputs; ++i)
-                if (const int signal = data_.array_inputs[std::size_t(b) * array_inputs + i]; signal >= 0) {
+                if (const int signal = data_.array_inputs[std::size_t(b) * array_inputs + i];
+                    signal >= 0 && known_ == Known::Fit) {
                     ++fan_in_[b];
                     reading_[std::size_t(signal)][b] = true;
                 }
+        // Without routes a block reads what its logic reads.
+        if (known_ == Known::Places)
+            for (std::size_t n = 0; n < data_.signals.size(); ++n)
+                if (data_.signals[n].kind != Kind::Input && data_.signals[n].cell >= 0)
+                    for (const int source : data_.signals[n].reads)
+                        reading_[std::size_t(source)][unsigned(data_.signals[n].cell) / cells] = true;
+    }
+
+    // The report of a fit that was refused with `refusal`: the design, and
+    // with places the pinout, the signal lists and the blocks `blocks`.
+    std::string refused(const std::string& refusal, std::vector<unsigned> blocks)
+    {
+        summary(&refusal);
+        design();
+        if (known_ != Known::Places)
+            return out_;
+        line("<Note> The fit was refused after every signal had its place. The pinout");
+        line("       and the signal lists give those places; a block reads in them");
+        line("       what its logic reads.");
+        line();
+        line();
+        pinout();
+        signal_list("Input_Signal_List", "Input", inputs_, false);
+        signal_list("Output_Signal_List", "Output", outputs_, true);
+        signal_list("Bidir_Signal_List", "Bidir", bidirs_, true);
+        signal_list("Buried_Signal_List", "Node", buried_, true);
+        // The blocks that the refusal names.
+        if (blocks.empty())
+            for (unsigned b = 0; b < layout_.blocks(); ++b)
+                if (refusal.find("block " + block_name(b)) != std::string::npos)
+                    blocks.push_back(b);
+        for (const unsigned b : blocks)
+            if (b < layout_.blocks())
+                refused_block(b);
+        return out_;
     }
 
     std::string text()
@@ -114,7 +161,54 @@ class Report
     // The end of a page of the report.
     void page() { line("\f"); }
 
-    void summary()
+    // The functions of a block and the signals that its logic reads.
+    void refused_block(unsigned b)
+    {
+        static const char* const types[] = {"I/O", "COM", "DFF", "TFF", "LAT"};
+        out_ += heading("BLOCK_" + block_name(b) + "_AS_REFUSED");
+        unsigned functions = 0, terms = 0, read = 0;
+        std::vector<std::string> rows;
+        std::vector<std::string> sources;
+        for (std::size_t n = 0; n < data_.signals.size(); ++n) {
+            const auto& signal = data_.signals[n];
+            if (signal.kind != Kind::Input && signal.cell >= 0 && unsigned(signal.cell) / cells == b) {
+                ++functions;
+                terms += signal.terms;
+                rows.push_back(right(unsigned(signal.cell) % cells, 5) + right(signal.terms, 5) + "  " +
+                               types[int(signal.kind)] + "   " + signal.name);
+            }
+            if (reading_[n][b]) {
+                ++read;
+                // The names in lines of at most 75 columns.
+                if (sources.empty() || sources.back().size() + signal.name.size() >= 75)
+                    sources.emplace_back();
+                sources.back() += " " + signal.name;
+            }
+        }
+        const auto count = [&](const std::string& what, unsigned long value, unsigned long of) {
+            line(what + right(value, 39 - what.size()) + " of " + std::to_string(of));
+        };
+        count("  Macrocells with Logic :", functions, cells);
+        count("  Signals to Read :", read, array_inputs);
+        line("  Product Terms :" + right(terms, 39 - 17));
+        line();
+        line("  Mc#  PTs  Type  Signal");
+        line(std::string(75, '-'));
+        std::sort(rows.begin(), rows.end());
+        for (const auto& row : rows)
+            line(row);
+        line(std::string(75, '-'));
+        line();
+        line("Signals that the logic of the block reads:");
+        for (const auto& row : sources)
+            line(row);
+        page();
+        line();
+        line();
+    }
+
+    // The head of the report; `refusal` is why the fit was refused.
+    void summary(const std::string* refusal = nullptr)
     {
         out_ += program_banner("MACHFITR", "\n") + "\n\n\n";
         out_ += heading("Project_Summary");
@@ -137,7 +231,13 @@ class Report
         line("Partnumber :            " + data_.part_number);
         line();
         line();
-        line("// Project '" + data_.name + "' was Fitted Successfully! //");
+        if (refusal) {
+            line("// Project '" + data_.name + "' was NOT Fitted! //");
+            line();
+            line(*refusal);
+        } else {
+            line("// Project '" + data_.name + "' was Fitted Successfully! //");
+        }
         line();
         line();
     }
@@ -409,9 +509,12 @@ class Report
                 // The clusters that the terms amount to, four terms a cluster.
                 const auto clusters = std::max(1u, (signal.terms + cluster_size - 1) / cluster_size);
                 row += right(signal.terms, 3) + right(clusters, 4) + "  " + types[int(signal.kind)];
-                power = powers[int(data_.power[unsigned(signal.cell) / cells])];
-                if (signal.pin)
-                    slew = signal.slow ? "Slow" : "Fast";
+                // Power and slew rate are set when a fit is finished.
+                if (known_ == Known::Fit) {
+                    power = powers[int(data_.power[unsigned(signal.cell) / cells])];
+                    if (signal.pin)
+                        slew = signal.slow ? "Slow" : "Fast";
+                }
             } else {
                 row += "  ." + right(signal.clock_pin >= 0 ? "Ck/I" : "I/O", 5);
             }
@@ -493,6 +596,7 @@ class Report
 
     const Mach5ReportData& data_;
     const Mach5DeviceLayout& layout_;
+    const Known known_;
     std::vector<int> inputs_, outputs_, bidirs_, buried_;
     std::vector<int> logic_;                  // the signals with logic as the fan-out list orders them
     std::vector<std::vector<int>> readers_;   // by signal: the signals with logic that read it
@@ -509,8 +613,11 @@ std::string render_mach5_report(const Mach5ReportData& data)
 }
 
 std::string render_mach5_failure_report(const std::string& name, const std::string& timestamp,
-                                        const std::string& part_number, const std::string& refusal)
+                                        const std::string& part_number, const std::string& refusal,
+                                        const Mach5ReportData* known, bool placed, const std::vector<unsigned>& blocks)
 {
+    if (known && known->part && known->layout)
+        return Report(*known, placed ? Known::Places : Known::Design).refused(refusal, blocks);
     std::string out = program_banner("MACHFITR", "\n") + "\n\n\n" + heading("Project_Summary") + "\n";
     out += "Project Name :          " + name + "\n";
     if (!timestamp.empty())

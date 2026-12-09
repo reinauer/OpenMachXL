@@ -530,9 +530,21 @@ where a macrocell whose logic needs no cluster counts with its own. `TFF`
 is a register fed by the XOR of its sum with its own output. The three
 columns `Pre`, `Res` and `OE` of the lists stay empty. The report has no
 section with times and none with equations. Apart from the date in its
-summary the report follows from the fit alone. A fit that is refused leaves
-a report with the refusal. Parts of the other families have no report when
-the input is a PLA.
+summary the report follows from the fit alone. Parts of the other families
+have no report when the input is a PLA.
+
+A fit that is refused leaves a report with the refusal and with what the fit
+got to. When no placement holds the design that is the `Design_Summary`.
+When the fit is refused after every signal has its place, by the clusters,
+control terms or clock lines of a block or by the router, the report has the
+`Design_Summary`, the `Pinout_Listing` and the four signal lists with those
+places, and a section `BLOCK_xx_AS_REFUSED` for every block that the refusal
+names: its functions with their product terms, and the signals that its
+logic reads, of which a block takes 32. In these lists a block reads what
+its logic reads, and a pin with an output enable counts as bidirectional
+when logic reads it, since the fit has no routes. A refusal that comes
+before the design is read, such as an unknown part, leaves the refusal
+alone.
 
 The placement report of a MACH 5 fit has the tables of the other families
 where the part has the same things, and tables of its own for its

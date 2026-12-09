@@ -43,6 +43,7 @@ struct Mach5ReportSignal
     int clock_pin      = -1;      // which clock pin that is
     int pad            = -1;      // 16 * block + pad of an I/O pin
     int cell           = -1;      // 16 * block + macrocell of the logic
+    bool node          = false;   // the design declares it as a buried node
     bool assigned      = false;   // the design states the pin
     bool output_enable = false;   // a product term enables the pin
     bool pad_read      = false;   // logic reads the signal back from the pin
@@ -126,7 +127,15 @@ std::string render_mach5_timing_report(const Mach5ReportData& data);
 // array input of the block has the signal.
 unsigned mach5_route_levels(const Mach5ReportData& data, int signal, unsigned block);
 
-// The report of a fit that was refused: the part and the refusal.
+// The report of a fit that was refused: the part and the refusal. With
+// `known`, which is the design as far as the fit got, the report has the
+// design summary too. With `placed` every signal of `known` has its place:
+// the report then has the pinout and the signal lists as placed, and for
+// every block of `blocks`, or else for every block that the refusal names,
+// its functions and the signals that it has to read. The routes of `known`
+// are not used.
 std::string render_mach5_failure_report(const std::string& name, const std::string& timestamp,
-                                        const std::string& part_number, const std::string& refusal);
+                                        const std::string& part_number, const std::string& refusal,
+                                        const Mach5ReportData* known = nullptr, bool placed = false,
+                                        const std::vector<unsigned>& blocks = {});
 }  // namespace machxl
