@@ -1,0 +1,23 @@
+TITLE    The pins of a board, nodes left to the fitter
+CHIP board M5-320/120-10HC
+
+PIN 19  CLK
+PIN 2   A
+PIN 3   B
+PIN 4   C
+PIN 5   D
+PIN 158 Y
+PIN 157 Q REGISTERED
+NODE ?  N0
+NODE ?  N1 REGISTERED
+NODE ?  N2
+
+EQUATIONS
+N0 = A * B + C * D
+N1 = N0 :+: N1
+N1.CLKF = CLK
+N2 = /A * N1 + B * /C
+Q = N0 * N2 + /N1
+Q.CLKF = A * D
+Y = N1 * N2 + /N0
+Y.TRST = /D

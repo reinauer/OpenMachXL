@@ -1,0 +1,35 @@
+TITLE    Pins and nodes left to the fitter
+CHIP float M5LV-256/68-10YC
+
+PIN ?  CLK
+PIN ?  A
+PIN ?  B
+PIN ?  /RES
+PIN ?  Y COMBINATORIAL
+PIN ?  BUSY REGISTERED
+PIN ?  /T0 REGISTERED
+PIN ?  L LATCHED
+NODE ? N
+NODE ? R REGISTERED
+
+EQUATIONS
+N = A * /B + /A * B
+R = N * /R
+R.CLKF = CLK
+R.RSTF = RES
+T0.T = R * A
+T0.CLKF = /CLK
+T0.RSTF = RES
+L = B * R
+L.CLKF = A
+Y = N * T0 + R
+Y.TRST = BUSY
+
+; A state machine: the fitter also places the state bits.
+STATE
+MOORE_MACHINE
+CLKF = CLK
+IDLE := A -> WORK +-> IDLE
+IDLE.OUTF = /BUSY
+WORK := B -> IDLE +-> WORK
+WORK.OUTF = BUSY

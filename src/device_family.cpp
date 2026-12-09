@@ -1,4 +1,7 @@
 #include "device_family.hpp"
+
+#include "device_mach5.hpp"
+
 #include <algorithm>
 #include <stdexcept>
 
@@ -184,6 +187,12 @@ std::string mach_die(const std::string& device)
         if (layout.device == device)
             return layout.die;
     return device;
+}
+char mach_family(const std::string& device)
+{
+    if (mach5_select(device).part)
+        return '5';
+    return device.size() > 4 ? device[4] : '\0';
 }
 std::string mach_package(const std::string& device)
 {

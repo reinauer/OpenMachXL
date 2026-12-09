@@ -1,4 +1,5 @@
 #include "synthesis.hpp"
+#include "device_family.hpp"
 #include "logic.hpp"
 
 #include <algorithm>
@@ -53,6 +54,11 @@ SynthesisOptions synthesis_options(const CompilerSettings& settings, const std::
         throw LogicError("Polarity selection policy is not implemented: " + settings.get("M_POLAR"));
     if (result.polarity != PolaritySelection::AsSpecified)
         result.optimizer.forced_polarity = result.polarity == PolaritySelection::Low ? 1 : 0;
+    // A MACH 5 macrocell has a D register and a latch: the best type is D.
+    if (mach_family(device) == '5') {
+        result.optimizer.best_registers = false;
+        result.optimizer.best_jk_rs     = false;
+    }
     result.optimizer.gate_split          = settings.yes_no("GATE_SPLIT");
     result.optimizer.product_term_clocks = settings.yes_no("PTERM_CLK");
     if (result.optimizer.gate_split && !device.empty()) {
@@ -62,10 +68,11 @@ SynthesisOptions synthesis_options(const CompilerSettings& settings, const std::
                 throw LogicError(std::string("Invalid gate splitting setting: ") + key);
             return unsigned(value);
         };
-        if (device.compare(0, 5, "MACH1") == 0) {
+        const char family = mach_family(device);
+        if (family == '1') {
             result.optimizer.gate_threshold_mach1 = positive("THRESHOLD_12");
             result.optimizer.gate_bucket_mach1    = positive("BUCKET_SIZE0");
-        } else if (device.compare(0, 5, "MACH2") == 0) {
+        } else if (family == '2' || family == '5') {
             result.optimizer.gate_threshold_mach2 = positive(device == "MACH215" ? "THRESHOLD_12" : "THRESHOLD_2X");
             result.optimizer.gate_bucket_mach2    = positive(device == "MACH215" ? "BUCKET_SIZE0" : "BUCKET_SIZE1");
         } else {
@@ -112,7 +119,7 @@ Design transform_synthesis(Design design, const SynthesisOptions& options)
             auto feedback = make_identifier(equation.signal);
             if (equation.inverted)
                 feedback = make_not(feedback);
-            const bool hardware = design.device[4] == '3' || design.device[4] == '4';
+            const bool hardware = mach_family(design.device) == '3' || mach_family(design.device) == '4';
             auto convert        = [&](const ExprPtr& expression) {
                 return hardware ? make_binary(ExprKind::Xor, feedback, expression)
                                 : make_binary(ExprKind::Xor, expression, feedback);
@@ -121,11 +128,17 @@ Design transform_synthesis(Design design, const SynthesisOptions& options)
             if (equation.opposite_expression)
                 equation.opposite_expression = convert(equation.opposite_expression);
             equation.function             = to_d ? "REG" : "T";
+            // A MACH 5 register holds the level of its pin, so its T
+            // function has no polarity.
+            if (to_t && mach_family(design.device) == '5')
+                equation.inverted = false;
             equation.converted_excitation = true;
         }
         // Legacy devices minimize the requested cover directly. MACH3/4
         // search both phases, then express the requested phase using XOR.
-        if (design.device.compare(0, 5, "MACH1") == 0 || design.device.compare(0, 5, "MACH2") == 0) {
+        // MACH 5 has a polarity fuse and no XOR search either.
+        const char family = mach_family(design.device);
+        if (family == '1' || family == '2' || family == '5') {
             if (equation.function != "REG" && equation.function != "COM" && equation.function != "G")
                 continue;
             // Best builds both excitation candidates from the source phase.
