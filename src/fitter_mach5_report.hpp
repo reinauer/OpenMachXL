@@ -19,8 +19,8 @@ namespace machxl {
 //   signal back from the pin.
 // - The clusters of a signal in the lists are what its product terms
 //   amount to at four terms a cluster, one at least. The summaries count
-//   the clusters in use; a macrocell whose logic needs no cluster counts
-//   with its own.
+//   the clusters in use; a macrocell whose logic needs no cluster, or
+//   whose logic has an XOR term, counts with its own.
 // - The fan-in of a segment counts, for every signal that an array of the
 //   segment reads and that a block-interconnect line of the segment
 //   carries, the lines with it that array inputs read, one at least.

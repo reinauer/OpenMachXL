@@ -76,7 +76,8 @@ class Report
             for (const int source : data_.signals[std::size_t(user)].reads)
                 readers_[std::size_t(source)].push_back(user);
         // A cluster counts as used when it serves a signal, and the cluster
-        // of a macrocell does when the logic of that macrocell needs none.
+        // of a macrocell does when the logic of that macrocell needs none
+        // or has an XOR term.
         std::vector<bool> served(data_.signals.size(), false);
         for (const int owner : data_.clusters)
             if (owner >= 0)
@@ -88,7 +89,8 @@ class Report
                 used[c] = data_.clusters[std::size_t(b) * cells + c] >= 0;
             for (std::size_t n = 0; n < data_.signals.size(); ++n) {
                 const auto& signal = data_.signals[n];
-                if (signal.kind != Kind::Input && !served[n] && unsigned(signal.cell) / cells == b)
+                if (signal.kind != Kind::Input && (!served[n] || signal.xor_terms) &&
+                    unsigned(signal.cell) / cells == b)
                     used[unsigned(signal.cell) % cells] = true;
             }
             clusters_[b] = unsigned(std::count(used.begin(), used.end(), true));
