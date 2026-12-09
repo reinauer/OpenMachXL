@@ -404,6 +404,7 @@ class PlacedFit
             if (record.kind == "PIN" || record.kind == "NODE")
                 apply(record);
         place_locations();
+        check_clock_enables(records);
         std::vector<bool> needed(signals_.size(), false);
         for (std::size_t n = 0; n < signals_.size(); ++n)
             needed[n] = signals_[n].data.present();
@@ -416,6 +417,47 @@ class PlacedFit
             if (needed[n] && !signals_[n].pin && !signals_[n].node)
                 return true;
         return false;
+    }
+
+    // A clock enable is a term of a block's clock generator that gates a
+    // clock pin on its way to a clock line. A clock line that is a product
+    // term is that term and nothing else, so a register with a clock enable
+    // needs a clock pin as its clock: one signal that is an input and that
+    // no place keeps off the clock pins.
+    void check_clock_enables(const std::vector<Record>& records) const
+    {
+        const std::string reason = ": a register on a product-term clock has no clock enable; ";
+        for (const auto& signal : signals_) {
+            if (signal.storage != Storage::Register || !signal.enable.present())
+                continue;
+            const auto& rows     = terms(signal.clock);
+            std::size_t literals = 0, column = 0;
+            if (rows.size() == 1)
+                for (std::size_t i = 0; i < rows.front().size(); ++i)
+                    if (rows.front()[i] != '-') {
+                        ++literals;
+                        column = i;
+                    }
+            if (signal.clock.inverted || literals != 1)
+                throw LogicError(signal.name + reason + "its clock is not one signal without a complement mark");
+            const auto& clock = signals_[std::size_t(index_.at(pla_.inputs[column]))];
+            if (clock.data.present())
+                throw LogicError(signal.name + reason + "its clock " + clock.name + " is not an input");
+            if (clock.pin && clock.clock_pin < 0)
+                throw LogicError(signal.name + reason + "its clock " + clock.name + " is on pin " +
+                                 layout_.pin_name(clock.pin) + ", which is not a clock pin");
+        }
+        for (const auto& record : records) {
+            if (record.kind != "CONTROL" || record.fields.size() < 3)
+                continue;
+            const auto dot = record.fields[2].rfind('.');
+            if (dot == std::string::npos || upper(record.fields[2].substr(dot + 1)) != "C")
+                continue;
+            const auto found = index_.find(record.fields[2].substr(0, dot));
+            if (found != index_.end() && signals_[std::size_t(found->second)].enable.present())
+                record.fail(signals_[std::size_t(found->second)].name + reason +
+                            "the record makes its clock a product term");
+        }
     }
 
     // The design as the placer takes it, after state_places(): every
@@ -1795,7 +1837,7 @@ class PlacedFit
         if (signal.clock_term >= 0) {
             // The product term CK0 or CK3; only CK0 can be complemented.
             if (signal.enable.present())
-                throw LogicError(signal.name + ": a product-term clock has no clock enable");
+                throw LogicError(signal.name + ": a register on a product-term clock has no clock enable");
             if (signal.clock.inverted && signal.clock_term != 0)
                 throw LogicError(signal.clock.label + ": CK3 cannot be complemented");
             use.rising  = !signal.clock.inverted;
