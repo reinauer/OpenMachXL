@@ -1,12 +1,14 @@
 #include "fitter_mach5.hpp"
 
 #include "device_mach5.hpp"
+#include "fitter_mach5_alloc.hpp"
 #include "fitter_mach5_route.hpp"
 #include "logic.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <set>
@@ -59,14 +61,14 @@ struct Record
     unsigned line = 0;
     std::string kind;
     std::vector<std::string> fields;
-    bool routed = false;  // a route that the fitter chose
+    std::string chosen;  // the text of a record that the fitter chose itself
 
     // Line 0 is a location that the PLA gives a signal.
     [[noreturn]] void fail(const std::string& message) const
     {
-        throw LogicError((routed ? std::string("route chosen by the fitter")
-                          : line ? "placement line " + std::to_string(line)
-                                 : std::string("PLA location")) +
+        throw LogicError((!chosen.empty() ? "record chosen by the fitter (" + chosen + ")"
+                          : line          ? "placement line " + std::to_string(line)
+                                          : std::string("PLA location")) +
                          ": " + message);
     }
     // A field that is a number below `limit`.
@@ -221,31 +223,42 @@ class PlacedFit
 
     Mach5Physical run(std::vector<Record> records)
     {
-        // Places first, then the routes, which name signals by their place,
-        // then the logic, which reads its inputs through the routes.
-        static const std::vector<std::vector<std::string>> passes{{"PIN", "NODE"},
-                                                                  {},  // the macrocells of the outputs
-                                                                  {"FEED", "DRIVE", "LISTEN"},
-                                                                  {"INPUT"},
-                                                                  {"CLUSTER", "PINCLOCK"},
-                                                                  {"TERM", "CLOCK", "CONTROL", "POWER", "SLEW"}};
+        const auto apply_kinds = [&](const std::vector<Record>& list, std::initializer_list<const char*> kinds) {
+            for (const auto& record : list)
+                if (std::find(kinds.begin(), kinds.end(), record.kind) != kinds.end())
+                    apply(record);
+        };
+        // The routes name signals by their place, and an array input is
+        // checked against the lines that the routes lay.
+        const auto lay_routes = [&](const std::vector<Record>& list) {
+            apply_kinds(list, {"FEED", "DRIVE", "LISTEN"});
+            check_routes();
+            apply_kinds(list, {"INPUT"});
+        };
         // A placement that states no route leaves the routes to the fitter.
         const bool routes = std::any_of(records.begin(), records.end(), [](const Record& record) {
             return record.kind == "FEED" || record.kind == "DRIVE" || record.kind == "LISTEN" || record.kind == "INPUT";
         });
-        for (std::size_t pass = 0; pass < passes.size(); ++pass) {
-            if (pass == 1)
-                place_logic();
-            if (pass == 2 && !routes) {
-                const auto chosen = route(records);
-                records.insert(records.end(), chosen.begin(), chosen.end());
-            }
-            if (pass == 3)
-                check_routes();
-            for (const auto& record : records)
-                if (std::find(passes[pass].begin(), passes[pass].end(), record.kind) != passes[pass].end())
-                    apply(record);
-        }
+        // Places first.
+        apply_kinds(records, {"PIN", "NODE"});
+        place_logic();
+        if (routes)
+            lay_routes(records);
+        // The clusters, the control terms and the clock lines: what the
+        // placement states, then what it leaves to the fitter, which
+        // chooses from the places and from the stated records.
+        apply_kinds(records, {"CLUSTER", "PINCLOCK"});
+        apply_kinds(records, {"CLOCK", "CONTROL", "POWER", "SLEW"});
+        const auto chosen = allocate(records, routes);
+        apply_kinds(chosen, {"CLUSTER", "PINCLOCK"});
+        apply_kinds(chosen, {"CLOCK", "CONTROL"});
+        records.insert(records.end(), chosen.begin(), chosen.end());
+        // The routes come after that: the router has to know which
+        // registers take their clock from a product term.
+        if (!routes)
+            lay_routes(route(records));
+        // The product terms last: they read their inputs through the routes.
+        apply_kinds(records, {"TERM"});
         // The logic of every macrocell, then what DesignDirect's fitter
         // writes into the resources that no logic uses.
         build_logic();
@@ -257,9 +270,10 @@ class PlacedFit
         return physical_;
     }
 
-    // The records of the routes that the fitter chose, as a placement
-    // states them; empty when the placement stated the routes.
-    const std::string& routes() const { return routes_; }
+    // The records that the fitter chose itself, as a placement states
+    // them, each group under a comment line; empty when the placement left
+    // nothing open.
+    const std::string& chosen() const { return chosen_; }
 
     void notes(FuseImage& image) const
     {
@@ -809,6 +823,266 @@ class PlacedFit
             record.fail("block " + block_name(b) + " reads " + source.name + " through another array input already");
     }
 
+    // ---- records that the placement leaves open ---------------------------
+    // A record that the fitter chose itself, as a placement states it.
+    static Record own_record(const std::string& kind, std::vector<std::string> fields)
+    {
+        Record record;
+        record.kind   = upper(kind);
+        record.chosen = kind;
+        for (const auto& field : fields)
+            record.chosen += " " + field;
+        record.fields = std::move(fields);
+        return record;
+    }
+
+    // A placement can leave three groups of records to the fitter: Cluster
+    // and Term, Control, PinClock and Clock. A group without any record is
+    // chosen here, block by block, from the macrocells that the placement
+    // gives the signals and from the records of the other groups, which
+    // are in place by now. The choices come back as records and pass the
+    // same checks as records of a placement file. `routes` tells that the
+    // placement states the routes.
+    std::vector<Record> allocate(const std::vector<Record>& records, bool routes)
+    {
+        const auto given = [&](const char* kind) {
+            return std::any_of(records.begin(), records.end(),
+                               [&](const Record& record) { return record.kind == kind; });
+        };
+        const bool rows     = !given("CLUSTER") && !given("TERM");
+        const bool controls = !given("CONTROL");
+        const bool clocks   = !given("PINCLOCK") && !given("CLOCK");
+        std::vector<Record> chosen;
+        const auto choose = [&](const char* kind, std::vector<std::string> fields) {
+            chosen.push_back(own_record(kind, std::move(fields)));
+        };
+        for (unsigned b = 0; b < layout_.blocks(); ++b) {
+            std::vector<const Signal*> logic;  // in the order of the macrocells
+            for (unsigned cell = 0; cell < cells; ++cell) {
+                const int owner = cell_owner_[std::size_t(b) * cells + cell];
+                if (owner >= 0 && signals_[std::size_t(owner)].data.present())
+                    logic.push_back(&signals_[std::size_t(owner)]);
+            }
+            const auto name = block_name(b);
+            if (rows && !logic.empty())
+                allocate_rows(b, logic, choose);
+            if ((!controls && !clocks) || logic.empty())
+                continue;
+            // A number for each different function: its rows and polarity.
+            std::map<std::string, int> numbers;
+            const auto identity = [&](const Function& function) {
+                std::string key = function.inverted ? "-" : "+";
+                for (const auto& row : terms(function))
+                    key += row + "|";
+                return numbers.emplace(key, int(numbers.size())).first->second;
+            };
+            if (controls) {
+                // The output enables take OE0 and OE1 in the order of the
+                // macrocells.
+                std::vector<int> enables;
+                for (const auto* user : logic) {
+                    if (!user->output_enable.present())
+                        continue;
+                    const int number = identity(user->output_enable);
+                    auto found       = std::find(enables.begin(), enables.end(), number);
+                    if (found == enables.end()) {
+                        if (enables.size() == 2)
+                            throw LogicError("block " + name + " has too few output enables: " +
+                                             user->output_enable.label + " is the third different one");
+                        found = enables.insert(enables.end(), number);
+                    }
+                    choose("Control", {name, "OE" + std::to_string(found - enables.begin()), user->name + ".OE"});
+                }
+                // Sets, resets and the latch enable take RI0 to RI2.
+                std::vector<Mach5SetResetTerm> wanted;
+                std::vector<int> wanted_number;
+                std::vector<std::pair<const Signal*, std::size_t>> users;
+                bool idle = false;
+                for (const auto* user : logic) {
+                    const Function* function = nullptr;
+                    if (user->storage == Storage::Latch && user->clock.present())
+                        function = &user->clock;
+                    else if (user->storage == Storage::Register)
+                        function = set_reset(*user);
+                    if (!function) {
+                        idle = idle || user->storage == Storage::Register;
+                        continue;
+                    }
+                    const int number = identity(*function);
+                    auto found       = std::find(wanted_number.begin(), wanted_number.end(), number);
+                    if (found == wanted_number.end()) {
+                        found = wanted_number.insert(wanted_number.end(), number);
+                        wanted.emplace_back();
+                    }
+                    auto& term        = wanted[std::size_t(found - wanted_number.begin())];
+                    term.latch_enable = term.latch_enable || user->storage == Storage::Latch;
+                    term.complemented = function->inverted;
+                    users.emplace_back(user, std::size_t(found - wanted_number.begin()));
+                }
+                const auto lines = mach5_allocate_set_reset(wanted, idle);
+                if (!lines)
+                    throw LogicError("block " + name + " has too few set/reset terms: RI0 to RI2 cannot hold the " +
+                                     std::to_string(wanted.size() + (idle ? 1 : 0)) +
+                                     " different sets, resets and latch enables of its macrocells");
+                for (const auto& [user, n] : users)
+                    choose("Control", {name, "RI" + std::to_string((*lines)[n]),
+                                       user->name + (user->storage == Storage::Latch ? ".C"
+                                                     : user->preset.present()        ? ".PR"
+                                                                                     : ".RE")});
+            }
+            // The clock lines. A register is on a clock pin if the placement
+            // says so; where it says nothing, if its clock is the signal of
+            // a clock pin or the complement of one.
+            std::vector<Mach5ClockClass> classes;
+            std::vector<int> class_signal;
+            std::vector<std::string> class_keys;
+            std::vector<Mach5ClockUser> order;
+            std::vector<std::pair<const Signal*, std::size_t>> registers;
+            bool latches = false;
+            for (const auto* user : logic) {
+                if (user->storage == Storage::Latch) {
+                    order.emplace_back();
+                    latches = true;
+                    continue;
+                }
+                if (user->storage != Storage::Register || !user->clock.present())
+                    continue;
+                int source  = -1;
+                bool rising = true;
+                if (const auto& clock = terms(user->clock); !user->clock.inverted && clock.size() == 1) {
+                    std::size_t literals = 0, column = 0;
+                    for (std::size_t i = 0; i < clock.front().size(); ++i)
+                        if (clock.front()[i] != '-') {
+                            ++literals;
+                            column = i;
+                        }
+                    const auto found = literals == 1 ? index_.find(pla_.inputs[column]) : index_.end();
+                    if (found != index_.end() && signals_[std::size_t(found->second)].clock_pin >= 0) {
+                        source = found->second;
+                        rising = clock.front()[column] == '1';
+                    }
+                }
+                Mach5ClockClass taken;
+                // A clock that the stated routes do not bring to the block
+                // is no product term either.
+                if (!clocks && user->clock_line < 0 && source >= 0 && routes && !signal_input_.count({b, source}))
+                    continue;  // the checks of the records name what is missing
+                if (!clocks)
+                    taken.pin = user->clock_line >= 0;
+                else if (!controls && user->clock_term < 0 && source < 0)
+                    continue;  // the checks of the records name what is missing
+                else
+                    taken.pin = user->clock_term < 0 && source >= 0;
+                std::string key;
+                if (taken.pin) {
+                    taken.rising    = rising;
+                    taken.clock_pin = source < 0 ? -1 : signals_[std::size_t(source)].clock_pin;
+                    taken.enable    = user->enable.present() ? identity(user->enable) : -1;
+                    if (!clocks)
+                        taken.fixed = user->clock_line;
+                    else if (user->enable_term >= 0)
+                        taken.fixed = user->enable_term == 0 ? 0 : user->enable_term < 3 ? 1 : rising ? 2 : 3;
+                    key = "pin " + std::to_string(taken.clock_pin) + (rising ? " rising " : " falling ") +
+                          std::to_string(taken.enable);
+                } else {
+                    taken.rising = !user->clock.inverted;
+                    taken.fixed  = user->clock_term;
+                    key          = "term " + std::to_string(identity(user->clock));
+                }
+                key += " " + std::to_string(taken.fixed);
+                auto found = std::find(class_keys.begin(), class_keys.end(), key);
+                if (found == class_keys.end()) {
+                    found = class_keys.insert(class_keys.end(), key);
+                    classes.push_back(taken);
+                    class_signal.push_back(source);
+                }
+                const auto n = std::size_t(found - class_keys.begin());
+                order.push_back({int(n)});
+                registers.emplace_back(user, n);
+            }
+            const bool rest  = latches && layout_.segments < 5;
+            const auto lines = mach5_allocate_clock_lines(classes, order, rest);
+            if (!lines)
+                throw LogicError("block " + name + " has too few clock lines: its registers have " +
+                                 std::to_string(classes.size()) + " different clocks" +
+                                 (rest ? ", and its latches need a line to rest on" : ""));
+            std::array<bool, 3> selected{};
+            for (const auto& [user, n] : registers) {
+                const auto& taken   = classes[n];
+                const unsigned line = (*lines)[n];
+                if (!taken.pin) {
+                    if (controls)
+                        choose("Control", {name, "CK" + std::to_string(line), user->name + ".C"});
+                    continue;
+                }
+                if (clocks) {
+                    const unsigned selector = std::min(line, 2u);
+                    if (!selected[selector])
+                        choose("PinClock",
+                               {name, std::to_string(selector), signals_[std::size_t(class_signal[n])].name});
+                    selected[selector] = true;
+                    choose("Clock", {name, std::to_string(line), user->name});
+                }
+                if (controls && user->enable.present())
+                    choose("Control", {name,
+                                       "CK" + std::to_string(line == 0   ? 0
+                                                             : line == 1 ? (taken.rising ? 1 : 2)
+                                                                         : 3),
+                                       user->name + ".CE"});
+            }
+        }
+        // The chosen records of each group, for the complete placement.
+        const auto note = [&](const char* title, std::initializer_list<const char*> kinds) {
+            bool titled = false;
+            for (const auto& record : chosen) {
+                if (std::find(kinds.begin(), kinds.end(), record.kind) == kinds.end())
+                    continue;
+                if (!titled)
+                    chosen_ += std::string("; ") + title + " chosen by the fitter\n";
+                titled = true;
+                chosen_ += record.chosen + "\n";
+            }
+        };
+        note("Clusters", {"CLUSTER", "TERM"});
+        note("Control terms", {"CONTROL"});
+        note("Clock lines", {"PINCLOCK", "CLOCK"});
+        return chosen;
+    }
+
+    // The clusters of the product terms of a block and their rows: the
+    // terms of a macrocell in the order of the PLA into its clusters in
+    // ascending order. Term 0 of a cluster whose own macrocell has an XOR
+    // term is that term.
+    template <typename Choose>
+    void allocate_rows(unsigned b, const std::vector<const Signal*>& logic, const Choose& choose)
+    {
+        const auto name = block_name(b);
+        Mach5ClusterDemand demand;
+        for (const auto* user : logic) {
+            demand.terms[unsigned(user->cell) % cells]     = unsigned(terms(user->data).size());
+            demand.exclusive[unsigned(user->cell) % cells] = user->exclusive.present();
+        }
+        unsigned short_cell = 0;
+        const auto choice   = mach5_allocate_clusters(demand, short_cell);
+        if (!choice) {
+            const auto& user = signals_[std::size_t(cell_owner_[std::size_t(b) * cells + short_cell])];
+            throw LogicError("block " + name + " has too few clusters within reach of its macrocells: " + user.name +
+                             " alone has " + std::to_string(terms(user.data).size()) + " product terms");
+        }
+        for (const auto* user : logic) {
+            std::size_t number = 0;
+            for (unsigned c = 0; c < cells; ++c) {
+                // A cluster that the terms do not reach stays free.
+                if (choice->owner[c] != int(unsigned(user->cell) % cells) || number == terms(user->data).size())
+                    continue;
+                choose("Cluster", {name, std::to_string(c), user->name});
+                for (unsigned r = demand.exclusive[c] ? 1 : 0; r < 4 && number < terms(user->data).size(); ++r)
+                    choose("Term",
+                           {name, std::to_string(c) + "." + std::to_string(r), user->name, std::to_string(number++)});
+            }
+        }
+    }
+
     // ---- routes that the placement leaves open ----------------------------
     // The source elements that array inputs can read a signal from. An
     // input signal is read from its pin: a pad or a clock pin. A signal
@@ -888,20 +1162,13 @@ class PlacedFit
         const auto routing = route_mach5(layout_, nets);
 
         std::vector<Record> chosen;
-        routes_ = "; Routes chosen by the fitter: signals " + std::to_string(routing.signals) + ", iterations " +
-                  std::to_string(routing.iterations) + ", attempt " + std::to_string(routing.starts) +
-                  (routing.matched ? ", array inputs by matching" : "") +
-                  (routing.local_pads ? ", local reads of second-source pads" : "") + "\n";
+        chosen_ += "; Routes chosen by the fitter: signals " + std::to_string(routing.signals) + ", iterations " +
+                   std::to_string(routing.iterations) + ", attempt " + std::to_string(routing.starts) +
+                   (routing.matched ? ", array inputs by matching" : "") +
+                   (routing.local_pads ? ", local reads of second-source pads" : "") + "\n";
         const auto add = [&](const std::string& kind, std::vector<std::string> fields) {
-            Record record;
-            record.routed = true;
-            record.kind   = upper(kind);
-            routes_ += kind;
-            for (const auto& field : fields)
-                routes_ += " " + field;
-            routes_ += "\n";
-            record.fields = std::move(fields);
-            chosen.push_back(std::move(record));
+            chosen.push_back(own_record(kind, std::move(fields)));
+            chosen_ += chosen.back().chosen + "\n";
         };
         static const std::array<const char*, 3> sources{"Cell", "Pad", "Clock"};
         const auto number = [](unsigned value) { return std::to_string(value); };
@@ -1736,7 +2003,7 @@ class PlacedFit
     std::set<std::pair<unsigned, unsigned>> resting_;         // (block, selector) that a latch rests on
     std::vector<unsigned> power_line_;                        // line of the Power record of each block, 0 for none
     std::vector<bool> slew_set_;                              // by macrocell
-    std::string routes_;                                      // the records of the routes that the fitter chose
+    std::string chosen_;                                      // the records that the fitter chose itself
 };
 }  // namespace
 
@@ -1749,8 +2016,8 @@ FuseImage fit_mach5_placed(const Design& design, const FitterOptions& fitting)
         throw LogicError("MACH 5 devices are fitted from a PLA");
     if (!fitting.use_saved_placement)
         throw LogicError(
-            "automatic fitting of MACH 5 devices is not implemented yet: give a placement that states "
-            "every choice of the fit with +p FILE");
+            "automatic fitting of MACH 5 devices is not implemented yet: give the place of every signal in a "
+            "placement with +p FILE");
     const auto& layout = mach5_device_layout(selection.part->device);
     PlacedFit fit(design, *fitting.supplied_pla, selection);
     auto physical = fit.run(read_records(fitting.saved_placement));
@@ -1760,7 +2027,7 @@ FuseImage fit_mach5_placed(const Design& design, const FitterOptions& fitting)
         text       = fitting.saved_placement;
         if (!text.empty() && text.back() != '\n')
             text += '\n';
-        text += fit.routes();
+        text += fit.chosen();
     }
     if (fitting.pull_up && selection.part->family != Mach5Family::M5A)
         fitting.warn("pull-up: " + selection.number + " has no pull-up option");
