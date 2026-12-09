@@ -91,11 +91,10 @@ struct Record
 const std::map<std::string, std::pair<unsigned, unsigned>>& record_kinds()
 {
     static const std::map<std::string, std::pair<unsigned, unsigned>> kinds{
-        {"PIN", {2, 3}},      {"NODE", {2, 3}},        {"POWER", {2, 2}},      {"SLEW", {2, 2}},
-        {"PINCLOCK", {3, 3}}, {"CLOCK", {3, 3}},       {"CONTROL", {3, 3}},    {"CLUSTER", {3, 3}},
-        {"TERM", {4, 4}},     {"INPUT", {4, 4}},       {"FEED", {4, 4}},       {"DRIVE", {4, 4}},
-        {"LISTEN", {4, 4}},   {"FILLINPUT", {3, 3}},   {"FILLSOURCE", {4, 4}}, {"FILLCLUSTER", {3, 3}},
-        {"FILLROW", {3, 34}}, {"FILLSETRESET", {3, 3}}};
+        {"PIN", {2, 3}},      {"NODE", {2, 3}},        {"POWER", {2, 2}},    {"SLEW", {2, 2}},
+        {"PINCLOCK", {3, 3}}, {"CLOCK", {3, 3}},       {"CONTROL", {3, 3}},  {"CLUSTER", {3, 3}},
+        {"TERM", {4, 4}},     {"INPUT", {4, 4}},       {"FEED", {4, 4}},     {"DRIVE", {4, 4}},
+        {"LISTEN", {4, 4}},   {"FILLCLUSTER", {3, 3}}, {"FILLROW", {3, 34}}, {"FILLSETRESET", {3, 3}}};
     return kinds;
 }
 
@@ -214,8 +213,8 @@ class PlacedFit
           cluster_owner_(layout_.macrocells, -1),
           cluster_filled_(layout_.macrocells, false),
           input_signal_(std::size_t(layout_.blocks()) * array_inputs, -1),
-          input_filled_(std::size_t(layout_.blocks()) * array_inputs, false),
           element_used_(std::size_t(layout_.blocks()) * Mach5DeviceLayout::elements_per_block, false),
+          element_read_(std::size_t(layout_.blocks()) * Mach5DeviceLayout::elements_per_block, false),
           pin_clock_(std::size_t(layout_.blocks()) * 3, -1),
           power_line_(layout_.blocks(), 0),
           slew_set_(layout_.macrocells, false)
@@ -235,7 +234,7 @@ class PlacedFit
             {"CLUSTER", "FILLCLUSTER", "PINCLOCK"},
             {"TERM", "CLOCK", "CONTROL", "FILLSETRESET", "POWER", "SLEW"},
             {},  // the logic of every macrocell
-            {"FILLINPUT", "FILLSOURCE", "FILLROW"}};
+            {"FILLROW"}};
         for (std::size_t pass = 0; pass < passes.size(); ++pass) {
             if (pass == 1)
                 place_logic();
@@ -243,6 +242,7 @@ class PlacedFit
                 check_routes();
             if (pass == 6) {
                 build_logic();
+                park();
                 electrical();
             }
             for (const auto& record : records)
@@ -495,10 +495,6 @@ class PlacedFit
             slew(record);
         else if (kind == "FILLSETRESET")
             fill_set_reset(record);
-        else if (kind == "FILLINPUT")
-            fill_input(record);
-        else if (kind == "FILLSOURCE")
-            fill_source(record);
         else if (kind == "FILLCLUSTER")
             fill_cluster(record);
         else if (kind == "FILLROW")
@@ -786,6 +782,7 @@ class PlacedFit
             } else if (source.pad != place) {
                 source.pad_read = true;
             }
+            element_read_[std::size_t(b) * Mach5DeviceLayout::elements_per_block + index] = true;
         } else {
             const unsigned line = record.number(3, 128, "block-interconnect line");
             const int select    = choice(Mach5DeviceLayout::level1_choices, line,
@@ -1195,44 +1192,82 @@ class PlacedFit
     }
 
     // ---- fill ------------------------------------------------------------
-    // FillInput BLOCK INPUT LINE: the line that an array input without a
-    // signal rests on.
-    void fill_input(const Record& record)
+    // What DesignDirect's fitter does after routing with the array inputs
+    // that no term reads and the source elements that nothing reads.
+    //
+    // A source element is busy when it drives a line, when an array input
+    // reads it locally, or when it is the feedback of a macrocell that
+    // drives its pin. At this point of the fitter's order a node drives
+    // nothing, also one that logic reads through its pad. An array input
+    // whose own element is idle and has no pin behind it stays on that
+    // element: a macrocell feedback, or a pad that the package does not
+    // bond out. Every other input is parked on the first of its seven
+    // lines that carries no signal and that an idle element without a pin
+    // can drive. The first such element of the segment drives the line,
+    // and every input of the segment that is not settled yet and can read
+    // the line is parked on it too. An input that finds no line stays on
+    // its own element.
+    void park()
     {
-        const unsigned b     = block(record, 0);
-        const unsigned index = record.number(1, array_inputs, "array input");
-        const unsigned line  = record.number(2, 128, "block-interconnect line");
-        const auto at        = std::size_t(b) * array_inputs + index;
-        if (input_signal_[at] >= 0 || input_filled_[at])
-            record.fail("array input " + record.fields[1] + " of block " + block_name(b) + " has a source already");
-        const int select = choice(Mach5DeviceLayout::level1_choices, line,
-                                  [&](unsigned n) { return layout_.level1_line(b, index, n); });
-        if (select < 0)
-            record.fail("array input " + record.fields[1] + " of block " + block_name(b) + " cannot read line " +
-                        record.fields[2]);
-        input_filled_[at]                         = true;
-        physical_.blocks[b].level1_selects[index] = std::uint8_t(select);
-    }
-
-    // FillSource BLOCK Cell|Pad NUMBER LINE: the line that a source element
-    // drives although no logic reads it there.
-    void fill_source(const Record& record)
-    {
-        const unsigned b     = block(record, 0);
-        const unsigned index = record.word(1, {"CELL", "PAD"}) * cells + record.number(2, cells, "source element");
-        const unsigned line  = record.number(3, 128, "block-interconnect line");
-        const auto element   = std::size_t(b) * Mach5DeviceLayout::elements_per_block + index;
-        if (element_used_[element])
-            record.fail("that source element drives a line already");
-        const int select = choice(Mach5DeviceLayout::level2_choices, line,
-                                  [&](unsigned n) { return layout_.level2_line(b, index, n); });
-        if (select < 0)
-            record.fail("that source element cannot drive line " + record.fields[3]);
-        const auto carried = lines_.find({b / Mach5DeviceLayout::blocks_per_segment, line});
-        if (carried != lines_.end())
-            record.fail("line " + record.fields[3] + " carries " + signals_[std::size_t(carried->second.signal)].name);
-        element_used_[element]                    = true;
-        physical_.blocks[b].level2_selects[index] = std::uint8_t(select);
+        constexpr unsigned elements    = Mach5DeviceLayout::elements_per_block;
+        constexpr unsigned per_segment = Mach5DeviceLayout::blocks_per_segment;
+        std::vector<bool> busy(element_used_.size());
+        for (std::size_t at = 0; at < busy.size(); ++at)
+            busy[at] = element_used_[at] || element_read_[at];
+        for (const auto& signal : signals_)
+            if (signal.data.present() && (!signal.node || signal.output_enable.present()))
+                busy[std::size_t(signal.cell) / cells * elements + std::size_t(signal.cell) % cells] = true;
+        const auto pin_behind = [&](unsigned b, unsigned element) {
+            return element >= cells && layout_.pad_pin(b, element - cells) != 0;
+        };
+        settled_.assign(input_signal_.size(), false);
+        for (unsigned b = 0; b < layout_.blocks(); ++b)
+            for (unsigned i = 0; i < array_inputs; ++i) {
+                const auto at = std::size_t(b) * array_inputs + i;
+                settled_[at]  = input_signal_[at] >= 0 || (!busy[at] && !pin_behind(b, i));
+            }
+        std::set<std::pair<unsigned, unsigned>> parked;  // (segment, line)
+        for (unsigned b = 0; b < layout_.blocks(); ++b) {
+            const unsigned segment = b / per_segment;
+            const unsigned first   = segment * per_segment;
+            for (unsigned i = 0; i < array_inputs; ++i) {
+                if (settled_[std::size_t(b) * array_inputs + i])
+                    continue;
+                for (unsigned n = 0; n < Mach5DeviceLayout::level1_choices; ++n) {
+                    const unsigned line = layout_.level1_line(b, i, n);
+                    if (lines_.count({segment, line}) || parked.count({segment, line}))
+                        continue;
+                    int driver = -1, select = -1;
+                    for (unsigned at = first * elements; at < (first + per_segment) * elements && driver < 0; ++at) {
+                        if (busy[at] || pin_behind(at / elements, at % elements))
+                            continue;
+                        select = choice(Mach5DeviceLayout::level2_choices, line, [&](unsigned choice) {
+                            return layout_.level2_line(at / elements, at % elements, choice);
+                        });
+                        if (select >= 0)
+                            driver = int(at);
+                    }
+                    if (driver < 0)
+                        continue;
+                    busy[std::size_t(driver)] = true;
+                    parked.insert({segment, line});
+                    physical_.blocks[unsigned(driver) / elements].level2_selects[unsigned(driver) % elements] =
+                        std::uint8_t(select);
+                    for (unsigned at = first * array_inputs; at < (first + per_segment) * array_inputs; ++at) {
+                        if (settled_[at])
+                            continue;
+                        const int listen = choice(Mach5DeviceLayout::level1_choices, line, [&](unsigned choice) {
+                            return layout_.level1_line(at / array_inputs, at % array_inputs, choice);
+                        });
+                        if (listen < 0)
+                            continue;
+                        settled_[at]                                                          = true;
+                        physical_.blocks[at / array_inputs].level1_selects[at % array_inputs] = std::uint8_t(listen);
+                    }
+                    break;
+                }
+            }
+        }
     }
 
     // FillCluster BLOCK CLUSTER MACROCELL: a cluster without terms is
@@ -1462,9 +1497,10 @@ class PlacedFit
     std::vector<int> cluster_owner_;  // signal that each cluster serves
     std::vector<bool> cluster_filled_;
     std::vector<int> input_signal_;  // signal on each array input
-    std::vector<bool> input_filled_;
+    std::vector<bool> settled_;      // array inputs that are read, kept on their own element or parked
     std::map<std::pair<unsigned, int>, unsigned> signal_input_;  // (block, signal) -> array input
     std::vector<bool> element_used_;                             // source elements that drive a line
+    std::vector<bool> element_read_;                             // source elements that an array input reads locally
     std::map<std::pair<unsigned, unsigned>, Line> lines_;        // (segment, line)
     std::map<unsigned, LongLine> long_lines_;
     std::vector<int> pin_clock_;                              // signal of each pin-clock selector
