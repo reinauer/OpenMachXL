@@ -38,8 +38,3 @@ Drive 11 a 0 112
 Listen 1 119 c 91
 Listen 1 100 b 27
 Listen 1 101 a 11
-; What the fitter left in resources that no logic uses
-FillRow 0B 7.2 0 1
-FillRow 0B 7.3 0 1
-FillRow 1D RI0 0 1
-FillSetReset q0 RI0 Reset

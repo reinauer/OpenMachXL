@@ -24,4 +24,3 @@ Input 0A 20 d1 Local
 Input 0A 23 r2 Local
 Input 0A 17 r0 Local
 Input 0A 22 r1 Local
-; What the fitter left in resources that no logic uses

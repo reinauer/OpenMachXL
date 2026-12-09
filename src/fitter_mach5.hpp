@@ -10,10 +10,10 @@ namespace machxl {
 // mach5_select() reads it; `fitting.supplied_pla` is the logic and
 // `fitting.saved_placement` the placement, in the records the README
 // describes: the place of every signal, the route of every array input, the
-// row of every product term, the control term of every clock, set, reset and
-// output enable, and what the fitter leaves in resources that no logic uses.
-// The select codes, literal fuses and word fields come from the tables of
-// the device.
+// row of every product term and the control term of every clock, set, reset
+// and output enable. The select codes, literal fuses and word fields come
+// from the tables of the device. Resources that no logic uses are filled the
+// way DesignDirect's fitter fills them.
 //
 // Throws LogicError when the placement is missing, when it leaves a choice
 // open, and when it contradicts the device or itself: a line that a mux

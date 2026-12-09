@@ -15,5 +15,3 @@ Input 0A 19 g0 Local
 Input 0A 20 g1 Local
 Input 0A 16 a Local
 Input 0A 17 b Local
-; What the fitter left in resources that no logic uses
-FillRow 0A CK3 0 1

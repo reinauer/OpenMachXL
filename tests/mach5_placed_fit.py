@@ -88,10 +88,6 @@ REFUSED = (
     ('Power 0B MedLow', 'Power 0B MedLow\nPower 1B High', 'block 1B holds no logic: its power level is Low'),
     ('Power 0B MedLow', 'Power 0B MedLow\nSlew y1 Slow\nSlew y1 Fast', 'y1 has a slew rate already'),
     ('Power 0B MedLow', 'Power 0B MedLow\nSlew a Slow', 'a has no macrocell'),
-    ('FillRow 0B 7.2 0 1', 'FillRow 0B 7.1 0 1', 'row 7.1 of block 0B serves y1 and is not constant 0'),
-    ('FillRow 0B 7.2 0 1', '', 'row 7.2 of block 0B must be constant 0 for the sum of y1'),
-    ('FillSetReset q0 RI0 Reset', '', 'q0 has no set/reset line: FillSetReset record missing'),
-    ('FillSetReset q0 RI0 Reset', 'FillSetReset y1 RI0 Reset', 'y1 is no register without set and reset'),
 )
 # Changes that the fitter must accept: a record that states another choice gives another file, a
 # record that states what the fitter does without it gives the same file.

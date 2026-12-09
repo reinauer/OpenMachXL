@@ -18,8 +18,3 @@ Term 1A 4.1 y1 1
 Input 1A 19 c Local
 Input 1A 22 a Local
 Input 1A 30 b Local
-; What the fitter left in resources that no logic uses
-FillRow 1A RI0 0 1
-FillRow 1A 4.2 0 1
-FillRow 1A 4.3 0 1
-FillSetReset q0 RI0 Reset
