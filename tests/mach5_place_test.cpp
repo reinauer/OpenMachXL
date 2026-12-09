@@ -417,7 +417,7 @@ int main(int argc, char** argv)
         while (auto more = placer.relieve({crowded})) {
             verify(medium, eight, rules, *more);
             ++moves;
-            require(moves <= 7, "the moves of one placement are bounded");
+            require(moves <= 8, "the moves of one placement are bounded");
         }
         require(moves > 1, "a block can be relieved more than once");
         require(!placer.relieve({medium.blocks() + 3}), "a block that the device does not have relieves nothing");

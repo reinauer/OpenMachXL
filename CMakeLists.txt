@@ -249,6 +249,8 @@ if(MACHXL_TESTS AND BUILD_TESTING)
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5_alloc_fit.py $<TARGET_FILE:machfitr>)
     add_test(NAME mach5_routed_fit
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5_routed_fit.py $<TARGET_FILE:machfitr>)
+    add_test(NAME mach5_automatic_fit
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5_auto_fit.py $<TARGET_FILE:machfitr>)
     add_test(NAME mach5_logic_check
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5_logic.py
               --fixtures ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5-reference)
