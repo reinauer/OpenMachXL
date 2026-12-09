@@ -39,16 +39,26 @@ struct Mach5ReportSignal
     };
     std::string name;
     Kind kind          = Kind::Input;
-    unsigned pin       = 0;      // package pin, 0 for a buried signal
-    int clock_pin      = -1;     // which clock pin that is
-    int pad            = -1;     // 16 * block + pad of an I/O pin
-    int cell           = -1;     // 16 * block + macrocell of the logic
-    bool assigned      = false;  // the design states the pin
-    bool output_enable = false;  // a product term enables the pin
-    bool pad_read      = false;  // logic reads the signal back from the pin
-    bool slow          = false;  // slew rate of the pin
-    unsigned terms     = 0;      // product terms of the sum and of the XOR term
-    std::vector<int> reads;      // the signals that its functions read, each once
+    unsigned pin       = 0;       // package pin, 0 for a buried signal
+    int clock_pin      = -1;      // which clock pin that is
+    int pad            = -1;      // 16 * block + pad of an I/O pin
+    int cell           = -1;      // 16 * block + macrocell of the logic
+    bool assigned      = false;   // the design states the pin
+    bool output_enable = false;   // a product term enables the pin
+    bool pad_read      = false;   // logic reads the signal back from the pin
+    bool slow          = false;   // slew rate of the pin
+    unsigned terms     = 0;       // product terms of the sum and of the XOR term
+    unsigned xor_terms = 0;       // those of the XOR term
+    std::vector<int> reads;       // the signals that its functions read, each once
+    std::vector<int> data_reads;  // those that its sum and its XOR term read
+    // The control terms and the clock line that serve the macrocell, -1
+    // for none.
+    int clock_line  = -1;  // 0-3: a clock line that a clock pin drives
+    int clock_term  = -1;  // 0 or 3: CK0 or CK3 as the clock
+    int enable_term = -1;  // 0-3: CK0 to CK3 as the clock enable
+    int latch_term  = -1;  // 0: RI2 as the latch enable
+    int set_reset   = -1;  // 0-2: RI0 to RI2 for reset and preset
+    int output_term = -1;  // 0-1: OE0 or OE1
 };
 
 struct Mach5ReportData
@@ -73,15 +83,48 @@ struct Mach5ReportData
     // input reads the line.
     struct Line
     {
-        int signal = -1;
-        bool read  = false;
+        int signal      = -1;
+        bool read       = false;
+        unsigned number = 0;
+        int source      = -1;  // 0 macrocell, 1 pad, 2 clock pin of the segment; -1: the line listens
+        int long_line   = -1;  // the segment-interconnect line that it listens to
     };
     std::vector<std::vector<Line>> lines;  // by segment
     unsigned long_lines = 0;               // segment-interconnect lines in use
-    std::vector<Mach5Power> power;         // by block
+    // A segment-interconnect line in use, driven by a block-interconnect
+    // line of a segment.
+    struct LongLine
+    {
+        unsigned number  = 0;
+        int signal       = -1;
+        unsigned segment = 0, line = 0;
+    };
+    std::vector<LongLine> long_line_list;
+    std::vector<int> input_lines;   // [32 * block + input]: the line that the input reads, -1 for its local source
+    std::vector<int> pin_clocks;    // [3 * block + selector]: the clock pin signal of a pin-clock selector, -1
+    std::vector<Mach5Power> power;  // by block
 };
 
 std::string render_mach5_report(const Mach5ReportData& data);
+
+// The placement report of a fit: where every signal sits, the clusters,
+// control terms and clock lines of each block, the source and the line of
+// each array input, and the lines of the block interconnect and of the
+// segment interconnect in use.
+std::string render_mach5_place_report(const Mach5ReportData& data);
+
+// The timing report of a fit. It counts interconnect levels, not time: a
+// block reads a source through 1 level when the source is a macrocell or a
+// pin of the block itself, through 2 when a block-interconnect line of the
+// segment carries it, and through 3 when a segment-interconnect line does.
+// A path has the levels of all its routes: from an input pin to a register
+// (TSU), from a register to an output pin (TCO), from an input pin to an
+// output pin (TPD) and from a register to a register (TCR).
+std::string render_mach5_timing_report(const Mach5ReportData& data);
+
+// The levels that block `block` reads signal `signal` through, 0 when no
+// array input of the block has the signal.
+unsigned mach5_route_levels(const Mach5ReportData& data, int signal, unsigned block);
 
 // The report of a fit that was refused: the part and the refusal.
 std::string render_mach5_failure_report(const std::string& name, const std::string& timestamp,

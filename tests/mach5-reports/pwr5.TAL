@@ -1,0 +1,56 @@
+
+**********************
+* Design Name = pwr5 *
+**********************
+
+
+*******************
+* TIMING ANALYSIS *
+*******************
+
+Timing Analysis KEY:
+One unit of delay time is equivalent to one level of the interconnect
+     between a source and the logic array of the block that reads it:
+     1 for a macrocell or an I/O pin of the block itself,
+     2 through a block-interconnect line of the segment,
+     3 through a segment-interconnect line.
+..   Delay ( in this column ) not applicable to the indicated signal.
+TSU, Set-Up Time,
+     represents the number of levels between
+     an input pin and a register setup before clock.
+     TSU is reported on the register.
+TCO, Clocked Output-to-Pin Time ( 0 for a register on a pin ),
+     represents the number of levels between
+     a clocked register and an output pin.
+     TCO is reported on the register.
+TPD, Propagation Delay Time ( calculated only for combinatorial eqns.),
+     represents the number of levels between
+     an input pin and an output pin.
+     TPD is reported on the output pin.
+TCR, Clocked Output-to-Register Time,
+     represents the number of levels between
+     a clocked register and the register it drives ( before clock ).
+     TCR is reported on the driving register.
+
+                  LOGIC
+SIGNAL NAME       BLOCK  #levels
+               a     0A        1
+               a     0B        2
+               a     0D        2
+               a     1A        3
+               c     0B        2
+               c     0C        2
+               c     0D        2
+               c     1A        3
+               b     0A        1
+               b     0B        2
+               b     0C        2
+
+                    TSU       TCO       TPD       TCR
+                  #levels   #levels   #levels   #levels
+SIGNAL NAME       min  max  min  max  min  max  min  max
+              q0   3    3    0    0   ..   ..   ..   ..
+              y1  ..   ..   ..   ..    2    2   ..   ..
+              y2  ..   ..   ..   ..    2    2   ..   ..
+              y3  ..   ..   ..   ..    2    2   ..   ..
+              y0  ..   ..   ..   ..    1    1   ..   ..

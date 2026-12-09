@@ -1,0 +1,57 @@
+
+**********************
+* Design Name = cks4 *
+**********************
+
+
+*******************
+* TIMING ANALYSIS *
+*******************
+
+Timing Analysis KEY:
+One unit of delay time is equivalent to one level of the interconnect
+     between a source and the logic array of the block that reads it:
+     1 for a macrocell or an I/O pin of the block itself,
+     2 through a block-interconnect line of the segment,
+     3 through a segment-interconnect line.
+..   Delay ( in this column ) not applicable to the indicated signal.
+TSU, Set-Up Time,
+     represents the number of levels between
+     an input pin and a register setup before clock.
+     TSU is reported on the register.
+TCO, Clocked Output-to-Pin Time ( 0 for a register on a pin ),
+     represents the number of levels between
+     a clocked register and an output pin.
+     TCO is reported on the register.
+TPD, Propagation Delay Time ( calculated only for combinatorial eqns.),
+     represents the number of levels between
+     an input pin and an output pin.
+     TPD is reported on the output pin.
+TCR, Clocked Output-to-Register Time,
+     represents the number of levels between
+     a clocked register and the register it drives ( before clock ).
+     TCR is reported on the driving register.
+
+                  LOGIC
+SIGNAL NAME       BLOCK  #levels
+               a     0A        1
+               a     1B        3
+               b     0A        1
+               b     1B        3
+              g0     0A        2
+              g0     1D        3
+              g1     0A        3
+              g1     1D        2
+              g2     1B        2
+              g2     1D        2
+              g3     1B        3
+              g3     1D        3
+
+                    TSU       TCO       TPD       TCR
+                  #levels   #levels   #levels   #levels
+SIGNAL NAME       min  max  min  max  min  max  min  max
+              y1  ..   ..   ..   ..    1    3   ..   ..
+              y3  ..   ..   ..   ..    3    3   ..   ..
+              y2  ..   ..   ..   ..    2    3   ..   ..
+              y4  ..   ..   ..   ..    2    3   ..   ..
+              y0  ..   ..   ..   ..    1    2   ..   ..
