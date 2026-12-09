@@ -665,7 +665,11 @@ device.
 The PLA of a MACH 5 design uses the output functions above with these
 differences:
 
-- `CE` is the clock enable of a register on a clock pin.
+- `CE` is the clock enable of a register on a clock pin. The clock generator
+  of a block either gates a clock pin with a term or takes the term as the
+  clock, so a register on a product-term clock has no clock enable: the fit
+  refuses one before it places anything and says why its clock is a product
+  term.
 - `C` of a register that a `Clock` record puts on a clock pin is one literal
   of the pin's signal: `1` for the rising and `0` for the falling edge. With
   a `Control` record it is a product-term clock.

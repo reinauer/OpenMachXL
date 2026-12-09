@@ -24,7 +24,9 @@ placement names.
 Further designs: a pin number in the PLA is a fixed pin; a T register fits
 and is found equal to its PLA by the logic check, which a changed T function
 is not; a placement that leaves a place open and states a cluster is
-refused; and designs that cannot fit are refused with what did not fit.
+refused; a register with a clock enable whose clock is a product term is
+refused with the reason, with and without a placement; and designs that
+cannot fit are refused with what did not fit.
 """
 import json
 from pathlib import Path
@@ -205,6 +207,41 @@ with tempfile.TemporaryDirectory() as directory:
                           ''.join(f'Pin {pin} r{n}\n' for n, pin in enumerate(first[:2] + second[:1])))
     if written is None or compare(parse(clocks), load(directory / 'clocks2/made.jed')):
         failures.append(f'two product-term clocks fixed in a block: {message(result) or "other logic"}')
+    # A clock enable gates a clock pin. A register whose clock is a product term has none: the
+    # refusal names the register and says why its clock is a product term, before any search.
+    def enabled(clock, pins=('clk', 'a', 'd', 'en', 'q'), more=(), rows=()):
+        return pla_text(PART, list(pins), [], ['clk', 'a', 'd', 'en', *more], ['q.REG', clock, 'q.CE', *more],
+                        [({'d': '1'}, 'q.REG'), ({'en': '1'}, 'q.CE'), *rows])
+    refusal = 'q: a register on a product-term clock has no clock enable; '
+    one = 'its clock is not one signal without a complement mark'
+    cases = [('a product of two signals', enabled('q.C', rows=[({'clk': '1', 'a': '1'}, 'q.C')]), None, one),
+             ('the same with the pins placed', enabled('q.C', rows=[({'clk': '1', 'a': '1'}, 'q.C')]),
+              ''.join(f'Pin {pin} {name}\n' for pin, name in zip(pins, ('a', 'd', 'en', 'q'))), one),
+             ('a complemented clock', enabled('q.C-', rows=[({'clk': '1'}, 'q.C-')]), None, one),
+             ('an output as the clock', enabled('q.C', pins=('clk', 'a', 'd', 'en', 'q', 'y'), more=['y'],
+                                              rows=[({'y': '1'}, 'q.C'), ({'a': '1'}, 'y')]),
+              None, 'its clock y is not an input'),
+             ('a clock on an I/O pin', enabled('q.C', pins=(('clk', int(pins[0])), 'a', 'd', 'en', 'q'),
+                                             rows=[({'clk': '1'}, 'q.C')]),
+              None, f'its clock clk is on pin {pins[0]}, which is not a clock pin'),
+             ('a clock on an I/O pin of the placement', enabled('q.C', rows=[({'clk': '0'}, 'q.C')]),
+              f'Pin {pins[3]} clk\n', f'its clock clk is on pin {pins[3]}, which is not a clock pin')]
+    for number, (label, pla, placement, why) in enumerate(cases):
+        result, written = fit(directory / f'enable{number}', 'made', pla, placement)
+        if written is not None or not message(result).endswith(refusal + why):
+            failures.append(f'a clock enable, {label}: {message(result) or "a JEDEC file"}')
+    # On a clock pin the same register fits. A Control record that makes its clock a product
+    # term is refused in the same words.
+    pla = enabled('q.C', rows=[({'clk': '0'}, 'q.C')])
+    saved = directory / 'enabled.plc'
+    result, written = fit(directory / 'enable', 'made', pla, None, ['--save-placement', str(saved)])
+    if written is None or compare(parse(pla), load(directory / 'enable/made.jed')):
+        failures.append(f'a clock enable on a clock pin: {message(result) or "other logic"}')
+    else:
+        result, written = fit(directory / 'enable-term', 'made', pla, saved.read_text() + 'Control 0A CK0 q.C\n')
+        if written is not None or not message(result).endswith(refusal + 'the record makes its clock a product term'):
+            failures.append(f'a clock enable and a Control record for the clock: {message(result) or "a JEDEC file"}')
+
     # A placement that leaves a place open leaves the clusters open too.
     stem = corpus / 'MACH128100' / 'pwr5'
     pla, placement = stem.with_suffix('.pla').read_text(), stem.with_suffix('.plc').read_text()
