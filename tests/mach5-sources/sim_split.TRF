@@ -1,0 +1,23 @@
+OpenMachXL v0.2 MACHSIMU (12-8-26)
+ Copyright (C) 2026 by the OpenMachXL team
+
+MACHXL SIMULATION SELECTIVE TRACE LISTING
+
+Title     : Simulation of a sum that Author   :                  
+Pattern   :                          Company  :                  
+Revision  :                          Date     :                  
+
+M5-128/68-10YC 
+Page : 1 
+
+      gggc  gc  gggc  gc  gc  gggggc                              
+ CLK  LLLHHLLHHLLLLHHLLHHLLHHLLLLLLHHL                            
+ A    LHHHHHHHHHLLLLLLHHHHLLLLLHHHLLLL                            
+ B    LHHHHHHHHHHLLLLLHHHHHHHHLLLLLLLL                            
+ C    LLHHHHHHHHHHLLLLHHHHLLLLLLLHLLLL                            
+ D    LLLLLLHHHHHHHHHHHHHHHHHHHHLLLLLL                            
+ E    LLLLLLLLLLLHHHHHHHHHLLLLLLHHLLLL                            
+ F    LLLLLLLLLLLHHHHHHHHHHHHHHHHLLLLL                            
+ Y    LLHHHHLLLLHLHHHHLLLLHHHHLHHHLLLL                            
+ Q    LLLLHHHHLLLLLLHHHHLLLLHHHHHHHHLL                            
+

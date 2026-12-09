@@ -303,7 +303,9 @@ pins and pins without a connection carry no signal. A `NODE` statement gives
 a macrocell or `?`: node 2 is the first macrocell of block 0A and each block
 has 16, so the number is 16 times the block plus the macrocell plus 2. There
 is no global node, and `PAIR` has no meaning, because a macrocell is the
-cell of its own pad.
+cell of its own pad. The pads have no storage of their own: an input
+register or an input latch is a node with the equation of its pin, such as
+`R = IN`, which the fitter places in a macrocell.
 
 A macrocell is combinatorial, a register or a latch. `.CLKF` of a register
 is one of the four clock pins, complemented for the falling edge, or a
@@ -311,7 +313,8 @@ product term; `.CLKF` of a latch is its enable. A register has `.SETF` or
 `.RSTF`, not both, and a latch has neither. `.TRST` is the output enable.
 JK and SR equations become D registers, and a T register is one whose XOR
 term reads its own output. With gate splitting on, a sum is split above 16
-product terms, the four clusters that a macrocell can take.
+product terms, the four clusters that a macrocell can take: a part of it
+moves into a node, for which the fitter chooses a macrocell.
 
 An equation that is written as an XOR, with `:+:` or `:*:`, takes the XOR
 term of its macrocell where that needs fewer product terms than the sum: one

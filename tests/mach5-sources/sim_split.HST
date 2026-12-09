@@ -1,0 +1,22 @@
+OpenMachXL v0.2 MACHSIMU (12-8-26)
+ Copyright (C) 2026 by the OpenMachXL team
+
+MACHXL SIMULATION HISTORY LISTING
+
+Title     : Simulation of a sum that Author   :                  
+Pattern   :                          Company  :                  
+Revision  :                          Date     :                  
+
+M5-128/68-10YC 
+Page : 1 
+      gggc  gc  gggc  gc  gc  gggggc                              
+ CLK  LLLHHLLHHLLLLHHLLHHLLHHLLLLLLHHL                            
+ Q    LLLLHHHHLLLLLLHHHHLLLLHHHHHHHHLL                            
+ A    LHHHHHHHHHLLLLLLHHHHLLLLLHHHLLLL                            
+ B    LHHHHHHHHHHLLLLLHHHHHHHHLLLLLLLL                            
+ C    LLHHHHHHHHHHLLLLHHHHLLLLLLLHLLLL                            
+ Y    LLHHHHLLLLHLHHHHLLLLHHHHLHHHLLLL                            
+ D    LLLLLLHHHHHHHHHHHHHHHHHHHHLLLLLL                            
+ E    LLLLLLLLLLLHHHHHHHHHLLLLLLHHLLLL                            
+ F    LLLLLLLLLLLHHHHHHHHHHHHHHHHLLLLL                            
+

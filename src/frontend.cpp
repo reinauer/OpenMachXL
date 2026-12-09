@@ -2542,9 +2542,12 @@ void parse_pin_declaration(Design& design, const std::string& key, const std::st
             pair_kind = mode;
             if (!(f >> pair))
                 fail("Missing pairing signal");
-            // A MACH 5 macrocell is the cell of its pad.
+            // A MACH 5 macrocell is the cell of its pad, and the pads have
+            // no storage of their own.
             if (mach_family(design.device) == '5')
-                fail(mode + " is not supported on this device: " + name);
+                fail(mode + " is not supported on this device: " + name +
+                     ". A MACH 5 macrocell is the cell of its own pad, and a register that stores an input pin is a "
+                     "node whose equation reads the pin");
         } else
             fail("Unknown declaration mode: " + mode);
     }

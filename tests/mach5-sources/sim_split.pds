@@ -1,0 +1,111 @@
+TITLE    Simulation of a sum that gate splitting divides
+CHIP sim_split M5-128/68-10YC
+
+PIN ?  CLK
+PIN ?  A
+PIN ?  B
+PIN ?  C
+PIN ?  D
+PIN ?  E
+PIN ?  F
+PIN ?  Y
+PIN ?  Q REGISTERED
+
+EQUATIONS
+; Y is true while exactly three of the six inputs are true: 20 product terms
+; of six literals each, of which no two merge. A MACH 5 macrocell takes 16.
+; With gate splitting on, which sim_split.mxl asks for, the compiler moves a
+; part of the sum into a node of its own.
+Y = A * B * C * /D * /E * /F
+  + A * B * /C * D * /E * /F
+  + A * B * /C * /D * E * /F
+  + A * B * /C * /D * /E * F
+  + A * /B * C * D * /E * /F
+  + A * /B * C * /D * E * /F
+  + A * /B * C * /D * /E * F
+  + A * /B * /C * D * E * /F
+  + A * /B * /C * D * /E * F
+  + A * /B * /C * /D * E * F
+  + /A * B * C * D * /E * /F
+  + /A * B * C * /D * E * /F
+  + /A * B * C * /D * /E * F
+  + /A * B * /C * D * E * /F
+  + /A * B * /C * D * /E * F
+  + /A * B * /C * /D * E * F
+  + /A * /B * C * D * E * /F
+  + /A * /B * C * D * /E * F
+  + /A * /B * C * /D * E * F
+  + /A * /B * /C * D * E * F
+; The same sum in front of a register.
+Q = A * B * C * /D * /E * /F
+  + A * B * /C * D * /E * /F
+  + A * B * /C * /D * E * /F
+  + A * B * /C * /D * /E * F
+  + A * /B * C * D * /E * /F
+  + A * /B * C * /D * E * /F
+  + A * /B * C * /D * /E * F
+  + A * /B * /C * D * E * /F
+  + A * /B * /C * D * /E * F
+  + A * /B * /C * /D * E * F
+  + /A * B * C * D * /E * /F
+  + /A * B * C * /D * E * /F
+  + /A * B * C * /D * /E * F
+  + /A * B * /C * D * E * /F
+  + /A * B * /C * D * /E * F
+  + /A * B * /C * /D * E * F
+  + /A * /B * C * D * E * /F
+  + /A * /B * C * D * /E * F
+  + /A * /B * C * /D * E * F
+  + /A * /B * /C * D * E * F
+Q.CLKF = CLK
+
+SIMULATION
+TRACE_ON CLK A B C D E F Y Q
+; No input is true. The register holds 0 at power-up.
+SETF /CLK /A /B /C /D /E /F
+CHECK /Y /Q
+; Two inputs, then three: A, B and C.
+SETF A B
+CHECK /Y
+SETF C
+CHECK Y /Q
+; The register takes the sum with a clock edge.
+CLOCKF CLK
+CHECK Y Q
+; Four inputs. The register keeps its 1 until the next edge.
+SETF D
+CHECK /Y Q
+CLOCKF CLK
+CHECK /Y /Q
+; B, C and D.
+SETF /A
+CHECK Y /Q
+; C, D, E and F: four.
+SETF /B E F
+CHECK /Y
+; D, E and F.
+SETF /C
+CLOCKF CLK
+CHECK Y Q
+; All six.
+SETF A B C
+CLOCKF CLK
+CHECK /Y /Q
+; B, D and F.
+SETF /A /C /E
+CLOCKF CLK
+CHECK Y Q
+; D and F: two. Then A, D and F; A, E and F; A, C and E.
+SETF /B
+CHECK /Y Q
+SETF A
+CHECK Y
+SETF /D E
+CHECK Y
+SETF /F C
+CHECK Y
+; None.
+SETF /A /C /E
+CLOCKF CLK
+CHECK /Y /Q
+TRACE_OFF

@@ -1,0 +1,67 @@
+TITLE    Simulation of a register and a latch that store input pins
+CHIP sim_input M5-128/68-10YC
+
+PIN ?  CLK
+PIN ?  G
+PIN ?  IN0
+PIN ?  IN1
+PIN ?  A
+PIN ?  Y0
+PIN ?  Y1
+PIN ?  Q REGISTERED
+NODE ? R0 REGISTERED
+NODE ? L1 LATCHED
+
+EQUATIONS
+; An input register and an input latch: a node that stores a pin. A part
+; with storage at its pins pairs each pin with its node. A MACH 5 part has
+; none: the node is a macrocell that reads the pin.
+R0 = IN0
+R0.CLKF = CLK
+L1 = IN1
+L1.CLKF = G
+; A second register behind the first.
+Q = R0
+Q.CLKF = CLK
+Y0 = R0 * A
+Y1 = L1 + R0 * /A
+
+SIMULATION
+TRACE_ON CLK G IN0 IN1 A R0 L1 Q Y0 Y1
+; Power-up: the registers and the closed latch hold 0.
+SETF /CLK /G /IN0 /IN1 /A
+CHECK /R0 /L1 /Q /Y0 /Y1
+; The pins rise. Without a clock edge and with the latch closed nothing is
+; stored.
+SETF IN0 IN1
+CHECK /R0 /L1 /Y0 /Y1
+; A clock edge: R0 takes IN0 = 1, Q takes the 0 that R0 held. Y1 = R0 * /A.
+CLOCKF CLK
+CHECK R0 /Q /Y0 Y1
+; A = 1: Y0 = R0 * A = 1, and Y1 = L1 = 0.
+SETF A
+CHECK Y0 /Y1
+; The latch opens and follows IN1.
+SETF G
+CHECK L1 Y1
+SETF /IN1
+CHECK /L1 /Y1
+; It closes on 1 and keeps it when IN1 falls.
+SETF IN1
+SETF /G
+SETF /IN1
+CHECK L1 Y1
+; IN0 = 0 and a clock edge: R0 takes 0, Q takes the 1 that R0 held.
+SETF /IN0
+CLOCKF CLK
+CHECK /R0 Q /Y0 Y1
+; Another edge: Q takes 0.
+CLOCKF CLK
+CHECK /R0 /Q
+; IN0 = 1 reaches R0 with the first edge and Q with the second.
+SETF IN0
+CLOCKF CLK
+CHECK R0 /Q Y0
+CLOCKF CLK
+CHECK R0 Q Y0
+TRACE_OFF
