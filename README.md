@@ -111,7 +111,8 @@ fits it the same way.
 source states.
 
 With `--fitter-reports DIR` both programs write the fitter report of the
-fit, `NAME.RPT`; see [Simulation and reports](#simulation-and-reports).
+fit, `NAME.RPT`, its placement report `NAME.PRD` and its timing report
+`NAME.TAL`; see [Simulation and reports](#simulation-and-reports).
 
 With `--simulate`, `machxl` runs the `SIMULATION` section of such a source
 on the design as it was fitted; see
@@ -253,7 +254,7 @@ file. Options may appear before or after the input filename.
 | `--placement FILE` | Apply pin and node positions from a `.plc` or `.blc` file. Requires `--emit-jedec`. |
 | `--compatibility` | Enable legacy MachXL 2.1 behavior, including known compiler and simulator quirks. |
 | `--simulate` | Run the design's simulation commands and include test vectors in the JEDEC output. Requires `--emit-jedec`. |
-| `--fitter-reports DIR` | Write resource, placement/routing, and timing reports; for a MACH 5 part, its fitter report. Requires `--emit-jedec`. |
+| `--fitter-reports DIR` | Write resource, placement/routing, and timing reports; for a MACH 5 part, its fitter report with them. Requires `--emit-jedec`. |
 | `--save-placement FILE` | Write the complete placement of a MACH 5 fit. Requires `--emit-jedec`. |
 | `--simulation-reports DIR` | Write simulation history and trace reports. Requires `--simulate`. |
 | `--version` | Print the program version. Use on its own. |
@@ -349,8 +350,9 @@ and not by both, therefore goes high on a reset and low on a set.
 [MACH 5 placements](#mach-5-placements), which can state places and any
 other choice of the fit, and `--save-placement FILE` writes the placement
 that was used. `PULL_UP` in the project settings is the `+pu` option of
-`machfitr`. `--fitter-reports DIR` writes the fitter report and `--simulate`
-runs the `SIMULATION` section on the fitted design, both described under
+`machfitr`. `--fitter-reports DIR` writes the fitter report, the placement
+report and the timing report, and `--simulate` runs the `SIMULATION` section
+on the fitted design, both described under
 [Simulation and reports](#simulation-and-reports).
 
 ## Placement and routing
@@ -456,7 +458,7 @@ minimization.
 | `-log FILE` | Accepted for compatibility; no log is written. |
 | `--compatibility` | Place MACH446 designs and write MACH446's 129 power fuses as MACHFITR does. |
 | `--save-placement FILE` | Write the complete placement of a MACH 5 fit: the given one and the records the fitter chose. Not a MACHFITR option. |
-| `--fitter-reports DIR` | Write the fitter report of a MACH 5 fit, `DIR/NAME.RPT`. Not a MACHFITR option. |
+| `--fitter-reports DIR` | Write the reports of a MACH 5 fit: `DIR/NAME.RPT`, `DIR/NAME.PRD` and `DIR/NAME.TAL`. Not a MACHFITR option. |
 
 Without options, partitioning is unbalanced, placement is not spread and no
 iteration takes place, as in MACHFITR; MachXL projects normally select
@@ -503,9 +505,11 @@ Report directories are created automatically. Rerunning a design replaces its
 requested reports. Failed fits can still produce reports to help diagnose
 resource or routing problems.
 
-For a MACH 5 part `--fitter-reports DIR` writes one report, `DIR/NAME.RPT`,
-with `machxl --emit-jedec NAME.pds` and with `machfitr NAME.pla` alike.
-After a summary of the run it has these sections:
+For a MACH 5 part `--fitter-reports DIR` writes three reports, with `machxl
+--emit-jedec NAME.pds` and with `machfitr NAME.pla` alike: the fitter report
+`DIR/NAME.RPT`, the placement report `DIR/NAME.PRD` and the timing report
+`DIR/NAME.TAL`. After a summary of the run the fitter report has these
+sections:
 
 | Section | Contents |
 | --- | --- |
@@ -529,6 +533,45 @@ section with times and none with equations. Apart from the date in its
 summary the report follows from the fit alone. A fit that is refused leaves
 a report with the refusal. Parts of the other families have no report when
 the input is a PLA.
+
+The placement report of a MACH 5 fit has the tables of the other families
+where the part has the same things, and tables of its own for its
+interconnect:
+
+| Table | Contents |
+| --- | --- |
+| `Placement Completion` | For every block its macrocells, bonded I/O pins and array inputs, available and used; then the clock pins, the lines of every segment and the segment-interconnect lines in use. |
+| `Signal Fanout Table` | Every signal with its block, its kind and its pin, and the blocks whose logic array reads it, four letters a segment. |
+| `Device Pin Assignments` | Every pin of the package with its type, its block and pad and its signal. `*` marks a pin that the design states. |
+| `Macrocell (MCell) Cluster Assignments` | For a block the signal in each macrocell with the product terms of its sum and of its XOR term, and the macrocell that each cluster serves. |
+| `Clock Lines and Control Terms` | For a block the clock pin of each clock line, and for each macrocell its clock line or clock term, and its terms for clock enable, set or reset and output enable. |
+| `Logic Array Fan-in` | The 32 array inputs of a block: the signal, its source, and `Local` or the line of the segment that the input reads; behind a line that takes a segment-interconnect line, that line and the line of the segment that drives it. |
+| `Block Interconnect Lines` | For a segment every line in use: its signal, what drives it, and the array inputs and segment-interconnect lines that take it. |
+| `Segment Interconnect Lines` | Every line in use: its signal, the line of the segment that drives it, and the lines of the segments that take it. |
+
+The tables of a block are written for the blocks that hold something, the
+table of a segment for the segments with a line in use. A source is a
+macrocell (`Mcell 0B-03`), a pin (`IO Pin`, `Clk Pin`) or, for a buried
+signal that is read from the pad of its macrocell, that pad (`Pad`). The
+tables state what the records of the
+[placement](#mach-5-placements) of the fit state: places, clusters, clock
+lines, control terms and every route.
+
+The timing report of a MACH 5 fit counts interconnect levels, not time, as
+the timing report of the other families counts passes through the switch
+matrix. A block reads a signal through one level when the source is a
+macrocell or a pin of the block itself, through two when a
+block-interconnect line of the segment carries it, and through three when a
+segment-interconnect line does. The report first lists every signal with
+each block that reads it and the levels of that route. Its second table has
+the least and the greatest number of levels of the paths of a signal, a
+path being a chain of routes through combinatorial macrocells: `TSU` from an
+input pin to a register, `TCO` from a register to an output pin (0 for a
+register on a pin), `TPD` from an input pin to a combinatorial output pin
+and `TCR` from a register to a register. The paths follow the sum and the
+XOR term of a macrocell, not its clock, set, reset or output enable; a latch
+counts as a register. A design with a combinatorial loop has no second
+table. A fit that is refused writes neither of the two reports.
 
 Simulation is enabled only by `--simulate`; the MXL `SIM_OPT` preference does
 not start it automatically. `SIM_PLACE` accepts `Last successful placement`
@@ -748,7 +791,7 @@ List the configured tests with:
 ctest --test-dir build -N
 ```
 
-There are currently 84 tests. If only 25 appear, CMake did not find Python;
+There are currently 85 tests. If only 25 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 

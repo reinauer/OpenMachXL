@@ -150,8 +150,14 @@ void request_mach5_report(machxl::FitterOptions& fitting, const std::string& dir
 // Writes the report that a MACH 5 fit left, of a fit that was refused too.
 void write_mach5_report(const machxl::FitterOptions& fitting, const std::string& directory, const std::string& input)
 {
-    if (fitting.mach5_report && !fitting.mach5_report->text.empty())
-        write_reports(directory, input, {{".RPT", &fitting.mach5_report->text}});
+    if (!fitting.mach5_report || fitting.mach5_report->text.empty())
+        return;
+    const auto& report = *fitting.mach5_report;
+    // A fit that was refused has no placement and no timing: reports of
+    // an earlier fit do not stay beside its report.
+    if (report.placement.empty())
+        clear_previous_reports(directory, input, {".PRD", ".TAL"});
+    write_reports(directory, input, {{".RPT", &report.text}, {".PRD", &report.placement}, {".TAL", &report.timing}});
 }
 // MACHFITR mode: fit a PLA that a compiler wrote for MACHFITR and write
 // the JEDEC file beside it, as MACHFITR NAME.PLA [OPTION...] does.
@@ -182,6 +188,8 @@ int run_machfitr(const std::vector<std::string>& args)
         if (!options.placement_output.empty())
             fitting.used_placement = std::make_shared<std::string>();
         request_mach5_report(fitting, options.fitter_reports, pla_path);
+        reject_report_input_overwrites(options.fitter_reports, pla_path, {".RPT", ".PRD", ".TAL"},
+                                       {pla_path, options.placement_file});
         const auto input = machxl::read_machfitr_pla(read_file(pla_path));
         auto jedec_path  = std::filesystem::path(pla_path);
         jedec_path.replace_extension(".jed");
@@ -539,9 +547,9 @@ std::string fit_jedec(const Invocation& run, const machxl::CompilerSettings& set
         // The fit writes a report of its own.
         fitting.report.reset();
         if (!fitter_reports_path.empty()) {
-            reject_report_input_overwrites(fitter_reports_path, source_path, {".RPT"},
+            reject_report_input_overwrites(fitter_reports_path, source_path, {".RPT", ".PRD", ".TAL"},
                                            {source_path, run.settings_path, run.placement_path});
-            clear_previous_reports(fitter_reports_path, source_path, {".RPT"});
+            clear_previous_reports(fitter_reports_path, source_path, {".RPT", ".PRD", ".TAL"});
         }
         if (!run.reports_path.empty()) {
             std::vector<std::filesystem::path> inputs{source_path, run.settings_path, run.placement_path};

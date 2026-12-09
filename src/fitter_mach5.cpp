@@ -333,8 +333,25 @@ class PlacedFit
                     read.emplace(b / Mach5DeviceLayout::blocks_per_segment,
                                  layout_.level1_line(b, i, physical_.blocks[b].level1_selects[i]));
         data.lines.assign(layout_.segments, {});
-        for (const auto& entry : lines_)
-            data.lines[entry.first.first].push_back({entry.second.signal, read.count(entry.first) != 0});
+        for (const auto& entry : lines_) {
+            Mach5ReportData::Line line;
+            line.signal    = entry.second.signal;
+            line.read      = read.count(entry.first) != 0;
+            line.number    = entry.first.second;
+            line.source    = entry.second.source;
+            line.long_line = entry.second.from;
+            data.lines[entry.first.first].push_back(line);
+        }
+        for (const auto& entry : long_lines_)
+            data.long_line_list.push_back({entry.first, entry.second.signal, entry.second.segment, entry.second.line});
+        data.input_lines.assign(input_signal_.size(), -1);
+        for (unsigned b = 0; b < layout_.blocks(); ++b)
+            for (unsigned i = 0; i < array_inputs; ++i)
+                if (input_signal_[std::size_t(b) * array_inputs + i] >= 0 &&
+                    !element_read_[std::size_t(b) * Mach5DeviceLayout::elements_per_block + i])
+                    data.input_lines[std::size_t(b) * array_inputs + i] =
+                        int(layout_.level1_line(b, i, physical_.blocks[b].level1_selects[i]));
+        data.pin_clocks = pin_clock_;
         for (unsigned b = 0; b < layout_.blocks(); ++b)
             data.power.push_back(physical_.blocks[b].power);
         std::vector<int> column_signal;  // the signal of each input of the PLA
@@ -352,17 +369,25 @@ class PlacedFit
             entry.cell          = signal.cell;
             entry.assigned      = !design_.pins[n].node && design_.pins[n].number != 0;
             entry.output_enable = signal.output_enable.present();
+            entry.clock_line    = signal.clock_line;
+            entry.clock_term    = signal.clock_term;
+            entry.enable_term   = signal.enable_term;
+            entry.latch_term    = signal.latch_term;
+            entry.set_reset     = signal.set_reset_line;
+            entry.output_term   = signal.output_term;
             std::vector<bool> read(signals_.size(), false);
             for (const auto* function : {&signal.data, &signal.exclusive, &signal.clock, &signal.enable, &signal.reset,
                                          &signal.preset, &signal.output_enable}) {
-                if (!function->present())
-                    continue;
-                for (const auto& pattern : pla_.terms[std::size_t(function->column)])
-                    for (std::size_t i = 0; i < pattern.size() && i < column_signal.size(); ++i)
-                        if (pattern[i] != '-' && column_signal[i] >= 0 && !read[std::size_t(column_signal[i])]) {
-                            read[std::size_t(column_signal[i])] = true;
-                            entry.reads.push_back(column_signal[i]);
-                        }
+                if (function->present())
+                    for (const auto& pattern : pla_.terms[std::size_t(function->column)])
+                        for (std::size_t i = 0; i < pattern.size() && i < column_signal.size(); ++i)
+                            if (pattern[i] != '-' && column_signal[i] >= 0 && !read[std::size_t(column_signal[i])]) {
+                                read[std::size_t(column_signal[i])] = true;
+                                entry.reads.push_back(column_signal[i]);
+                            }
+                // The sum and the XOR term are the data of the macrocell.
+                if (function == &signal.exclusive)
+                    entry.data_reads = entry.reads;
             }
             if (signal.storage != Storage::None && signal.cell >= 0) {
                 const auto cell = unsigned(signal.cell);
@@ -372,7 +397,8 @@ class PlacedFit
                 if (signal.exclusive.present()) {
                     const auto& terms = pla_.terms[std::size_t(signal.exclusive.column)];
                     entry.terms += unsigned(terms.size());
-                    toggles = !signal.exclusive.inverted && terms.size() == 1;
+                    entry.xor_terms = unsigned(terms.size());
+                    toggles         = !signal.exclusive.inverted && terms.size() == 1;
                     for (std::size_t i = 0; toggles && i < terms[0].size(); ++i)
                         toggles = column_signal[i] == int(n) ? terms[0][i] == '1' : terms[0][i] == '-';
                 }
@@ -1002,6 +1028,7 @@ class PlacedFit
     {
         int signal      = -1;
         int from        = -1;  // the segment-interconnect line it listens to, -1 for a source of the segment
+        int source      = -1;  // of a line with a source of the segment: 0 macrocell, 1 pad, 2 clock pin
         unsigned record = 0;
     };
     struct LongLine
@@ -1010,7 +1037,8 @@ class PlacedFit
         unsigned segment = 0, line = 0;
         unsigned record = 0;
     };
-    void occupy(const Record& record, std::pair<unsigned, unsigned> where, const Signal& signal, int from)
+    void occupy(const Record& record, std::pair<unsigned, unsigned> where, const Signal& signal, int from,
+                int source = -1)
     {
         auto& line = lines_[where];
         if (line.signal >= 0)
@@ -1018,6 +1046,7 @@ class PlacedFit
                         " carries " + signals_[std::size_t(line.signal)].name + " already");
         line.signal = number_of(signal);
         line.from   = from;
+        line.source = source;
         line.record = record.line;
     }
 
@@ -1060,7 +1089,7 @@ class PlacedFit
             element_used_[element]                        = true;
             physical_.blocks[block].level2_selects[index] = std::uint8_t(select);
         }
-        occupy(record, where, source, -1);
+        occupy(record, where, source, -1, int(kind));
     }
 
     // The source element of a signal, [32 * block + element]: its macrocell
@@ -2493,6 +2522,8 @@ FuseImage fit_design(const Design& design, const FitterOptions& fitting)
         data.chosen_clocks         = chose("; Clock lines chosen");
         data.chosen_routes         = chose("; Routes chosen");
         fitting.mach5_report->text = render_mach5_report(data);
+        fitting.mach5_report->placement = render_mach5_place_report(data);
+        fitting.mach5_report->timing    = render_mach5_timing_report(data);
     }
     return image;
 }
