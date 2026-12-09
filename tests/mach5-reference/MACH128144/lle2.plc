@@ -7,9 +7,6 @@ Pin 132 g0
 Pin 133 g1
 Pin 134 c
 Pin 139 l0
-Power 0A High
-Slew l1 Fast
-Slew l0 Fast
 Control 0A RI2 l1.C
 Control 0A RI2 l0.C
 Input 0A 10 l0 Local
@@ -190,4 +187,3 @@ FillPinClock 1C 2 1
 FillPinClock 1D 0 1
 FillPinClock 1D 1 1
 FillPinClock 1D 2 1
-FillTurbo On

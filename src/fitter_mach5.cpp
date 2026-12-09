@@ -95,8 +95,7 @@ const std::map<std::string, std::pair<unsigned, unsigned>>& record_kinds()
         {"PINCLOCK", {3, 3}}, {"CLOCK", {3, 3}},        {"CONTROL", {3, 3}},        {"CLUSTER", {3, 3}},
         {"TERM", {4, 4}},     {"INPUT", {4, 4}},        {"FEED", {4, 4}},           {"DRIVE", {4, 4}},
         {"LISTEN", {4, 4}},   {"FILLINPUT", {3, 3}},    {"FILLSOURCE", {4, 4}},     {"FILLCLUSTER", {3, 3}},
-        {"FILLROW", {3, 34}}, {"FILLSETRESET", {3, 3}}, {"FILLLATCHCLOCK", {2, 2}}, {"FILLPINCLOCK", {3, 3}},
-        {"FILLTURBO", {1, 1}}};
+        {"FILLROW", {3, 34}}, {"FILLSETRESET", {3, 3}}, {"FILLLATCHCLOCK", {2, 2}}, {"FILLPINCLOCK", {3, 3}}};
     return kinds;
 }
 
@@ -220,7 +219,7 @@ class PlacedFit
           element_used_(std::size_t(layout_.blocks()) * Mach5DeviceLayout::elements_per_block, false),
           pin_clock_(std::size_t(layout_.blocks()) * 3, -1),
           pin_clock_set_(std::size_t(layout_.blocks()) * 3, false),
-          power_set_(layout_.blocks(), false),
+          power_line_(layout_.blocks(), 0),
           slew_set_(layout_.macrocells, false)
     {
         read_design();
@@ -236,7 +235,7 @@ class PlacedFit
             {"FEED", "DRIVE", "LISTEN"},
             {"INPUT"},
             {"CLUSTER", "FILLCLUSTER", "PINCLOCK"},
-            {"TERM", "CLOCK", "CONTROL", "FILLSETRESET", "FILLLATCHCLOCK", "POWER", "SLEW", "FILLTURBO"},
+            {"TERM", "CLOCK", "CONTROL", "FILLSETRESET", "FILLLATCHCLOCK", "POWER", "SLEW"},
             {},  // the logic of every macrocell
             {"FILLINPUT", "FILLSOURCE", "FILLROW", "FILLPINCLOCK"}};
         for (std::size_t pass = 0; pass < passes.size(); ++pass) {
@@ -244,8 +243,10 @@ class PlacedFit
                 place_logic();
             if (pass == 3)
                 check_routes();
-            if (pass == 6)
+            if (pass == 6) {
                 build_logic();
+                electrical();
+            }
             for (const auto& record : records)
                 if (std::find(passes[pass].begin(), passes[pass].end(), record.kind) != passes[pass].end())
                     apply(record);
@@ -498,8 +499,6 @@ class PlacedFit
             fill_set_reset(record);
         else if (kind == "FILLLATCHCLOCK")
             fill_latch_clock(record);
-        else if (kind == "FILLTURBO")
-            fill_turbo(record);
         else if (kind == "FILLINPUT")
             fill_input(record);
         else if (kind == "FILLSOURCE")
@@ -975,17 +974,19 @@ class PlacedFit
         user.latch_clock = int(record.number(1, 4, "clock line"));
     }
 
-    // Power BLOCK Low|MedLow|MedHigh|High
+    // Power BLOCK Low|MedLow|MedHigh|High: the power level of a block with
+    // logic. Without a record it is High.
     void power(const Record& record)
     {
         const unsigned b = block(record, 0);
-        if (power_set_[b])
+        if (power_line_[b])
             record.fail("block " + block_name(b) + " has a power level already");
-        power_set_[b]             = true;
+        power_line_[b]            = record.line;
         physical_.blocks[b].power = Mach5Power(record.word(1, {"LOW", "MEDLOW", "MEDHIGH", "HIGH"}));
     }
 
-    // Slew SIGNAL Fast|Slow
+    // Slew SIGNAL Fast|Slow: the slew rate of the macrocell of a signal
+    // with logic. Without a record it is fast.
     void slew(const Record& record)
     {
         const auto& user = signal(record, 0);
@@ -996,15 +997,6 @@ class PlacedFit
         slew_set_[std::size_t(user.cell)] = true;
         physical_.blocks[unsigned(user.cell) / cells].fast_slew[unsigned(user.cell) % cells] =
             std::uint8_t(record.word(1, {"SLOW", "FAST"}));
-    }
-
-    // FillTurbo On|Off
-    void fill_turbo(const Record& record)
-    {
-        if (turbo_set_)
-            record.fail("the turbo fuse is set already");
-        turbo_set_      = true;
-        physical_.turbo = std::uint8_t(record.word(0, {"OFF", "ON"}));
     }
 
     // The clock of a line, as one of its registers asks for it.
@@ -1061,12 +1053,7 @@ class PlacedFit
                 continue;
             if (std::find(signal.placed_terms.begin(), signal.placed_terms.end(), false) != signal.placed_terms.end())
                 throw LogicError("a product term of " + signal.name + " has no row: Term record missing");
-            if (!slew_set_[std::size_t(signal.cell)])
-                throw LogicError(signal.name + " has no slew rate: Slew record missing");
-            const unsigned b = unsigned(signal.cell) / cells;
-            if (!power_set_[b])
-                throw LogicError("block " + block_name(b) + ", which holds " + signal.name +
-                                 ", has no power level: Power record missing");
+            const unsigned b              = unsigned(signal.cell) / cells;
             auto& word                    = physical_.blocks[b].macrocells[unsigned(signal.cell) % cells];
             word.xor_term                 = !signal.exclusive.present();
             word.polarity                 = signal.data.inverted;
@@ -1319,6 +1306,33 @@ class PlacedFit
         physical_.blocks[b].word.pin_clock[selector] = std::uint8_t(record.number(2, 4, "clock pin"));
     }
 
+    // The electrical fuses, as DesignDirect's fitter sets them. A block
+    // with logic runs at High and its macrocells with logic have the fast
+    // slew rate, unless a record says otherwise; a block without logic is
+    // at Low and its macrocells are slow. The turbo fuse is set unless
+    // every block is at Low.
+    void electrical()
+    {
+        for (unsigned b = 0; b < layout_.blocks(); ++b) {
+            auto& fields = physical_.blocks[b];
+            bool logic   = false;
+            for (unsigned cell = 0; cell < cells; ++cell) {
+                if (cell_owner_[std::size_t(b) * cells + cell] < 0)
+                    continue;
+                logic = true;
+                if (!slew_set_[std::size_t(b) * cells + cell])
+                    fields.fast_slew[cell] = 1;
+            }
+            if (!logic && power_line_[b])
+                throw LogicError("placement line " + std::to_string(power_line_[b]) + ": block " + block_name(b) +
+                                 " holds no logic: its power level is Low");
+            if (logic && !power_line_[b])
+                fields.power = Mach5Power::High;
+            if (fields.power != Mach5Power::Low)
+                physical_.turbo = 1;
+        }
+    }
+
     // ---- the rest --------------------------------------------------------
     void finish()
     {
@@ -1364,9 +1378,8 @@ class PlacedFit
     std::vector<int> pin_clock_;  // signal of each pin-clock selector
     std::vector<bool> pin_clock_set_;
     std::set<std::pair<unsigned, unsigned>> pin_clock_used_;  // (block, selector) that a register takes
-    std::vector<bool> power_set_;
-    std::vector<bool> slew_set_;  // by macrocell
-    bool turbo_set_ = false;
+    std::vector<unsigned> power_line_;                        // line of the Power record of each block, 0 for none
+    std::vector<bool> slew_set_;                              // by macrocell
 };
 }  // namespace
 

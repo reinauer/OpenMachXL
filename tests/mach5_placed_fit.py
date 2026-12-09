@@ -12,11 +12,17 @@ placement, the fuse counts, every L line, the E field, the fuse checksum and
 the user code. The text before the notes is not compared; it names the tool
 and the date.
 
+The fitter fills resources that no logic uses by the rules of DesignDirect's
+fitter, and tools/mach5_placement.py checks a JEDEC file against the same
+rules. Every fixture must pass that check.
+
 A placement that does not fit the device or the design must be refused. The
 script changes single records of one fixture and requires the message of
-each refusal. Without a placement the fit must say that automatic fitting is
-missing. A PLA that names the device by its library name instead of the
-ordering part number must fit to the same fuses.
+each refusal. A record that states another choice must give another file,
+and one that states what the fitter does without it the same file. Without a
+placement the fit must say that automatic fitting is missing. A PLA that
+names the device by its library name instead of the ordering part number
+must fit to the same fuses.
 """
 import hashlib
 import json
@@ -78,8 +84,10 @@ REFUSED = (
     ('PinClock 1A 2 clk', 'PinClock 1A 2 a', 'a is on no clock pin'),
     ('PinClock 1A 2 clk', '', 'has no clock pin: PinClock record missing'),
     ('Power 0B MedLow', 'Power 0B Medium', 'unknown word Medium'),
-    ('Power 0B MedLow', '', 'has no power level: Power record missing'),
-    ('Slew y1 Fast', '', 'y1 has no slew rate: Slew record missing'),
+    ('Power 0B MedLow', 'Power 0B MedLow\nPower 0B High', 'block 0B has a power level already'),
+    ('Power 0B MedLow', 'Power 0B MedLow\nPower 1B High', 'block 1B holds no logic: its power level is Low'),
+    ('Power 0B MedLow', 'Power 0B MedLow\nSlew y1 Slow\nSlew y1 Fast', 'y1 has a slew rate already'),
+    ('Power 0B MedLow', 'Power 0B MedLow\nSlew a Slow', 'a has no macrocell'),
     ('FillRow 0B 7.2 0 1', 'FillRow 0B 7.1 0 1', 'row 7.1 of block 0B serves y1 and is not constant 0'),
     ('FillRow 0B 7.2 0 1', '', 'row 7.2 of block 0B must be constant 0 for the sum of y1'),
     ('FillSetReset q0 RI0 Reset', '', 'q0 has no set/reset line: FillSetReset record missing'),
@@ -89,7 +97,13 @@ REFUSED = (
     ('FillSource 0A Cell 3 98', 'FillSource 0C Pad 2 114', 'line 114 carries a'),
     ('FillCluster 0A 3 3', 'FillCluster 0A 3 11', 'macrocell 11 cannot take cluster 3'),
     ('FillPinClock 0A 0 1', 'FillPinClock 1A 2 1', 'that pin-clock selector is set already'),
-    ('FillTurbo On', 'FillTurbo On\nFillTurbo Off', 'the turbo fuse is set already'),
+)
+# Changes that the fitter must accept: a record that states another choice gives another file, a
+# record that states what the fitter does without it gives the same file.
+ACCEPTED = (
+    ('Power 0B MedLow', '', False),
+    ('Power 0B MedLow', 'Power 0B MedLow\nSlew y1 Slow', False),
+    ('Power 0B MedLow', 'Power 0B MedLow\nPower 0D High\nSlew y1 Fast', True),
 )
 
 failures = []
@@ -105,6 +119,9 @@ with tempfile.TemporaryDirectory() as directory:
         translation = Translation(reference, case['name'])
         if translation.pla() != pla or translation.plc(f"{case['name']}.JED") != placement:
             failures.append(f'{label}: the .pla or the .plc is not what tools/mach5_placement.py writes')
+            continue
+        if translation.differences:
+            failures.append(f'{label}: not filled by the rules of the fitter: {"; ".join(translation.differences)}')
             continue
         result, written = fit(Path(directory) / str(index), case['name'], pla, placement, case['options'])
         if written is None:
@@ -133,6 +150,15 @@ with tempfile.TemporaryDirectory() as directory:
         if written is not None or not result.returncode or message not in error:
             failures.append(f'{record} -> {replacement or "(removed)"}: expected a refusal with "{message}", '
                             f'got {error.strip() or "a JEDEC file"}')
+    for index, (record, replacement, same) in enumerate(ACCEPTED):
+        if placement.count(record + '\n') != 1:
+            raise AssertionError(f'pwr5.plc has no single record {record}')
+        changed = placement.replace(record + '\n', replacement + '\n' if replacement else '')
+        result, written = fit(work / f'accepted{index}', 'pwr5', pla, changed)
+        if written is None or (records(written) == records(reference)) != same:
+            failures.append(f'{record} -> {replacement or "(removed)"}: expected '
+                            f'{"the same" if same else "another"} file, got '
+                            f'{result.stderr.decode(errors="replace").strip() or "a JEDEC file"}')
     result, written = fit(work / 'unplaced', 'pwr5', pla, None)
     if written is not None or b'automatic fitting of MACH 5 devices is not implemented yet' not in result.stderr:
         failures.append(f'no placement: {result.stderr.decode(errors="replace").strip() or "a JEDEC file"}')
@@ -144,7 +170,7 @@ with tempfile.TemporaryDirectory() as directory:
     if named == pla or written is None or \
             records(written) != records(reference).replace(b'AMD M5-128/68-10YC *', b'AMD M5-128/68-YC *'):
         failures.append(f'device by library name: {result.stderr.decode(errors="replace").strip() or "another file"}')
-    print(f'{len(REFUSED)} wrong placements refused')
+    print(f'{len(REFUSED)} wrong placements refused, {len(ACCEPTED)} other placements fitted')
 if failures:
     print('\n'.join(failures), file=sys.stderr)
     sys.exit(1)

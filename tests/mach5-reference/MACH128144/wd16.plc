@@ -10,9 +10,6 @@ Pin 136 x5
 Pin 137 x6
 Pin 138 y0
 Pin 139 x7
-Power 0A High
-Slew y1 Fast
-Slew y0 Fast
 Cluster 0A 5 y0
 Cluster 0A 6 y0
 Cluster 0A 7 y0
@@ -185,4 +182,3 @@ FillSource 1C Cell 5 2
 FillSource 1C Cell 12 50
 FillSource 1C Cell 14 9
 FillSource 1C Pad 14 126
-FillTurbo On

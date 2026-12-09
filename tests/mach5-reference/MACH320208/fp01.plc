@@ -10,11 +10,6 @@ Pin 48 y1
 Pin 46 c
 Pin 25 clk
 Power 1A MedHigh
-Slew y2 Fast
-Slew q0 Fast
-Slew y3 Fast
-Slew y0 Fast
-Slew y1 Fast
 PinClock 1A 2 clk
 Clock 1A 2 q0
 Cluster 1A 11 y1
@@ -337,4 +332,3 @@ FillPinClock 4C 2 1
 FillPinClock 4D 0 1
 FillPinClock 4D 1 1
 FillPinClock 4D 2 1
-FillTurbo On

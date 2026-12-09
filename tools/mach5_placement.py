@@ -21,6 +21,11 @@ NAME.pla +p NAME.plc` writes the JEDEC file again from the two files. The
 README describes the records. Records whose first word begins with `Fill`
 describe what the fitter left in resources that no logic uses.
 
+Where the native fitter fills unused resources by the rules of DesignDirect's
+fitter, the placement has no record. The script applies the same rules and
+warns of every fuse that the file holds otherwise; `machfitr` then writes
+that fuse as the rules give it, not as the file has it.
+
 The script refuses a file that holds something the records cannot state.
 """
 import argparse
@@ -174,7 +179,9 @@ class Translation:
         self.title = title
         self.device = device = Device(jedec.device)
         self.image = image = Image(device, jedec.fuses, jedec.electrical_fuses)
+        self.fuses, self.electrical_fuses = jedec.fuses, jedec.electrical_fuses
         self.records = {}               # kind -> lines, in the order they are found
+        self.differences = []           # fuses that the fitter's rules for unused resources set otherwise
         self.functions = []             # (output label, [{signal: '0' or '1'}])
         self.read_names(data)
 
@@ -313,6 +320,14 @@ class Translation:
         line = ' '.join([kind, *map(str, fields)])
         if line not in lines:
             lines.append(line)
+
+    def expect(self, what, addresses, wanted, electrical=False):
+        """Fuses of a resource that no logic uses: what DesignDirect's fitter writes there."""
+        held = self.electrical_fuses if electrical else self.fuses
+        for address, bit in zip(addresses, wanted):
+            if held[address] != bit:
+                self.differences.append(f'{"electrical fuse" if electrical else "fuse"} {address} ({what}) is '
+                                        f'{held[address]}, the fitter writes {bit}')
 
     @staticmethod
     def no_users():
@@ -534,18 +549,25 @@ class Translation:
                     self.add('FillPinClock', name, selector, pin)
 
     def electrical(self):
-        image = self.image
+        """Power and slew rate are choices where there is logic: High and fast unless a record says
+        otherwise. A block without logic is at Low, its macrocells are slow, and the turbo fuse is set
+        unless every block is at Low."""
+        image, blocks = self.image, self.device.blocks
         used = {b for b, _ in self.clusters}
-        for b in range(self.device.blocks):
-            if b in used or image.power[b] != 'Low':
+        for b in range(blocks):
+            first = 18 * (blocks - 1 - b)
+            if b not in used:
+                self.expect(f'power of block {block_name(b)}', (first, first + 1), (0, 0), electrical=True)
+            elif image.power[b] != 'High':
                 self.add('Power', block_name(b), image.power[b])
             for m in range(16):
-                if (b, m) in self.cell_signal:
-                    self.add('Slew', self.cell_signal[b, m], 'Fast' if image.fast[b][m] else 'Slow')
-                elif image.fast[b][m]:
-                    raise Untranslatable(f'block {block_name(b)}: fast slew on unused macrocell {m}')
-        if image.turbo:
-            self.add('FillTurbo', 'On')
+                if (b, m) not in self.cell_signal:
+                    self.expect(f'slew rate of macrocell {m} of block {block_name(b)}', (first + 2 + 15 - m,), (0,),
+                                electrical=True)
+                elif not image.fast[b][m]:
+                    self.add('Slew', self.cell_signal[b, m], 'Slow')
+        turbo = any(image.power[b] != 'Low' for b in used)
+        self.expect('turbo', (18 * blocks,), (int(turbo),), electrical=True)
 
     # ---- text -------------------------------------------------------------
     def pla(self):
@@ -603,7 +625,7 @@ class Translation:
             text += self.records.pop(kind, [])
         text.append('; What the fitter left in resources that no logic uses')
         for kind in ('FillInput', 'FillSource', 'FillCluster', 'FillRow', 'FillSetReset', 'FillLatchClock',
-                     'FillPinClock', 'FillTurbo'):
+                     'FillPinClock'):
             text += self.records.pop(kind, [])
         assert not self.records, self.records
         return '\n'.join(text + [''])
@@ -626,6 +648,11 @@ def main(argv=None):
         directory = arguments.output or path.parent
         (directory / f'{path.stem}.pla').write_text(translation.pla())
         (directory / f'{path.stem}.plc').write_text(translation.plc(path.name))
+        for difference in translation.differences:
+            print(f'{path}: warning: {difference}', file=sys.stderr)
+        if translation.differences:
+            print(f'{path}: warning: machfitr writes these {len(translation.differences)} fuses as the fitter '
+                  f'does, not as the file has them', file=sys.stderr)
     return status
 
 

@@ -10,10 +10,6 @@ Pin 6 e1
 Pin 25 ck0
 Pin 28 ck1
 Pin 129 ck2
-Power 0A High
-Slew q2 Fast
-Slew q0 Fast
-Slew q1 Fast
 PinClock 0A 2 ck2
 PinClock 0A 0 ck0
 PinClock 0A 1 ck1
@@ -328,4 +324,3 @@ FillPinClock 3C 2 3
 FillPinClock 3D 0 3
 FillPinClock 3D 1 3
 FillPinClock 3D 2 3
-FillTurbo On

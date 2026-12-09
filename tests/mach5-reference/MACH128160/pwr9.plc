@@ -11,14 +11,8 @@ Pin 72 q0
 Pin 19 clk
 Power 0A MedHigh
 Power 0B MedLow
-Power 0D High
 Power 1A Low
 Power 1D MedLow
-Slew y0 Fast
-Slew y1 Fast
-Slew y3 Fast
-Slew y2 Fast
-Slew q0 Fast
 PinClock 1D 2 clk
 Clock 1D 2 q0
 Cluster 0B 7 y1
@@ -272,4 +266,3 @@ FillPinClock 1C 1 1
 FillPinClock 1C 2 1
 FillPinClock 1D 0 1
 FillPinClock 1D 1 1
-FillTurbo On

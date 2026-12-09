@@ -10,11 +10,6 @@ Pin 41 y1
 Pin 40 c
 Pin 17 clk
 Power 1A Low
-Slew y0 Fast
-Slew q0 Fast
-Slew y3 Fast
-Slew y2 Fast
-Slew y1 Fast
 PinClock 1A 2 clk
 Clock 1A 2 q0
 Cluster 1A 11 y1
