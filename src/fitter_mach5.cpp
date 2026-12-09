@@ -91,11 +91,11 @@ struct Record
 const std::map<std::string, std::pair<unsigned, unsigned>>& record_kinds()
 {
     static const std::map<std::string, std::pair<unsigned, unsigned>> kinds{
-        {"PIN", {2, 3}},      {"NODE", {2, 3}},         {"POWER", {2, 2}},          {"SLEW", {2, 2}},
-        {"PINCLOCK", {3, 3}}, {"CLOCK", {3, 3}},        {"CONTROL", {3, 3}},        {"CLUSTER", {3, 3}},
-        {"TERM", {4, 4}},     {"INPUT", {4, 4}},        {"FEED", {4, 4}},           {"DRIVE", {4, 4}},
-        {"LISTEN", {4, 4}},   {"FILLINPUT", {3, 3}},    {"FILLSOURCE", {4, 4}},     {"FILLCLUSTER", {3, 3}},
-        {"FILLROW", {3, 34}}, {"FILLSETRESET", {3, 3}}, {"FILLLATCHCLOCK", {2, 2}}, {"FILLPINCLOCK", {3, 3}}};
+        {"PIN", {2, 3}},      {"NODE", {2, 3}},        {"POWER", {2, 2}},      {"SLEW", {2, 2}},
+        {"PINCLOCK", {3, 3}}, {"CLOCK", {3, 3}},       {"CONTROL", {3, 3}},    {"CLUSTER", {3, 3}},
+        {"TERM", {4, 4}},     {"INPUT", {4, 4}},       {"FEED", {4, 4}},       {"DRIVE", {4, 4}},
+        {"LISTEN", {4, 4}},   {"FILLINPUT", {3, 3}},   {"FILLSOURCE", {4, 4}}, {"FILLCLUSTER", {3, 3}},
+        {"FILLROW", {3, 34}}, {"FILLSETRESET", {3, 3}}};
     return kinds;
 }
 
@@ -171,7 +171,6 @@ struct Signal
     bool idle_preset   = false;  // FillSetReset: Preset
     bool idle_line     = false;  // the line comes from FillSetReset
     int output_term    = -1;     // Control: OE0 or OE1, 0-1
-    int latch_clock    = -1;     // FillLatchClock
 };
 
 // What a row of the AND array has to hold.
@@ -218,7 +217,6 @@ class PlacedFit
           input_filled_(std::size_t(layout_.blocks()) * array_inputs, false),
           element_used_(std::size_t(layout_.blocks()) * Mach5DeviceLayout::elements_per_block, false),
           pin_clock_(std::size_t(layout_.blocks()) * 3, -1),
-          pin_clock_set_(std::size_t(layout_.blocks()) * 3, false),
           power_line_(layout_.blocks(), 0),
           slew_set_(layout_.macrocells, false)
     {
@@ -235,9 +233,9 @@ class PlacedFit
             {"FEED", "DRIVE", "LISTEN"},
             {"INPUT"},
             {"CLUSTER", "FILLCLUSTER", "PINCLOCK"},
-            {"TERM", "CLOCK", "CONTROL", "FILLSETRESET", "FILLLATCHCLOCK", "POWER", "SLEW"},
+            {"TERM", "CLOCK", "CONTROL", "FILLSETRESET", "POWER", "SLEW"},
             {},  // the logic of every macrocell
-            {"FILLINPUT", "FILLSOURCE", "FILLROW", "FILLPINCLOCK"}};
+            {"FILLINPUT", "FILLSOURCE", "FILLROW"}};
         for (std::size_t pass = 0; pass < passes.size(); ++pass) {
             if (pass == 1)
                 place_logic();
@@ -497,8 +495,6 @@ class PlacedFit
             slew(record);
         else if (kind == "FILLSETRESET")
             fill_set_reset(record);
-        else if (kind == "FILLLATCHCLOCK")
-            fill_latch_clock(record);
         else if (kind == "FILLINPUT")
             fill_input(record);
         else if (kind == "FILLSOURCE")
@@ -507,8 +503,6 @@ class PlacedFit
             fill_cluster(record);
         else if (kind == "FILLROW")
             fill_row(record);
-        else if (kind == "FILLPINCLOCK")
-            fill_pin_clock(record);
     }
 
     void place_pin(const Record& record, const std::string& name, Signal& signal)
@@ -883,9 +877,8 @@ class PlacedFit
         auto& held = pin_clock_[std::size_t(b) * 3 + selector];
         if (held >= 0)
             record.fail("that pin-clock selector takes " + signals_[std::size_t(held)].name + " already");
-        held                                          = number_of(source);
-        pin_clock_set_[std::size_t(b) * 3 + selector] = true;
-        physical_.blocks[b].word.pin_clock[selector]  = std::uint8_t(source.clock_pin);
+        held                                         = number_of(source);
+        physical_.blocks[b].word.pin_clock[selector] = std::uint8_t(source.clock_pin);
     }
 
     // Clock BLOCK LINE SIGNAL: a register takes a clock line of its block
@@ -960,18 +953,6 @@ class PlacedFit
         user.set_reset_line = int(record.word(1, {"RI0", "RI1", "RI2"}));
         user.idle_preset    = record.word(2, {"RESET", "PRESET"}) == 1;
         user.idle_line      = true;
-    }
-
-    // FillLatchClock SIGNAL LINE: the clock line that a latch names. A
-    // latch has no clock; its enable is RI2.
-    void fill_latch_clock(const Record& record)
-    {
-        auto& user = signal(record, 0);
-        if (user.storage != Storage::Latch)
-            record.fail(user.name + " is no latch");
-        if (user.latch_clock >= 0)
-            record.fail(user.name + " has a clock line already");
-        user.latch_clock = int(record.number(1, 4, "clock line"));
     }
 
     // Power BLOCK Low|MedLow|MedHigh|High: the power level of a block with
@@ -1093,8 +1074,6 @@ class PlacedFit
                     throw LogicError(signal.clock.label + " has no control term: Control record missing");
                 claim(b, row_ri2, function_content(b, signal.clock));
                 set_reset_polarity(2, signal.clock.inverted, signal.clock.label);
-                if (signal.latch_clock >= 0)
-                    word.clock = std::uint8_t(signal.latch_clock);
             }
             // A pin's macrocell drives the pin, through an enable term if
             // it has one. A node drives nothing, unless logic reads it
@@ -1108,8 +1087,11 @@ class PlacedFit
                 word.output_enable = !signal.node || signal.pad_read ? 0 : 3;
             }
         }
-        for (unsigned b = 0; b < layout_.blocks(); ++b)
+        for (unsigned b = 0; b < layout_.blocks(); ++b) {
             block_word(b, clocks[b], inverted[b]);
+            rest_latches(b, clocks[b]);
+        }
+        fill_pin_clocks();
     }
 
     void register_clock(const Signal& signal, unsigned b, std::array<std::optional<ClockUse>, 4>& clocks)
@@ -1293,17 +1275,127 @@ class PlacedFit
         }
     }
 
-    // FillPinClock BLOCK SELECTOR CLOCK: the clock pin, 0 to 3, that a
-    // pin-clock selector without a register names.
-    void fill_pin_clock(const Record& record)
+    // A latch has no clock: its enable is RI2. On the dies with fewer than
+    // five segments DesignDirect's fitter gives it a clock line all the
+    // same, as if it were a register on the rising edge of the first clock
+    // pin whose clock enable is constant 0. The fitter gives out the clock
+    // lines of a block to the registers on product-term clocks first, then
+    // to the registers on clock pins and to the latches in the order of
+    // their macrocells. A latch therefore sees the lines of the registers
+    // below it. It shares a line that rests on the first clock pin with
+    // its enable at constant 0; else it takes a free line: 2 unless line 3
+    // is the term CK3, then 0, then 1.
+    void rest_latches(unsigned b, const std::array<std::optional<ClockUse>, 4>& clocks)
     {
-        const unsigned b        = block(record, 0);
-        const unsigned selector = record.number(1, 3, "pin-clock selector");
-        const auto at           = std::size_t(b) * 3 + selector;
-        if (pin_clock_set_[at])
-            record.fail("that pin-clock selector is set already");
-        pin_clock_set_[at]                           = true;
-        physical_.blocks[b].word.pin_clock[selector] = std::uint8_t(record.number(2, 4, "clock pin"));
+        if (layout_.segments >= 5)
+            return;
+        const bool term0 = clocks[0] && !clocks[0]->pin;
+        const bool term3 = clocks[3] && !clocks[3]->pin;
+        // Lines in use at this point of the fitter's order. Both edges of
+        // one clock pin are set up before the macrocells are visited.
+        std::array<bool, 4> used{term0, false, false, term3};
+        if (clocks[2] && clocks[3] && clocks[3]->pin)
+            used[2] = used[3] = true;
+        // The clock pin of each selector, and the terms CK0 to CK3 that are
+        // constant 0: the unused edge of line 1, and the enables of the
+        // lines that latches rest on.
+        std::array<int, 3> pin{};
+        for (unsigned selector = 0; selector < 3; ++selector) {
+            const int source = pin_clock_[std::size_t(b) * 3 + selector];
+            pin[selector]    = source < 0 ? -1 : signals_[std::size_t(source)].clock_pin;
+        }
+        std::array<bool, 4> low{};
+        if (clocks[1])
+            low[clocks[1]->rising ? 2 : 1] = true;
+        bool rising0 = true;
+        for (unsigned cell = 0; cell < cells; ++cell) {
+            const int owner = cell_owner_[std::size_t(b) * cells + cell];
+            if (owner < 0)
+                continue;
+            const auto& signal = signals_[std::size_t(owner)];
+            if (signal.storage == Storage::Register && signal.clock_line >= 0) {
+                used[std::size_t(signal.clock_line)] = true;
+                if (signal.clock_line == 3)
+                    used[2] = true;
+                if (signal.clock_line == 0)
+                    rising0 = clocks[0]->rising;
+            }
+            if (signal.storage != Storage::Latch)
+                continue;
+            unsigned line = 0;
+            if (used[2] && !term3 && pin[2] == 0 && low[3])
+                line = 2;
+            else if (used[0] && !term0 && pin[0] == 0 && rising0 && low[0])
+                line = 0;
+            else if (used[1] && pin[1] == 0 && low[1])
+                line = 1;
+            else if (!used[2] && !term3)
+                line = 2;
+            else if (!used[0])
+                line = 0;
+            else if (!used[1])
+                line = 1;
+            else
+                throw LogicError("block " + block_name(b) + " has no clock line left for the latch " + signal.name +
+                                 " to rest on");
+            physical_.blocks[b].macrocells[cell].clock = std::uint8_t(line);
+            if (used[line])
+                continue;
+            // A new line: its selector takes the first clock pin and its
+            // enable is constant 0.
+            used[line]                               = true;
+            pin[line]                                = 0;
+            physical_.blocks[b].word.pin_clock[line] = 0;
+            resting_.insert({b, line});
+            const std::string user = "the clock line that the latch " + signal.name + " rests on";
+            if (line == 0) {
+                rising0 = true;
+                low[0]  = true;
+                claim(b, row_ck0, Content::Zero, user);
+            } else if (line == 1) {
+                low[1] = low[2] = true;
+                claim(b, row_ck1, Content::Zero, user);
+                claim(b, row_ck2, Content::Zero, user);
+            } else {
+                low[3] = true;
+                claim(b, row_ck3, Content::Zero, user);
+            }
+        }
+    }
+
+    // A pin-clock selector that no clock line uses names a clock pin all
+    // the same. DesignDirect's fitter gives all of them the first clock pin
+    // that is neither the clock of a block nor read as a signal. If there
+    // is none, they take in turn the clock pins that are read as signals
+    // but are no clock of a block, or all four in turn if there is none of
+    // those either.
+    void fill_pin_clocks()
+    {
+        std::array<bool, 4> clock{}, read{};
+        const auto taken = [&](unsigned b, unsigned selector) {
+            return pin_clock_used_.count({b, selector}) || resting_.count({b, selector});
+        };
+        for (unsigned b = 0; b < layout_.blocks(); ++b)
+            for (unsigned selector = 0; selector < 3; ++selector)
+                if (taken(b, selector))
+                    clock[physical_.blocks[b].word.pin_clock[selector]] = true;
+        std::vector<std::uint8_t> ring;
+        int spare = -1;
+        for (unsigned k = 0; k < 4; ++k) {
+            read[k] = physical_.clock_selects[k] != Mach5DeviceLayout::unconnected;
+            if (!clock[k] && !read[k] && spare < 0)
+                spare = int(k);
+            if (!clock[k] && read[k])
+                ring.push_back(std::uint8_t(k));
+        }
+        if (ring.empty())
+            ring = {0, 1, 2, 3};
+        std::size_t next = 0;
+        for (unsigned b = 0; b < layout_.blocks(); ++b)
+            for (unsigned selector = 0; selector < 3; ++selector)
+                if (!taken(b, selector))
+                    physical_.blocks[b].word.pin_clock[selector] =
+                        spare >= 0 ? std::uint8_t(spare) : ring[next++ % ring.size()];
     }
 
     // The electrical fuses, as DesignDirect's fitter sets them. A block
@@ -1375,9 +1467,9 @@ class PlacedFit
     std::vector<bool> element_used_;                             // source elements that drive a line
     std::map<std::pair<unsigned, unsigned>, Line> lines_;        // (segment, line)
     std::map<unsigned, LongLine> long_lines_;
-    std::vector<int> pin_clock_;  // signal of each pin-clock selector
-    std::vector<bool> pin_clock_set_;
+    std::vector<int> pin_clock_;                              // signal of each pin-clock selector
     std::set<std::pair<unsigned, unsigned>> pin_clock_used_;  // (block, selector) that a register takes
+    std::set<std::pair<unsigned, unsigned>> resting_;         // (block, selector) that a latch rests on
     std::vector<unsigned> power_line_;                        // line of the Power record of each block, 0 for none
     std::vector<bool> slew_set_;                              // by macrocell
 };
