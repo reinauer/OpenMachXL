@@ -444,8 +444,8 @@ term of a cluster as `CLUSTER.TERM`.
 | --- | --- |
 | `Pin PIN SIGNAL` | The pin of a signal, by number or by ball. As in the placements of the other families, a further word is ignored. |
 | `Node NUMBER SIGNAL` | The macrocell of a buried signal: 16 × block + macrocell + 2. A further word is ignored. |
-| `Power BLOCK LEVEL` | Power of a block with logic: `Low`, `MedLow`, `MedHigh` or `High`. |
-| `Slew SIGNAL Fast` or `Slow` | Slew rate of the macrocell of a signal with logic. |
+| `Power BLOCK LEVEL` | Power of a block with logic: `Low`, `MedLow`, `MedHigh` or `High`. Without the record it is `High`. |
+| `Slew SIGNAL Fast` or `Slow` | Slew rate of the macrocell of a signal with logic. Without the record it is fast. |
 | `PinClock BLOCK SELECTOR SIGNAL` | The clock pin of a block's clock line 0 (selector 0), clock line 1 (selector 1) or clock lines 2 and 3 (selector 2). |
 | `Clock BLOCK LINE SIGNAL` | The clock line of a register on a clock pin. Line 2 is the rising and line 3 the falling edge of their pin. |
 | `Control BLOCK TERM SIGNAL.FUNCTION` | The control term of a function: `OE` in `OE0` or `OE1`; `RE` or `PR` in `RI0` to `RI2`; the enable `C` of a latch in `RI2`; a product-term clock `C` in `CK0` or `CK3`; the clock enable `CE` in the term of its clock line. |
@@ -456,9 +456,11 @@ term of a cluster as `CLUSTER.TERM`.
 | `Drive LONG SIGNAL SEGMENT LINE` | A block-interconnect line of a segment drives a segment-interconnect line. |
 | `Listen SEGMENT LINE SIGNAL LONG` | A block-interconnect line of a segment takes a segment-interconnect line. |
 
-The other kinds state what DesignDirect's fitter writes into resources that
-no logic uses. A file needs them to equal DesignDirect's. They do not change
-the logic of the device.
+Resources that no logic uses are filled the way DesignDirect's fitter fills
+them, so that the file equals DesignDirect's. The fit derives the electrical
+fuses of blocks and macrocells without logic and the turbo fuse. The kinds
+below state the rest of that fill. They do not change the logic of the
+device.
 
 | Record | Fill |
 | --- | --- |
@@ -469,7 +471,6 @@ the logic of the device.
 | `FillSetReset SIGNAL TERM Reset` or `Preset` | The set/reset term, constant 0, that a register without set and reset names. |
 | `FillLatchClock SIGNAL LINE` | The clock line that a latch names. |
 | `FillPinClock BLOCK SELECTOR CLOCK` | The clock pin, 0 to 3, of a pin-clock selector that no register uses. |
-| `FillTurbo On` or `Off` | The turbo fuse. |
 
 The PLA of a MACH 5 design uses the output functions above with these
 differences:
@@ -491,7 +492,9 @@ have no effect and give a warning.
 `tools/mach5_placement.py FILE.JED` reads a JEDEC file of DesignDirect and
 writes `FILE.pla` and `FILE.plc`: the logic as the fuses hold it, and the
 placement in these records. `machfitr FILE.pla +p FILE.plc` writes the
-JEDEC file again.
+JEDEC file again. The script warns of every fuse of an unused resource that
+the file does not hold the way the fitter fills it; `machfitr` writes such a
+fuse the fitter's way.
 
 ## Regression tests
 

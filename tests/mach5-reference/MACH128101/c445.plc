@@ -10,11 +10,6 @@ Pin 20 a1
 Pin 21 y1
 Pin 22 a2
 Pin 23 a3
-Power 1B High
-Slew y2 Fast
-Slew y3 Fast
-Slew y0 Fast
-Slew y1 Fast
 Cluster 1B 2 y2
 Cluster 1B 3 y3
 Cluster 1B 7 y0
@@ -152,4 +147,3 @@ FillRow 1B 3.2 0 1
 FillRow 1B 3.3 0 1
 FillRow 1B 7.2 0 1
 FillRow 1B 7.3 0 1
-FillTurbo On

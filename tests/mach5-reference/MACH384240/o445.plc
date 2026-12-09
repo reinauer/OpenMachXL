@@ -9,11 +9,6 @@ Pin 67 a2
 Pin 68 y0
 Pin 69 y1
 Pin 70 a3
-Power 1B High
-Slew y3 Fast
-Slew y2 Fast
-Slew y0 Fast
-Slew y1 Fast
 Control 1B OE0 y3.OE
 Control 1B OE0 y2.OE
 Control 1B OE0 y0.OE
@@ -326,4 +321,3 @@ FillCluster 1B 9 13
 FillCluster 1B 10 14
 FillRow 1B 3.2 0 1
 FillRow 1B 3.3 0 1
-FillTurbo On

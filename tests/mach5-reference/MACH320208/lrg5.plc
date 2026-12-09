@@ -10,10 +10,6 @@ Pin 9 d1
 Pin 25 g
 Pin 28 ck0
 Pin 129 ck1
-Power 0A High
-Slew q1 Fast
-Slew q0 Fast
-Slew l0 Fast
 PinClock 0A 2 ck1
 PinClock 0A 0 ck0
 Clock 0A 2 q1
@@ -340,4 +336,3 @@ FillPinClock 4C 2 3
 FillPinClock 4D 0 3
 FillPinClock 4D 1 3
 FillPinClock 4D 2 3
-FillTurbo On

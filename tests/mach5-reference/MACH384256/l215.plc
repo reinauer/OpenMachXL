@@ -6,9 +6,6 @@ Pin E18 q0
 Pin F17 a2
 Pin F18 q1
 Pin K19 clk
-Power 0A High
-Slew q0 Fast
-Slew q1 Fast
 Control 0A RI2 q0.C
 Control 0A RI2 q1.C
 Input 0A 18 a0 Local
@@ -391,4 +388,3 @@ FillPinClock 5C 2 1
 FillPinClock 5D 0 1
 FillPinClock 5D 1 1
 FillPinClock 5D 2 1
-FillTurbo On

@@ -9,13 +9,6 @@ Pin 125 y1
 Pin 177 y2
 Pin 129 g2
 Pin 132 g3
-Power 0A High
-Power 3D High
-Power 5B High
-Slew q0 Fast
-Slew y0 Fast
-Slew y1 Fast
-Slew y2 Fast
 PinClock 0A 2 g2
 Clock 0A 2 q0
 Cluster 5B 7 y2
@@ -310,4 +303,3 @@ FillRow 0A RI0 0 1
 FillRow 5B 7.2 0 1
 FillRow 5B 7.3 0 1
 FillSetReset q0 RI0 Reset
-FillTurbo On

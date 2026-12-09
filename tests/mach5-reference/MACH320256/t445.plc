@@ -6,9 +6,6 @@ Pin V13 a1
 Pin Y14 a2
 Pin W13 q0
 Pin K19 clk
-Power 1B High
-Slew q1 Fast
-Slew q0 Fast
 PinClock 1B 2 clk
 Clock 1B 2 q1
 Clock 1B 2 q0
@@ -374,4 +371,3 @@ FillPinClock 4C 2 1
 FillPinClock 4D 0 1
 FillPinClock 4D 1 1
 FillPinClock 4D 2 1
-FillTurbo On
