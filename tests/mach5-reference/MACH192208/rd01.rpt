@@ -1,0 +1,874 @@
+Design_Summary
+~~~~~~~~~~~~~~
+  Total Input Pins :                 38
+  Total Output Pins :                36
+  Total Bidir I/O Pins :              0
+  Total Flip-Flops :                 25
+  Total Product Terms :             114
+  Total Reserved Pins :               0
+
+Device_Resource_Summary
+~~~~~~~~~~~~~~~~~~~~~~~
+                                 Total
+                               Available  Used  Available  Utilization
+Dedicated Pins
+  Input-Only Pins                ..       ..     ..    -->    ..
+  Clock/Input Pins                4        1      3    -->    25
+I/O Pins                        160       73     87    -->    45
+Logic Macrocells                192       78    114    -->    40
+  Unusable Macrocells            ..        0     ..
+
+Central Switch Matrix Outputs   384      276    108    -->    71
+Logical Product Terms           768      114    654    -->    14
+Product Term Clusters           192       78    114    -->    40
+Segment Interconnect Lines      128       75     53    -->    58
+
+Blocks_Resource_Summary
+~~~~~~~~~~~~~~~~~~~~~~~
+                                                                    # of PT
+                     I/O    Input  Macrocells   Macrocells   logic  clusters
+            Fanin    Pins    Regs Used Unusable  available    PTs   available
+------------------------------------------------------------------------------
+Maximum
+  Segment    128      *(1)     8   --     --         64      256       64
+  Block       32      *(1)     2   --     --         16       64       16
+------------------------------------------------------------------------------
+------------------------------------------------------------------------------
+Segment 0     71     21/48     0   26      0         38       38       26
+
+  Block 0A    24      6/16     0    4      0         12        8        4
+  Block 0B    24      9/16     0    4      0         12        8        4
+  Block 0C    20      0/0      0   14      0          2       14       14
+  Block 0D    24      6/16     0    4      0         12        8        4
+------------------------------------------------------------------------------
+Segment 1     73     21/48     0   26      0         38       38       26
+
+  Block 1A    24      6/16     0    4      0         12        8        4
+  Block 1B    24      9/16     0    4      0         12        8        4
+  Block 1C    20      0/0      0   14      0          2       14       14
+  Block 1D    24      6/16     0    4      0         12        8        4
+------------------------------------------------------------------------------
+Segment 2     70     31/64     0   26      0         38       38       26
+
+  Block 2A    24      5/16     0    4      0         12        8        4
+  Block 2B    24      9/16     0    4      0         12        8        4
+  Block 2C    20     11/16     0   14      0          2       14       14
+  Block 2D    24      6/16     0    4      0         12        8        4
+------------------------------------------------------------------------------
+
+<Note> 1 : For MACH5 devices, the number of IOs depends on the block.
+<Note> 2 : Four rightmost columns above reflect last status of the placement process.
+
+Pinout_Listing
+~~~~~~~~~~~~~~
+      |      |Seg/|        |
+      | Pin  |Blk |Assigned|
+Pin No| Type |Pad |Pin     | Signal name
+---------------------------------------------------------------------------
+    1 | JTAG |    |        |
+    2 |  I_O |0A12|        |
+    3 |  I_O |0A13|        |o0_13
+    4 |  I_O |0A14|        |
+    5 |  I_O |0A15|        |o0_15
+    6 |  I_O |0B15|    *   |f1_15
+    7 |  I_O |0B14|    *   |f1_14
+    8 |  I_O |0B13|        |
+    9 |  I_O |0B12|        |o1_12
+   10 |  Vcc |    |        |
+   11 |  GND |    |        |
+   12 |  I_O |0B11|        |
+   13 |  I_O |0B10|    *   |i1_10
+   14 |  I_O |0B09|        |
+   15 |  I_O |0B08|        |o1_8
+   16 |  I_O |0B07|    *   |i1_7
+   17 |  I_O |0B06|        |
+   18 |  I_O |0B05|        |o1_5
+   19 |  I_O |0B04|        |o1_4
+   20 |  GND |    |        |
+   21 |  I_O |0B03|        |
+   22 |  I_O |0B02|        |
+   23 |  I_O |0B01|        |
+   24 |  I_O |0B00|    *   |f1_0
+   25 | CkIn |    |        |clk
+   26 |  Vcc |    |        |
+   27 |  GND |    |        |
+   28 | CkIn |    |        |
+   29 |  I_O |1B00|    *   |f5_0
+   30 |  I_O |1B01|    *   |i5_1
+   31 |  I_O |1B02|        |
+   32 |  I_O |1B03|        |
+   33 |  GND |    |        |
+   34 |  I_O |1B04|        |
+   35 |  I_O |1B05|        |
+   36 |  I_O |1B06|        |
+   37 |  I_O |1B07|        |o5_7
+   38 |  I_O |1B08|        |
+   39 |  I_O |1B09|        |o5_9
+   40 |  I_O |1B10|    *   |i5_10
+   41 |  I_O |1B11|        |o5_11
+   42 |  GND |    |        |
+   43 |  Vcc |    |        |
+   44 |  I_O |1B12|        |
+   45 |  I_O |1B13|        |o5_13
+   46 |  I_O |1B14|    *   |f5_14
+   47 |  I_O |1B15|    *   |f5_15
+   48 |  I_O |1A15|    *   |i4_15
+   49 |  I_O |1A14|        |
+   50 |  I_O |1A13|        |
+   51 |  I_O |1A12|        |
+   52 | JTAG |    |        |
+   53 |  GND |    |        |
+   54 |  I_O |1A11|        |o4_11
+   55 |  I_O |1A10|        |
+   56 |  I_O |1A09|        |o4_9
+   57 |  I_O |1A08|        |o4_8
+   58 |  I_O |1A07|        |
+   59 |  I_O |1A06|        |
+   60 |  I_O |1A05|        |o4_5
+   61 |  I_O |1A04|    *   |i4_4
+   62 |  GND |    |        |
+   63 |  Vcc |    |        |
+   64 |  I_O |1A03|        |
+   65 |  I_O |1A02|        |
+   66 |  I_O |1A01|        |
+   67 |  I_O |1A00|        |
+   68 |  I_O |1D00|        |
+   69 |  I_O |1D01|        |
+   70 |  I_O |1D02|        |
+   71 |  I_O |1D03|    *   |i7_3
+   72 |  GND |    |        |
+   73 |  I_O |1D04|        |
+   74 |  I_O |1D05|        |o7_5
+   75 |  I_O |1D06|        |o7_6
+   76 |  I_O |1D07|        |
+   77 |  Vcc |    |        |
+   78 |  GND |    |        |
+   79 |  GND |    |        |
+   80 |  Vcc |    |        |
+   81 |  I_O |1D08|        |o7_8
+   82 |  I_O |1D09|    *   |i7_9
+   83 |  I_O |1D10|        |
+   84 |  I_O |1D11|        |
+   85 |  GND |    |        |
+   86 |  I_O |1D12|        |o7_12
+   87 |  I_O |1D13|        |
+   88 |  I_O |1D14|        |
+   89 |  I_O |1D15|        |
+   90 |  I_O |2D00|        |o11_0
+   91 |  I_O |2D01|        |
+   92 |  I_O |2D02|        |
+   93 |  I_O |2D03|        |
+   94 |  Vcc |    |        |
+   95 |  GND |    |        |
+   96 |  I_O |2D04|    *   |i11_4
+   97 |  I_O |2D05|        |
+   98 |  I_O |2D06|        |
+   99 |  I_O |2D07|    *   |i11_7
+  100 |  I_O |2D08|        |
+  101 |  I_O |2D09|        |
+  102 |  I_O |2D10|        |o11_10
+  103 |  I_O |2D11|        |o11_11
+  104 |  GND |    |        |
+  105 | JTAG |    |        |
+  106 |  I_O |2D12|        |
+  107 |  I_O |2D13|        |o11_13
+  108 |  I_O |2D14|        |
+  109 |  I_O |2D15|        |
+  110 |  I_O |2C15|    *   |i10_15
+  111 |  I_O |2C14|        |
+  112 |  I_O |2C13|    *   |f10_13
+  113 |  I_O |2C12|    *   |f10_12
+  114 |  Vcc |    |        |
+  115 |  GND |    |        |
+  116 |  I_O |2C11|    *   |f10_11
+  117 |  I_O |2C10|    *   |f10_10
+  118 |  I_O |2C09|    *   |f10_9
+  119 |  I_O |2C08|        |
+  120 |  I_O |2C07|        |
+  121 |  I_O |2C06|    *   |f10_6
+  122 |  I_O |2C05|    *   |f10_5
+  123 |  I_O |2C04|    *   |f10_4
+  124 |  GND |    |        |
+  125 |  I_O |2C03|        |
+  126 |  I_O |2C02|        |
+  127 |  I_O |2C01|    *   |i10_1
+  128 |  I_O |2C00|    *   |f10_0
+  129 | CkIn |    |        |
+  130 |  Vcc |    |        |
+  131 |  GND |    |        |
+  132 | CkIn |    |        |
+  133 |  I_O |2B00|    *   |f9_0
+  134 |  I_O |2B01|    *   |i9_1
+  135 |  I_O |2B02|        |
+  136 |  I_O |2B03|        |
+  137 |  GND |    |        |
+  138 |  I_O |2B04|        |o9_4
+  139 |  I_O |2B05|        |o9_5
+  140 |  I_O |2B06|        |
+  141 |  I_O |2B07|        |o9_7
+  142 |  I_O |2B08|        |
+  143 |  I_O |2B09|    *   |i9_9
+  144 |  I_O |2B10|        |
+  145 |  I_O |2B11|        |
+  146 |  GND |    |        |
+  147 |  Vcc |    |        |
+  148 |  I_O |2B12|        |o9_12
+  149 |  I_O |2B13|        |
+  150 |  I_O |2B14|    *   |f9_14
+  151 |  I_O |2B15|    *   |f9_15
+  152 |  I_O |2A15|        |o8_15
+  153 |  I_O |2A14|        |
+  154 |  I_O |2A13|        |
+  155 |  I_O |2A12|    *   |i8_12
+  156 | JTAG |    |        |
+  157 |  GND |    |        |
+  158 |  I_O |2A11|        |
+  159 |  I_O |2A10|        |
+  160 |  I_O |2A09|        |
+  161 |  I_O |2A08|        |o8_8
+  162 |  I_O |2A07|        |
+  163 |  I_O |2A06|        |o8_6
+  164 |  I_O |2A05|        |
+  165 |  I_O |2A04|        |
+  166 |  GND |    |        |
+  167 |  Vcc |    |        |
+  168 |  I_O |2A03|        |
+  169 |  I_O |2A02|        |
+  170 |  I_O |2A01|        |
+  171 |  I_O |2A00|        |o8_0
+  172 |  I_O |0D15|        |
+  173 |  I_O |0D14|    *   |i3_14
+  174 |  I_O |0D13|        |
+  175 |  I_O |0D12|        |o3_12
+  176 |  GND |    |        |
+  177 |  I_O |0D11|        |
+  178 |  I_O |0D10|        |
+  179 |  I_O |0D09|        |o3_9
+  180 |  I_O |0D08|        |
+  181 |  Vcc |    |        |
+  182 |  GND |    |        |
+  183 |  GND |    |        |
+  184 |  Vcc |    |        |
+  185 |  I_O |0D07|        |o3_7
+  186 |  I_O |0D06|        |
+  187 |  I_O |0D05|        |
+  188 |  I_O |0D04|    *   |i3_4
+  189 |  GND |    |        |
+  190 |  I_O |0D03|        |o3_3
+  191 |  I_O |0D02|        |
+  192 |  I_O |0D01|        |
+  193 |  I_O |0D00|        |
+  194 |  I_O |0A00|        |o0_0
+  195 |  I_O |0A01|        |o0_1
+  196 |  I_O |0A02|    *   |i0_2
+  197 |  I_O |0A03|        |
+  198 |  Vcc |    |        |
+  199 |  GND |    |        |
+  200 |  I_O |0A04|        |
+  201 |  I_O |0A05|        |
+  202 |  I_O |0A06|        |
+  203 |  I_O |0A07|        |
+  204 |  I_O |0A08|    *   |i0_8
+  205 |  I_O |0A09|        |
+  206 |  I_O |0A10|        |
+  207 |  I_O |0A11|        |
+  208 |  GND |    |        |
+
+---------------------------------------------------------------------------
+
+<Note> Blk Pad : This notation refers to the Block I/O pad number in the device.
+<Note> Assigned Pin : user or dedicated input assignment (E.g. Clock pins).
+<Note> Pin Type : 
+           CkIn : Dedicated input or clock pin 
+           CLK  : Dedicated clock pin
+           INP  : Dedicated input pin
+           JTAG : JTAG Control and test pin
+           NC   : No connected
+
+Input_Signal_List
+~~~~~~~~~~~~~~~~~
+                   P R     Input
+      Seg/    Mc   r e O   Fanout
+  Pin Blk PTs Type e s E   /S0\ /S1\ /S2\   Pwr Slew      Signal 
+------------------------------------------------------------------------------------------
+   96  2D  .  I/O          --C- --C- ----                 i11_4
+  121  2C  .  I/O          --CD -B-- -BC-                 f10_6
+   25  0.  . Ck/I          ---- ---- ----                 clk
+  133  2B  .  I/O          -BC- A--- A-CD                 f9_0
+    6  0B  .  I/O          -BC- -BC- A---                 f1_15
+   48  1A  .  I/O          --C- ---- --C-                 i4_15
+  127  2C  .  I/O          --C- --C- ----                 i10_1
+   24  0B  .  I/O          A-C- A--D ---D                 f1_0
+  143  2B  .  I/O          --C- ---- --C-                 i9_9
+  204  0A  .  I/O          --C- ---- ----                 i0_8
+  117  2C  .  I/O          -BC- A--- A--D                 f10_10
+   13  0B  .  I/O          --C- --C- ----                 i1_10
+  150  2B  .  I/O          A-C- A--D ---D                 f9_14
+   71  1D  .  I/O          --C- ---- --C-                 i7_3
+  116  2C  .  I/O          A-C- A--D --CD                 f10_11
+  155  2A  .  I/O          --C- --C- --C-                 i8_12
+   16  0B  .  I/O          --C- --C- --C-                 i1_7
+  122  2C  .  I/O          -BC- -BC- A-C-                 f10_5
+   47  1B  .  I/O          -BC- -BC- A---                 f5_15
+   30  1B  .  I/O          --C- ---- --C-                 i5_1
+  196  0A  .  I/O          --C- --C- --C-                 i0_2
+   40  1B  .  I/O          ---- --C- ----                 i5_10
+  151  2B  .  I/O          -B-- -BC- A---                 f9_15
+  134  2B  .  I/O          ---- --C- ----                 i9_1
+   82  1D  .  I/O          ---- --C- --C-                 i7_9
+  118  2C  .  I/O          A--D --CD -BC-                 f10_9
+   99  2D  .  I/O          ---- --C- ----                 i11_7
+  173  0D  .  I/O          ---- --C- --C-                 i3_14
+  113  2C  .  I/O          A--- A-CD --CD                 f10_12
+  128  2C  .  I/O          -B-- A-C- A-CD                 f10_0
+   61  1A  .  I/O          ---- --C- ----                 i4_4
+    7  0B  .  I/O          -B-- A-C- A--D                 f1_14
+  123  2C  .  I/O          ---D -B-- -BC-                 f10_4
+   46  1B  .  I/O          A--- A--D --CD                 f5_14
+  110  2C  .  I/O          ---- ---- --C-                 i10_15
+  188  0D  .  I/O          ---- ---- --C-                 i3_4
+   29  1B  .  I/O          -B-- A--- A--D                 f5_0
+  112  2C  .  I/O          -B-- -B-- A---                 f10_13
+------------------------------------------------------------------------------------------
+
+<Note> Power : Hi = High
+               MH = Medium High
+               ML = Medium Low
+               Lo = Low
+
+Output_Signal_List
+~~~~~~~~~~~~~~~~~~
+                       P R     Output
+      Seg/        Mc   r e O   Fanout
+  Pin Blk PTs Cls Type e s E   /S0\ /S1\ /S2\   Pwr Slew      Signal
+------------------------------------------------------------------------------------------
+  194  0A  2   1  DFF          ---- ---- ----    Hi Fast      o0_0
+    5  0A  2   1  DFF          ---- ---- ----    Hi Fast      o0_15
+  195  0A  2   1  DFF          ---- ---- ----    Hi Fast      o0_1
+    3  0A  2   1  COM          ---- ---- ----    Hi Fast      o0_13
+   19  0B  2   1  COM          ---- ---- ----    Hi Fast      o1_4
+    9  0B  2   1  COM          ---- ---- ----    Hi Fast      o1_12
+   18  0B  2   1  DFF          ---- ---- ----    Hi Fast      o1_5
+   15  0B  2   1  COM          ---- ---- ----    Hi Fast      o1_8
+  179  0D  2   1  DFF          ---- ---- ----    Hi Fast      o3_9
+  185  0D  2   1  COM          ---- ---- ----    Hi Fast      o3_7
+  190  0D  2   1  COM          ---- ---- ----    Hi Fast      o3_3
+  175  0D  2   1  COM          ---- ---- ----    Hi Fast      o3_12
+   57  1A  2   1  DFF          ---- ---- ----    Hi Fast      o4_8
+   54  1A  2   1  COM          ---- ---- ----    Hi Fast      o4_11
+   60  1A  2   1  COM          ---- ---- ----    Hi Fast      o4_5
+   56  1A  2   1  COM          ---- ---- ----    Hi Fast      o4_9
+   41  1B  2   1  COM          ---- ---- ----    Hi Fast      o5_11
+   39  1B  2   1  COM          ---- ---- ----    Hi Fast      o5_9
+   37  1B  2   1  COM          ---- ---- ----    Hi Fast      o5_7
+   45  1B  2   1  DFF          ---- ---- ----    Hi Fast      o5_13
+   86  1D  2   1  DFF          ---- ---- ----    Hi Fast      o7_12
+   81  1D  2   1  DFF          ---- ---- ----    Hi Fast      o7_8
+   74  1D  2   1  COM          ---- ---- ----    Hi Fast      o7_5
+   75  1D  2   1  COM          ---- ---- ----    Hi Fast      o7_6
+  152  2A  2   1  COM          ---- ---- ----    Hi Fast      o8_15
+  161  2A  2   1  COM          ---- ---- ----    Hi Fast      o8_8
+  163  2A  2   1  COM          ---- ---- ----    Hi Fast      o8_6
+  171  2A  2   1  COM          ---- ---- ----    Hi Fast      o8_0
+  141  2B  2   1  DFF          ---- ---- ----    Hi Fast      o9_7
+  148  2B  2   1  COM          ---- ---- ----    Hi Fast      o9_12
+  138  2B  2   1  COM          ---- ---- ----    Hi Fast      o9_4
+  139  2B  2   1  COM          ---- ---- ----    Hi Fast      o9_5
+  102  2D  2   1  COM          ---- ---- ----    Hi Fast      o11_10
+   90  2D  2   1  COM          ---- ---- ----    Hi Fast      o11_0
+  107  2D  2   1  COM          ---- ---- ----    Hi Fast      o11_13
+  103  2D  2   1  DFF          ---- ---- ----    Hi Fast      o11_11
+------------------------------------------------------------------------------------------
+
+<Note> Power : Hi = High
+               MH = Medium High
+               ML = Medium Low
+               Lo = Low
+
+<Note> Cls=Cluster
+
+Bidir_Signal_List
+~~~~~~~~~~~~~~~~~
+                       P R     Bidir
+      Seg/        Mc   r e O   Fanout
+  Pin Blk PTs Cls Type e s E   /S0\ /S1\ /S2\   Pwr Slew      Signal
+------------------------------------------------------------------------------------------
+------------------------------------------------------------------------------------------
+
+<Note> Power : Hi = High
+               MH = Medium High
+               ML = Medium Low
+               Lo = Low
+
+<Note> Cls=Cluster
+
+Buried_Signal_List
+~~~~~~~~~~~~~~~~~~
+                       P R     Node
+      Seg/        Mc   r e O   Fanout
+  Mc# Blk PTs Cls Type e s E   /S0\ /S1\ /S2\   Pwr Slew      Signal
+------------------------------------------------------------------------------------------
+    0  0C  1   1  DFF          -B-- -B-- A---    Hi           n2_0
+    1  0C  1   1  COM          -B-- -B-- A---    Hi           n2_1
+    2  0C  1   1  COM          -B-- A--- A--D    Hi           n2_2
+    3  0C  1   1  DFF          ---D -B-- -B--    Hi           n2_3
+    4  0C  1   1  DFF          ---D -B-- -B--    Hi           n2_4
+    5  0C  1   1  DFF          -B-- -B-- A---    Hi           n2_5
+    6  0C  1   1  COM          A--D ---D -B--    Hi           n2_6
+    7  0C  1   1  COM          -B-- A--- A--D    Hi           n2_7
+    8  0C  1   1  DFF          A--D ---D -B--    Hi           n2_8
+    9  0C  1   1  COM          A--- A--D ---D    Hi           n2_9
+   11  0C  1   1  DFF          A--- A--D ---D    Hi           n2_11
+   12  0C  1   1  DFF          A--D ---D -B--    Hi           n2_12
+   13  0C  1   1  COM          ---D -B-- -B--    Hi           n2_13
+   15  0C  1   1  COM          ---D -B-- -B--    Hi           n2_15
+    0  1C  1   1  COM          -B-- -B-- A---    Hi           n6_0
+    1  1C  1   1  COM          A--- A--D ---D    Hi           n6_1
+    2  1C  1   1  DFF          ---D -B-- -B--    Hi           n6_2
+    3  1C  1   1  COM          A--- A--D ---D    Hi           n6_3
+    4  1C  1   1  COM          A--D ---D -B--    Hi           n6_4
+    7  1C  1   1  COM          -B-- A--- A--D    Hi           n6_7
+    8  1C  1   1  COM          A--- A--D ---D    Hi           n6_8
+    9  1C  1   1  COM          ---D -B-- -B--    Hi           n6_9
+   10  1C  1   1  COM          -B-- -B-- A---    Hi           n6_10
+   11  1C  1   1  COM          A--D ---D -B--    Hi           n6_11
+   12  1C  1   1  DFF          -B-- -B-- A---    Hi           n6_12
+   13  1C  1   1  DFF          ---D -B-- -B--    Hi           n6_13
+   14  1C  1   1  DFF          A--- A--D ---D    Hi           n6_14
+   15  1C  1   1  COM          -B-- -B-- A---    Hi           n6_15
+    0  2C  1   1  DFF          A--- A--D ---D    Hi           n10_0
+    1  2C  1   1  COM          -B-- A--- A--D    Hi           n10_1
+    2  2C  1   1  COM          -B-- A--- A--D    Hi           n10_2
+    3  2C  1   1  COM          A--D ---D -B--    Hi           n10_3
+    5  2C  1   1  DFF          -B-- A--- A--D    Hi           n10_5
+    6  2C  1   1  DFF          ---D -B-- -B--    Hi           n10_6
+    7  2C  1   1  COM          -B-- A--- A--D    Hi           n10_7
+    8  2C  1   1  COM          A--D ---D -B--    Hi           n10_8
+    9  2C  1   1  COM          ---D -B-- -B--    Hi           n10_9
+   10  2C  1   1  COM          ---D -B-- -B--    Hi           n10_10
+   11  2C  1   1  COM          A--D ---D -B--    Hi           n10_11
+   12  2C  1   1  COM          A--D ---D -B--    Hi           n10_12
+   13  2C  1   1  COM          A--D ---D -B--    Hi           n10_13
+   14  2C  1   1  COM          A--D ---D -B--    Hi           n10_14
+------------------------------------------------------------------------------------------
+
+<Note> Power : Hi = High
+               MH = Medium High
+               ML = Medium Low
+               Lo = Low
+
+<Note> Cls=Cluster
+
+Signals_Fanout_List
+~~~~~~~~~~~~~~~~~~~
+Signal Source :    Fanout List
+-----------------------------------------------------------------------------
+     i11_4{2D}:           n2_0{0C}          n2_11{0C}           n6_2{1C}
+              :          n6_14{1C}
+     f10_6{2C}:           o3_9{0D}           o5_7{1B}           o9_7{2B}
+              :           n2_0{0C}          n2_11{0C}          n10_2{2C}
+              :         n10_13{2C}
+       clk{0.}:           o0_0{0A}          o0_15{0A}           o0_1{0A}
+              :           o1_5{0B}           o3_9{0D}           o4_8{1A}
+              :          o5_13{1B}          o7_12{1D}           o7_8{1D}
+              :           o9_7{2B}         o11_11{2D}           n2_0{0C}
+              :           n2_3{0C}           n2_4{0C}           n2_5{0C}
+              :           n2_8{0C}          n2_11{0C}          n2_12{0C}
+              :           n6_2{1C}          n6_12{1C}          n6_13{1C}
+              :          n6_14{1C}          n10_0{2C}          n10_5{2C}
+              :          n10_6{2C}
+      f9_0{2B}:           o1_4{0B}           o4_5{1A}          o8_15{2A}
+              :         o11_13{2D}           n2_1{0C}          n2_12{0C}
+              :          n10_8{2C}
+     f1_15{0B}:           o1_8{0B}           o5_9{1B}           o8_0{2A}
+              :           n2_1{0C}          n2_12{0C}           n6_4{1C}
+     i4_15{1A}:           n2_2{0C}          n2_13{0C}          n10_3{2C}
+              :         n10_14{2C}
+     i10_1{2C}:           n2_2{0C}          n2_13{0C}          n6_11{1C}
+      f1_0{0B}:          o0_13{0A}          o4_11{1A}           o7_6{1D}
+              :          o11_0{2D}           n2_3{0C}          n2_15{0C}
+      i9_9{2B}:           n2_3{0C}          n2_15{0C}          n10_1{2C}
+              :         n10_12{2C}
+      i0_8{0A}:           n2_4{0C}
+    f10_10{2C}:          o1_12{0B}           o4_9{1A}           o8_8{2A}
+              :         o11_11{2D}           n2_4{0C}
+     i1_10{0B}:           n2_5{0C}           n6_0{1C}          n6_12{1C}
+     f9_14{2B}:          o0_13{0A}          o4_11{1A}           o7_6{1D}
+              :          o11_0{2D}           n2_5{0C}
+      i7_3{1D}:           n2_6{0C}          n10_6{2C}
+    f10_11{2C}:           o0_1{0A}           o4_8{1A}           o7_5{1D}
+              :         o11_10{2D}           n2_6{0C}          n10_6{2C}
+     i8_12{2A}:           n2_7{0C}           n6_9{1C}          n10_9{2C}
+      i1_7{0B}:           n2_7{0C}           n6_7{1C}          n10_8{2C}
+     f10_5{2C}:           o1_5{0B}          o5_11{1B}           o8_6{2A}
+              :           n2_8{0C}          n6_10{1C}          n10_1{2C}
+              :         n10_12{2C}
+     f5_15{1B}:           o1_8{0B}           o5_9{1B}           o8_0{2A}
+              :           n2_8{0C}           n6_0{1C}          n6_12{1C}
+      i5_1{1B}:           n2_9{0C}         n10_10{2C}
+      i0_2{0A}:           n2_9{0C}           n6_4{1C}          n10_7{2C}
+     i5_10{1B}:           n6_1{1C}          n6_13{1C}
+     f9_15{2B}:           o1_5{0B}          o5_11{1B}           o8_6{2A}
+              :           n6_1{1C}          n6_13{1C}
+      i9_1{2B}:           n6_2{1C}          n6_14{1C}
+      i7_9{1D}:           n6_3{1C}          n6_15{1C}          n10_7{2C}
+     f10_9{2C}:          o0_15{0A}          o3_12{0D}           o7_8{1D}
+              :           o9_5{2B}           n6_3{1C}          n6_15{1C}
+              :          n10_0{2C}         n10_11{2C}
+     i11_7{2D}:           n6_7{1C}
+     i3_14{0D}:           n6_8{1C}         n10_10{2C}
+    f10_12{2C}:           o0_1{0A}           o4_8{1A}           o7_5{1D}
+              :         o11_10{2D}           n6_8{1C}          n10_5{2C}
+     f10_0{2C}:           o1_4{0B}           o4_5{1A}          o8_15{2A}
+              :         o11_13{2D}           n6_9{1C}          n10_2{2C}
+              :         n10_13{2C}
+      i4_4{1A}:          n6_10{1C}
+     f1_14{0B}:          o1_12{0B}           o4_9{1A}           o8_8{2A}
+              :         o11_11{2D}          n6_11{1C}
+     f10_4{2C}:           o3_9{0D}           o5_7{1B}           o9_7{2B}
+              :          n10_0{2C}         n10_11{2C}
+     f5_14{1B}:          o0_13{0A}          o4_11{1A}           o7_6{1D}
+              :          o11_0{2D}          n10_3{2C}         n10_14{2C}
+    i10_15{2C}:          n10_5{2C}
+      i3_4{0D}:          n10_9{2C}
+      f5_0{1B}:          o1_12{0B}           o4_9{1A}           o8_8{2A}
+              :         o11_11{2D}
+    f10_13{2C}:           o1_5{0B}          o5_11{1B}           o8_6{2A}
+      n2_0{0C}:           o1_8{0B}           o5_9{1B}           o8_0{2A}
+      n2_1{0C}:           o1_8{0B}           o5_9{1B}           o8_0{2A}
+      n2_2{0C}:           o1_4{0B}           o4_5{1A}          o8_15{2A}
+              :         o11_13{2D}
+      n2_3{0C}:           o3_9{0D}           o5_7{1B}           o9_7{2B}
+      n2_4{0C}:           o3_9{0D}           o5_7{1B}           o9_7{2B}
+      n2_5{0C}:           o1_5{0B}          o5_11{1B}           o8_6{2A}
+      n2_6{0C}:           o0_0{0A}           o3_3{0D}          o7_12{1D}
+              :           o9_4{2B}
+      n2_7{0C}:           o1_4{0B}           o4_5{1A}          o8_15{2A}
+              :         o11_13{2D}
+      n2_8{0C}:           o0_0{0A}           o3_3{0D}          o7_12{1D}
+              :           o9_4{2B}
+      n2_9{0C}:           o0_1{0A}           o4_8{1A}           o7_5{1D}
+              :         o11_10{2D}
+     n2_11{0C}:           o0_1{0A}           o4_8{1A}           o7_5{1D}
+              :         o11_10{2D}
+     n2_12{0C}:          o0_15{0A}          o3_12{0D}           o7_8{1D}
+              :           o9_5{2B}
+     n2_13{0C}:           o3_7{0D}          o5_13{1B}          o9_12{2B}
+     n2_15{0C}:           o3_7{0D}          o5_13{1B}          o9_12{2B}
+      n6_0{1C}:           o1_5{0B}          o5_11{1B}           o8_6{2A}
+      n6_1{1C}:          o0_13{0A}          o4_11{1A}           o7_6{1D}
+              :          o11_0{2D}
+      n6_2{1C}:           o3_7{0D}          o5_13{1B}          o9_12{2B}
+      n6_3{1C}:          o0_13{0A}          o4_11{1A}           o7_6{1D}
+              :          o11_0{2D}
+      n6_4{1C}:          o0_15{0A}          o3_12{0D}           o7_8{1D}
+              :           o9_5{2B}
+      n6_7{1C}:           o1_4{0B}           o4_5{1A}          o8_15{2A}
+              :         o11_13{2D}
+      n6_8{1C}:           o0_1{0A}           o4_8{1A}           o7_5{1D}
+              :         o11_10{2D}
+      n6_9{1C}:           o3_7{0D}          o5_13{1B}          o9_12{2B}
+     n6_10{1C}:           o1_8{0B}           o5_9{1B}           o8_0{2A}
+     n6_11{1C}:           o0_0{0A}           o3_3{0D}          o7_12{1D}
+              :           o9_4{2B}
+     n6_12{1C}:           o1_5{0B}          o5_11{1B}           o8_6{2A}
+     n6_13{1C}:           o3_7{0D}          o5_13{1B}          o9_12{2B}
+     n6_14{1C}:          o0_13{0A}          o4_11{1A}           o7_6{1D}
+              :          o11_0{2D}
+     n6_15{1C}:           o1_8{0B}           o5_9{1B}           o8_0{2A}
+     n10_0{2C}:           o0_1{0A}           o4_8{1A}           o7_5{1D}
+              :         o11_10{2D}
+     n10_1{2C}:          o1_12{0B}           o4_9{1A}           o8_8{2A}
+              :         o11_11{2D}
+     n10_2{2C}:          o1_12{0B}           o4_9{1A}           o8_8{2A}
+              :         o11_11{2D}
+     n10_3{2C}:          o0_15{0A}          o3_12{0D}           o7_8{1D}
+              :           o9_5{2B}
+     n10_5{2C}:          o1_12{0B}           o4_9{1A}           o8_8{2A}
+              :         o11_11{2D}
+     n10_6{2C}:           o3_7{0D}          o5_13{1B}          o9_12{2B}
+     n10_7{2C}:           o1_4{0B}           o4_5{1A}          o8_15{2A}
+              :         o11_13{2D}
+     n10_8{2C}:           o0_0{0A}           o3_3{0D}          o7_12{1D}
+              :           o9_4{2B}
+     n10_9{2C}:           o3_9{0D}           o5_7{1B}           o9_7{2B}
+    n10_10{2C}:           o3_9{0D}           o5_7{1B}           o9_7{2B}
+    n10_11{2C}:          o0_15{0A}          o3_12{0D}           o7_8{1D}
+              :           o9_5{2B}
+    n10_12{2C}:           o0_0{0A}           o3_3{0D}          o7_12{1D}
+              :           o9_4{2B}
+    n10_13{2C}:           o0_0{0A}           o3_3{0D}          o7_12{1D}
+              :           o9_4{2B}
+    n10_14{2C}:          o0_15{0A}          o3_12{0D}           o7_8{1D}
+              :           o9_5{2B}
+-----------------------------------------------------------------------------
+
+<Note> {.} : Indicates block location of signal
+
+BLOCK_0A_LOGIC_ARRAY_FANIN
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+CSM    Source             Signal        CSM    Source             Signal
+------------------------------------    ------------------------------------
+mx0A00 mcell 1C-08             n6_8     mx0A16         ...              ...
+mx0A01 mcell 0C-11            n2_11     mx0A17 mcell 2C-12           n10_12
+mx0A02 mcell 2C-00            n10_0     mx0A18 mcell 1C-04             n6_4
+mx0A03      pin 24             f1_0     mx0A19         ...              ...
+mx0A04      pin 46            f5_14     mx0A20 mcell 1C-14            n6_14
+mx0A05 mcell 2C-14           n10_14     mx0A21 mcell 0C-08             n2_8
+mx0A06     pin 113           f10_12     mx0A22         ...              ...
+mx0A07     pin 116           f10_11     mx0A23 mcell 2C-03            n10_3
+mx0A08     pin 118            f10_9     mx0A24         ...              ...
+mx0A09 mcell 1C-03             n6_3     mx0A25 mcell 2C-11           n10_11
+mx0A10 mcell 1C-11            n6_11     mx0A26         ...              ...
+mx0A11 mcell 2C-13           n10_13     mx0A27         ...              ...
+mx0A12 mcell 0C-09             n2_9     mx0A28 mcell 0C-06             n2_6
+mx0A13         ...              ...     mx0A29 mcell 0C-12            n2_12
+mx0A14         ...              ...     mx0A30     pin 150            f9_14
+mx0A15 mcell 1C-01             n6_1     mx0A31 mcell 2C-08            n10_8
+----------------------------------------------------------------------------
+
+BLOCK_0B_LOGIC_ARRAY_FANIN
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+CSM    Source             Signal        CSM    Source             Signal
+------------------------------------    ------------------------------------
+mx0B00 mcell 2C-07            n10_7     mx0B16     pin 117           f10_10
+mx0B01 mcell 1C-00             n6_0     mx0B17 mcell 0C-05             n2_5
+mx0B02     pin 133             f9_0     mx0B18       pin 7            f1_14
+mx0B03         ...              ...     mx0B19 mcell 0C-01             n2_1
+mx0B04 mcell 2C-02            n10_2     mx0B20 mcell 0C-02             n2_2
+mx0B05      pin 29             f5_0     mx0B21         ...              ...
+mx0B06       pin 6            f1_15     mx0B22 mcell 2C-05            n10_5
+mx0B07     pin 128            f10_0     mx0B23 mcell 1C-15            n6_15
+mx0B08     pin 122            f10_5     mx0B24         ...              ...
+mx0B09      pin 47            f5_15     mx0B25         ...              ...
+mx0B10     pin 151            f9_15     mx0B26 mcell 1C-10            n6_10
+mx0B11 mcell 1C-07             n6_7     mx0B27     pin 112           f10_13
+mx0B12 mcell 2C-01            n10_1     mx0B28 mcell 1C-12            n6_12
+mx0B13 mcell 0C-07             n2_7     mx0B29 mcell 0C-00             n2_0
+mx0B14         ...              ...     mx0B30         ...              ...
+mx0B15         ...              ...     mx0B31         ...              ...
+----------------------------------------------------------------------------
+
+BLOCK_0C_LOGIC_ARRAY_FANIN
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+CSM    Source             Signal        CSM    Source             Signal
+------------------------------------    ------------------------------------
+mx0C00     pin 204             i0_8     mx0C16         ...              ...
+mx0C01       pin 6            f1_15     mx0C17         ...              ...
+mx0C02         ...              ...     mx0C18         ...              ...
+mx0C03     pin 116           f10_11     mx0C19     pin 122            f10_5
+mx0C04     pin 133             f9_0     mx0C20         ...              ...
+mx0C05      pin 16             i1_7     mx0C21         ...              ...
+mx0C06      pin 30             i5_1     mx0C22     pin 117           f10_10
+mx0C07      pin 47            f5_15     mx0C23      pin 13            i1_10
+mx0C08      pin 71             i7_3     mx0C24     pin 196             i0_2
+mx0C09     pin 127            i10_1     mx0C25         ...              ...
+mx0C10      pin 96            i11_4     mx0C26     pin 155            i8_12
+mx0C11      pin 24             f1_0     mx0C27     pin 150            f9_14
+mx0C12         ...              ...     mx0C28         ...              ...
+mx0C13         ...              ...     mx0C29     pin 143             i9_9
+mx0C14     pin 121            f10_6     mx0C30         ...              ...
+mx0C15      pin 48            i4_15     mx0C31         ...              ...
+----------------------------------------------------------------------------
+
+BLOCK_0D_LOGIC_ARRAY_FANIN
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+CSM    Source             Signal        CSM    Source             Signal
+------------------------------------    ------------------------------------
+mx0D00 mcell 0C-08             n2_8     mx0D16 mcell 2C-03            n10_3
+mx0D01 mcell 1C-04             n6_4     mx0D17 mcell 0C-12            n2_12
+mx0D02 mcell 0C-13            n2_13     mx0D18     pin 118            f10_9
+mx0D03 mcell 2C-06            n10_6     mx0D19 mcell 0C-15            n2_15
+mx0D04 mcell 2C-08            n10_8     mx0D20     pin 121            f10_6
+mx0D05         ...              ...     mx0D21         ...              ...
+mx0D06 mcell 2C-10           n10_10     mx0D22         ...              ...
+mx0D07 mcell 1C-09             n6_9     mx0D23 mcell 1C-13            n6_13
+mx0D08 mcell 2C-09            n10_9     mx0D24         ...              ...
+mx0D09 mcell 0C-04             n2_4     mx0D25         ...              ...
+mx0D10 mcell 0C-06             n2_6     mx0D26 mcell 1C-11            n6_11
+mx0D11 mcell 0C-03             n2_3     mx0D27 mcell 2C-12           n10_12
+mx0D12     pin 123            f10_4     mx0D28 mcell 2C-11           n10_11
+mx0D13 mcell 2C-14           n10_14     mx0D29         ...              ...
+mx0D14 mcell 2C-13           n10_13     mx0D30         ...              ...
+mx0D15         ...              ...     mx0D31 mcell 1C-02             n6_2
+----------------------------------------------------------------------------
+
+BLOCK_1A_LOGIC_ARRAY_FANIN
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+CSM    Source             Signal        CSM    Source             Signal
+------------------------------------    ------------------------------------
+mx1A00      pin 24             f1_0     mx1A16         ...              ...
+mx1A01 mcell 0C-02             n2_2     mx1A17     pin 128            f10_0
+mx1A02 mcell 2C-00            n10_0     mx1A18     pin 150            f9_14
+mx1A03      pin 29             f5_0     mx1A19         ...              ...
+mx1A04         ...              ...     mx1A20 mcell 2C-05            n10_5
+mx1A05 mcell 1C-03             n6_3     mx1A21     pin 113           f10_12
+mx1A06 mcell 0C-11            n2_11     mx1A22 mcell 2C-01            n10_1
+mx1A07         ...              ...     mx1A23 mcell 1C-14            n6_14
+mx1A08         ...              ...     mx1A24         ...              ...
+mx1A09     pin 133             f9_0     mx1A25 mcell 2C-02            n10_2
+mx1A10         ...              ...     mx1A26 mcell 2C-07            n10_7
+mx1A11 mcell 0C-07             n2_7     mx1A27 mcell 0C-09             n2_9
+mx1A12         ...              ...     mx1A28       pin 7            f1_14
+mx1A13      pin 46            f5_14     mx1A29 mcell 1C-01             n6_1
+mx1A14     pin 117           f10_10     mx1A30     pin 116           f10_11
+mx1A15 mcell 1C-07             n6_7     mx1A31 mcell 1C-08             n6_8
+----------------------------------------------------------------------------
+
+BLOCK_1B_LOGIC_ARRAY_FANIN
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+CSM    Source             Signal        CSM    Source             Signal
+------------------------------------    ------------------------------------
+mx1B00     pin 123            f10_4     mx1B16 mcell 1C-15            n6_15
+mx1B01 mcell 2C-09            n10_9     mx1B17 mcell 2C-06            n10_6
+mx1B02 mcell 0C-03             n2_3     mx1B18 mcell 1C-00             n6_0
+mx1B03 mcell 1C-09             n6_9     mx1B19 mcell 1C-12            n6_12
+mx1B04 mcell 0C-04             n2_4     mx1B20     pin 151            f9_15
+mx1B05 mcell 0C-05             n2_5     mx1B21         ...              ...
+mx1B06         ...              ...     mx1B22     pin 122            f10_5
+mx1B07 mcell 0C-13            n2_13     mx1B23 mcell 0C-15            n2_15
+mx1B08     pin 121            f10_6     mx1B24 mcell 1C-10            n6_10
+mx1B09 mcell 2C-10           n10_10     mx1B25 mcell 1C-13            n6_13
+mx1B10      pin 47            f5_15     mx1B26         ...              ...
+mx1B11         ...              ...     mx1B27 mcell 0C-01             n2_1
+mx1B12         ...              ...     mx1B28         ...              ...
+mx1B13 mcell 0C-00             n2_0     mx1B29 mcell 1C-02             n6_2
+mx1B14       pin 6            f1_15     mx1B30         ...              ...
+mx1B15     pin 112           f10_13     mx1B31         ...              ...
+----------------------------------------------------------------------------
+
+BLOCK_1C_LOGIC_ARRAY_FANIN
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+CSM    Source             Signal        CSM    Source             Signal
+------------------------------------    ------------------------------------
+mx1C00      pin 99            i11_7     mx1C16     pin 128            f10_0
+mx1C01      pin 16             i1_7     mx1C17     pin 118            f10_9
+mx1C02     pin 113           f10_12     mx1C18      pin 82             i7_9
+mx1C03     pin 196             i0_2     mx1C19         ...              ...
+mx1C04     pin 134             i9_1     mx1C20     pin 151            f9_15
+mx1C05      pin 40            i5_10     mx1C21      pin 96            i11_4
+mx1C06     pin 155            i8_12     mx1C22         ...              ...
+mx1C07     pin 127            i10_1     mx1C23         ...              ...
+mx1C08       pin 6            f1_15     mx1C24         ...              ...
+mx1C09       pin 7            f1_14     mx1C25     pin 173            i3_14
+mx1C10         ...              ...     mx1C26      pin 61             i4_4
+mx1C11      pin 13            i1_10     mx1C27         ...              ...
+mx1C12         ...              ...     mx1C28         ...              ...
+mx1C13         ...              ...     mx1C29         ...              ...
+mx1C14      pin 47            f5_15     mx1C30         ...              ...
+mx1C15     pin 122            f10_5     mx1C31         ...              ...
+----------------------------------------------------------------------------
+
+BLOCK_1D_LOGIC_ARRAY_FANIN
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+CSM    Source             Signal        CSM    Source             Signal
+------------------------------------    ------------------------------------
+mx1D00 mcell 2C-12           n10_12     mx1D16 mcell 2C-03            n10_3
+mx1D01         ...              ...     mx1D17     pin 113           f10_12
+mx1D02 mcell 0C-12            n2_12     mx1D18 mcell 1C-03             n6_3
+mx1D03     pin 118            f10_9     mx1D19 mcell 0C-08             n2_8
+mx1D04         ...              ...     mx1D20 mcell 0C-06             n2_6
+mx1D05 mcell 1C-11            n6_11     mx1D21 mcell 1C-14            n6_14
+mx1D06 mcell 2C-13           n10_13     mx1D22         ...              ...
+mx1D07 mcell 2C-08            n10_8     mx1D23     pin 150            f9_14
+mx1D08      pin 24             f1_0     mx1D24         ...              ...
+mx1D09 mcell 2C-00            n10_0     mx1D25 mcell 2C-11           n10_11
+mx1D10 mcell 1C-08             n6_8     mx1D26     pin 116           f10_11
+mx1D11 mcell 2C-14           n10_14     mx1D27         ...              ...
+mx1D12      pin 46            f5_14     mx1D28 mcell 0C-09             n2_9
+mx1D13 mcell 1C-01             n6_1     mx1D29 mcell 0C-11            n2_11
+mx1D14 mcell 1C-04             n6_4     mx1D30         ...              ...
+mx1D15         ...              ...     mx1D31         ...              ...
+----------------------------------------------------------------------------
+
+BLOCK_2A_LOGIC_ARRAY_FANIN
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+CSM    Source             Signal        CSM    Source             Signal
+------------------------------------    ------------------------------------
+mx2A00         ...              ...     mx2A16 mcell 1C-10            n6_10
+mx2A01         ...              ...     mx2A17     pin 112           f10_13
+mx2A02 mcell 0C-05             n2_5     mx2A18 mcell 2C-02            n10_2
+mx2A03       pin 6            f1_15     mx2A19 mcell 1C-00             n6_0
+mx2A04 mcell 2C-01            n10_1     mx2A20     pin 122            f10_5
+mx2A05         ...              ...     mx2A21         ...              ...
+mx2A06         ...              ...     mx2A22 mcell 0C-00             n2_0
+mx2A07      pin 29             f5_0     mx2A23 mcell 1C-15            n6_15
+mx2A08 mcell 0C-07             n2_7     mx2A24      pin 47            f5_15
+mx2A09 mcell 0C-02             n2_2     mx2A25 mcell 1C-07             n6_7
+mx2A10         ...              ...     mx2A26 mcell 1C-12            n6_12
+mx2A11         ...              ...     mx2A27     pin 117           f10_10
+mx2A12 mcell 2C-05            n10_5     mx2A28       pin 7            f1_14
+mx2A13     pin 128            f10_0     mx2A29 mcell 0C-01             n2_1
+mx2A14     pin 151            f9_15     mx2A30 mcell 2C-07            n10_7
+mx2A15         ...              ...     mx2A31     pin 133             f9_0
+----------------------------------------------------------------------------
+
+BLOCK_2B_LOGIC_ARRAY_FANIN
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+CSM    Source             Signal        CSM    Source             Signal
+------------------------------------    ------------------------------------
+mx2B00 mcell 2C-06            n10_6     mx2B16         ...              ...
+mx2B01 mcell 2C-08            n10_8     mx2B17         ...              ...
+mx2B02         ...              ...     mx2B18 mcell 0C-03             n2_3
+mx2B03 mcell 2C-09            n10_9     mx2B19 mcell 1C-11            n6_11
+mx2B04 mcell 1C-02             n6_2     mx2B20         ...              ...
+mx2B05         ...              ...     mx2B21 mcell 0C-12            n2_12
+mx2B06     pin 121            f10_6     mx2B22 mcell 2C-13           n10_13
+mx2B07 mcell 0C-04             n2_4     mx2B23 mcell 1C-09             n6_9
+mx2B08     pin 118            f10_9     mx2B24 mcell 2C-10           n10_10
+mx2B09         ...              ...     mx2B25 mcell 1C-13            n6_13
+mx2B10 mcell 2C-03            n10_3     mx2B26 mcell 0C-13            n2_13
+mx2B11 mcell 2C-12           n10_12     mx2B27 mcell 2C-11           n10_11
+mx2B12 mcell 0C-08             n2_8     mx2B28 mcell 1C-04             n6_4
+mx2B13     pin 123            f10_4     mx2B29 mcell 0C-15            n2_15
+mx2B14 mcell 0C-06             n2_6     mx2B30 mcell 2C-14           n10_14
+mx2B15         ...              ...     mx2B31         ...              ...
+----------------------------------------------------------------------------
+
+BLOCK_2C_LOGIC_ARRAY_FANIN
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+CSM    Source             Signal        CSM    Source             Signal
+------------------------------------    ------------------------------------
+mx2C00     pin 122            f10_5     mx2C16      pin 46            f5_14
+mx2C01      pin 48            i4_15     mx2C17         ...              ...
+mx2C02      pin 82             i7_9     mx2C18      pin 16             i1_7
+mx2C03     pin 113           f10_12     mx2C19         ...              ...
+mx2C04     pin 133             f9_0     mx2C20      pin 71             i7_3
+mx2C05     pin 123            f10_4     mx2C21     pin 173            i3_14
+mx2C06     pin 128            f10_0     mx2C22         ...              ...
+mx2C07     pin 118            f10_9     mx2C23         ...              ...
+mx2C08         ...              ...     mx2C24         ...              ...
+mx2C09     pin 143             i9_9     mx2C25     pin 188             i3_4
+mx2C10         ...              ...     mx2C26     pin 196             i0_2
+mx2C11     pin 155            i8_12     mx2C27         ...              ...
+mx2C12         ...              ...     mx2C28         ...              ...
+mx2C13      pin 30             i5_1     mx2C29     pin 121            f10_6
+mx2C14         ...              ...     mx2C30         ...              ...
+mx2C15     pin 116           f10_11     mx2C31     pin 110           i10_15
+----------------------------------------------------------------------------
+
+BLOCK_2D_LOGIC_ARRAY_FANIN
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+CSM    Source             Signal        CSM    Source             Signal
+------------------------------------    ------------------------------------
+mx2D00         ...              ...     mx2D16 mcell 0C-09             n2_9
+mx2D01       pin 7            f1_14     mx2D17 mcell 2C-01            n10_1
+mx2D02     pin 116           f10_11     mx2D18 mcell 0C-11            n2_11
+mx2D03         ...              ...     mx2D19 mcell 2C-07            n10_7
+mx2D04      pin 46            f5_14     mx2D20         ...              ...
+mx2D05     pin 128            f10_0     mx2D21         ...              ...
+mx2D06 mcell 2C-00            n10_0     mx2D22 mcell 1C-14            n6_14
+mx2D07 mcell 0C-07             n2_7     mx2D23 mcell 1C-08             n6_8
+mx2D08 mcell 2C-05            n10_5     mx2D24     pin 117           f10_10
+mx2D09      pin 29             f5_0     mx2D25         ...              ...
+mx2D10      pin 24             f1_0     mx2D26         ...              ...
+mx2D11 mcell 2C-02            n10_2     mx2D27 mcell 1C-03             n6_3
+mx2D12     pin 150            f9_14     mx2D28 mcell 1C-07             n6_7
+mx2D13 mcell 1C-01             n6_1     mx2D29         ...              ...
+mx2D14     pin 113           f10_12     mx2D30     pin 133             f9_0
+mx2D15         ...              ...     mx2D31 mcell 0C-02             n2_2
+----------------------------------------------------------------------------
+
+
+<Note> CSM indicates the mux inputs from the Central Switch Matrix.
+<Note> Source indicates where the signal comes from (pin or macrocell).

@@ -322,6 +322,10 @@ MachfitrOptions parse_machfitr_options(const std::vector<std::string>& args)
             if (++i == args.size())
                 throw LogicError("--save-placement requires a file name");
             result.placement_output = args[i];
+        } else if (arg == "--FITTER-REPORTS") {
+            if (++i == args.size())
+                throw LogicError("--fitter-reports requires a directory");
+            result.fitter_reports = args[i];
         } else if (arg == "-LOG") {
             if (++i == args.size())
                 throw LogicError("-log requires a file name");
@@ -362,6 +366,8 @@ FuseImage fit_machfitr_pla(const MachfitrPla& input, const MachfitrOptions& opti
         return fit_mach5_placed(design, fitting);
     if (fitting.used_placement)
         throw LogicError("--save-placement writes the placement of a MACH 5 fit only");
+    if (fitting.mach5_report)
+        throw LogicError("--fitter-reports writes the report of a MACH 5 fit only when the input is a PLA");
     const auto die                   = mach_die(device);
     const bool modern =
         die == "MACH355" || die == "MACH435" || die == "MACH445" || die == "MACH446" || die == "MACH465";

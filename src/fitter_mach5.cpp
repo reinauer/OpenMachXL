@@ -3,6 +3,7 @@
 #include "device_mach5.hpp"
 #include "fitter_mach5_alloc.hpp"
 #include "fitter_mach5_place.hpp"
+#include "fitter_mach5_report.hpp"
 #include "fitter_mach5_route.hpp"
 #include "logic.hpp"
 
@@ -311,6 +312,84 @@ class PlacedFit
     // them, each group under a comment line; empty when the placement left
     // nothing open.
     const std::string& chosen() const { return chosen_; }
+
+    // What the fitter report tells about the finished fit: every signal
+    // with its place and its logic, and the lines and array inputs in use.
+    Mach5ReportData report() const
+    {
+        Mach5ReportData data;
+        data.layout       = &layout_;
+        data.array_inputs = input_signal_;
+        data.clusters     = cluster_owner_;
+        data.long_lines   = unsigned(long_lines_.size());
+        // An array input that is not on its local source reads the line of
+        // its select.
+        std::set<std::pair<unsigned, unsigned>> read;  // (segment, line)
+        for (unsigned b = 0; b < layout_.blocks(); ++b)
+            for (unsigned i = 0; i < array_inputs; ++i)
+                if (input_signal_[std::size_t(b) * array_inputs + i] >= 0 &&
+                    !element_read_[std::size_t(b) * Mach5DeviceLayout::elements_per_block + i])
+                    read.emplace(b / Mach5DeviceLayout::blocks_per_segment,
+                                 layout_.level1_line(b, i, physical_.blocks[b].level1_selects[i]));
+        data.lines.assign(layout_.segments, {});
+        for (const auto& entry : lines_)
+            data.lines[entry.first.first].push_back({entry.second.signal, read.count(entry.first) != 0});
+        for (unsigned b = 0; b < layout_.blocks(); ++b)
+            data.power.push_back(physical_.blocks[b].power);
+        std::vector<int> column_signal;  // the signal of each input of the PLA
+        for (const auto& name : pla_.inputs) {
+            const auto found = index_.find(name);
+            column_signal.push_back(found == index_.end() ? -1 : found->second);
+        }
+        for (std::size_t n = 0; n < signals_.size(); ++n) {
+            const auto& signal = signals_[n];
+            Mach5ReportSignal entry;
+            entry.name          = signal.name;
+            entry.pin           = signal.pin;
+            entry.clock_pin     = signal.clock_pin;
+            entry.pad           = signal.pad;
+            entry.cell          = signal.cell;
+            entry.assigned      = !design_.pins[n].node && design_.pins[n].number != 0;
+            entry.output_enable = signal.output_enable.present();
+            std::vector<bool> read(signals_.size(), false);
+            for (const auto* function : {&signal.data, &signal.exclusive, &signal.clock, &signal.enable, &signal.reset,
+                                         &signal.preset, &signal.output_enable}) {
+                if (!function->present())
+                    continue;
+                for (const auto& pattern : pla_.terms[std::size_t(function->column)])
+                    for (std::size_t i = 0; i < pattern.size() && i < column_signal.size(); ++i)
+                        if (pattern[i] != '-' && column_signal[i] >= 0 && !read[std::size_t(column_signal[i])]) {
+                            read[std::size_t(column_signal[i])] = true;
+                            entry.reads.push_back(column_signal[i]);
+                        }
+            }
+            if (signal.storage != Storage::None && signal.cell >= 0) {
+                const auto cell = unsigned(signal.cell);
+                entry.terms     = unsigned(pla_.terms[std::size_t(signal.data.column)].size());
+                // A register toggles when its XOR term is its own output.
+                bool toggles = false;
+                if (signal.exclusive.present()) {
+                    const auto& terms = pla_.terms[std::size_t(signal.exclusive.column)];
+                    entry.terms += unsigned(terms.size());
+                    toggles = !signal.exclusive.inverted && terms.size() == 1;
+                    for (std::size_t i = 0; toggles && i < terms[0].size(); ++i)
+                        toggles = column_signal[i] == int(n) ? terms[0][i] == '1' : terms[0][i] == '-';
+                }
+                entry.kind = signal.storage == Storage::Combinatorial ? Mach5ReportSignal::Kind::Combinatorial
+                             : signal.storage == Storage::Latch       ? Mach5ReportSignal::Kind::Latch
+                             : toggles                                ? Mach5ReportSignal::Kind::Toggle
+                                                                      : Mach5ReportSignal::Kind::Register;
+                entry.slow = !physical_.blocks[cell / cells].fast_slew[cell % cells];
+            }
+            if (signal.pad >= 0) {
+                const auto element = unsigned(signal.pad) / cells * Mach5DeviceLayout::elements_per_block + cells +
+                                     unsigned(signal.pad) % cells;
+                entry.pad_read = element_read_[element] || element_used_[element];
+            }
+            data.signals.push_back(std::move(entry));
+        }
+        return data;
+    }
 
     // The work that the router may spend on this fit.
     void limit_routing(const Mach5RouteLimits& limits) { route_limits_ = limits; }
@@ -2240,7 +2319,8 @@ class PlacedFit
 };
 }  // namespace
 
-FuseImage fit_mach5_placed(const Design& design, const FitterOptions& fitting)
+namespace {
+FuseImage fit_design(const Design& design, const FitterOptions& fitting)
 {
     const auto selection = mach5_select(design.device);
     if (!selection.part)
@@ -2333,6 +2413,36 @@ FuseImage fit_mach5_placed(const Design& design, const FitterOptions& fitting)
     auto image         = encode_mach5(layout, selection.part->family, physical, design.chip);
     image.device_label = selection.number;
     fit.notes(image);
+    if (fitting.mach5_report) {
+        auto data                  = fit.report();
+        data.name                  = fitting.mach5_report->name;
+        data.timestamp             = fitting.mach5_report->timestamp;
+        data.part                  = selection.part;
+        data.part_number           = selection.number;
+        data.placement_file        = fitting.use_saved_placement;
+        const auto chose           = [&](const char* group) { return fit.chosen().find(group) != std::string::npos; };
+        data.chosen_places         = !places.empty();
+        data.chosen_clusters       = chose("; Clusters chosen");
+        data.chosen_controls       = chose("; Control terms chosen");
+        data.chosen_clocks         = chose("; Clock lines chosen");
+        data.chosen_routes         = chose("; Routes chosen");
+        fitting.mach5_report->text = render_mach5_report(data);
+    }
     return image;
+}
+}  // namespace
+
+FuseImage fit_mach5_placed(const Design& design, const FitterOptions& fitting)
+{
+    if (!fitting.mach5_report)
+        return fit_design(design, fitting);
+    try {
+        return fit_design(design, fitting);
+    } catch (const LogicError& error) {
+        // A fit that is refused leaves a report with the refusal.
+        fitting.mach5_report->text = render_mach5_failure_report(
+            fitting.mach5_report->name, fitting.mach5_report->timestamp, design.device, error.what());
+        throw;
+    }
 }
 }  // namespace machxl
