@@ -21,6 +21,11 @@ every signal in its pinout is the pin that the saved placement of that fit
 states. A fit without the option writes no report, and a part of another
 family is refused.
 
+The summaries count a cluster as used when it serves a macrocell, and the
+cluster of a macrocell itself when the logic there needs no cluster or has
+an XOR term: a sum in the cluster beside its macrocell makes two clusters
+with an XOR term and one without.
+
 A fit that is refused leaves a report with the refusal. When no placement
 holds the design the report has the design summary beside it. When the fit
 is refused after every signal has its place, by the control terms of a
@@ -247,6 +252,21 @@ with tempfile.TemporaryDirectory() as temporary:
               any(re.fullmatch(rf'  Signals to Read :\s+{read} of 32', line) for line in refused) and
               all(any(line.split()[-1:] == [output] for line in refused) for output in outputs),
               f'{name}: the refused block is not described: {refused[:8]}')
+
+    # The clusters in use. The sum of y is in cluster 3, beside its macrocell 2. With an XOR
+    # term the macrocell counts with its own cluster too; without one it does not.
+    for name, outputs, rows, clusters in (('xor', 'y.XORL y.XORR', '--1 10\n11- 01\n1-1 01\n', 2),
+                                          ('sum', 'y', '11- 1\n1-1 1\n', 1)):
+        pla = (f'#AMD TITLE  {name}\n#AMD DEVICE  M5-128/68-10YC\n#AMD PIN  4 a:5 b:6 c:7 y:93\n.i 3\n'
+               f'.o {len(outputs.split())}\n.type f\n.ilb a b c\n.ob {outputs}\n.p {rows.count(chr(10))}\n{rows}.e\n')
+        result, report = run(temporary / name, name, pla, 'Cluster 0A 3 y\nTerm 0A 3.0 y 0\nTerm 0A 3.1 y 1\n',
+                             ['--fitter-reports', 'reports'])
+        found = sections(report or '')
+        check(any(re.fullmatch(rf'Product Term Clusters\s+128\s+{clusters}\s+{128 - clusters}\s.*', line)
+                  for line in found.get('Device_Resource_Summary', [])) and
+              any(re.fullmatch(rf'  Block 0A\s.*\s{clusters}', line)
+                  for line in found.get('Blocks_Resource_Summary', [])),
+              f'clusters in use, {name}: not {clusters}: {result.stderr.strip()}')
 
     # A part of another family has no such report on this path.
     other = ('#AMD TITLE  other\n#AMD DEVICE  MACH110\n#AMD PIN  2 a:0 y:0\n.i 1\n.o 1\n.type f\n.ilb a\n.ob y\n'

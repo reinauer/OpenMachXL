@@ -526,12 +526,12 @@ The lists follow the order in which the design declares its pins and nodes. A
 bidirectional pin is one with an output enable term whose pin logic reads
 back. `Cls` is the number of clusters that the product terms of a signal
 amount to at four terms a cluster; the summaries count the clusters in use,
-where a macrocell whose logic needs no cluster counts with its own. `TFF`
-is a register fed by the XOR of its sum with its own output. The three
-columns `Pre`, `Res` and `OE` of the lists stay empty. The report has no
-section with times and none with equations. Apart from the date in its
-summary the report follows from the fit alone. Parts of the other families
-have no report when the input is a PLA.
+where a macrocell whose logic needs no cluster, or has an XOR term, counts
+with its own. `TFF` is a register fed by the XOR of its sum with its own
+output. The three columns `Pre`, `Res` and `OE` of the lists stay empty. The
+report has no section with times and none with equations. Apart from the
+date in its summary the report follows from the fit alone. Parts of the
+other families have no report when the input is a PLA.
 
 A fit that is refused leaves a report with the refusal and with what the fit
 got to. When no placement holds the design that is the `Design_Summary`.
