@@ -200,6 +200,27 @@ class Router
         return false;
     }
 
+    // The blocks of the shared resources, the most contested first: four
+    // for a shared array input of the block, one for a shared line of its
+    // segment.
+    std::vector<unsigned> blocked_blocks() const
+    {
+        std::vector<unsigned> weight(layout_.blocks(), 0);
+        for (const auto& use : shared) {
+            if (use.kind == Shared::Input)
+                weight[use.index / array_inputs] += 4;
+            else if (use.kind == Shared::Line)
+                for (unsigned n = 0; n < Mach5DeviceLayout::blocks_per_segment; ++n)
+                    weight[use.index / segment_lines * Mach5DeviceLayout::blocks_per_segment + n] += 1;
+        }
+        std::vector<unsigned> blocks;
+        for (unsigned block = 0; block < weight.size(); ++block)
+            if (weight[block])
+                blocks.push_back(block);
+        std::stable_sort(blocks.begin(), blocks.end(), [&](unsigned a, unsigned b) { return weight[a] > weight[b]; });
+        return blocks;
+    }
+
     // The signals of every shared resource, for the message of a failure.
     std::vector<std::string> blocked() const
     {
@@ -718,19 +739,21 @@ void check_capacity(const Mach5DeviceLayout& layout, const std::vector<Net>& net
             std::string names;
             for (const auto* name : read[block])
                 names += " " + *name;
-            throw LogicError("block " + block_name(block) + " reads " + plural(read[block].size(), "signal") +
-                             ", and a block has " + std::to_string(array_inputs) + " array inputs:" + names);
+            throw Mach5RouteError("block " + block_name(block) + " reads " + plural(read[block].size(), "signal") +
+                                      ", and a block has " + std::to_string(array_inputs) + " array inputs:" + names,
+                                  {});
         }
     for (unsigned segment = 0; segment < layout.segments; ++segment)
         if (lines[segment] > segment_lines)
-            throw LogicError("segment " + std::to_string(segment) + " needs " +
-                             plural(lines[segment], "block-interconnect line") +
-                             " for its own signals and for the signals it reads from other segments, and a segment "
-                             "has " +
-                             std::to_string(segment_lines));
+            throw Mach5RouteError(
+                "segment " + std::to_string(segment) + " needs " + plural(lines[segment], "block-interconnect line") +
+                    " for its own signals and for the signals it reads from other segments, and a segment has " +
+                    std::to_string(segment_lines),
+                {});
     if (crossing > layout.lines)
-        throw LogicError(plural(crossing, "signal") + " are read outside their own segment, and " + layout.device +
-                         " has " + std::to_string(layout.lines) + " segment-interconnect lines");
+        throw Mach5RouteError(plural(crossing, "signal") + " are read outside their own segment, and " + layout.device +
+                                  " has " + std::to_string(layout.lines) + " segment-interconnect lines",
+                              {});
 }
 
 std::vector<Net> make_nets(const Mach5DeviceLayout& layout, const std::vector<Mach5RouteSignal>& signals)
@@ -847,6 +870,7 @@ Mach5Routing route_mach5(const Mach5DeviceLayout& layout, const std::vector<Mach
     });
     unsigned starts = 0;
     std::vector<std::string> blocked;
+    std::vector<unsigned> blocks;
     bool failed = false;
     // Without a second-source pad the second rule for Local reads is the
     // first one.
@@ -869,8 +893,10 @@ Mach5Routing route_mach5(const Mach5DeviceLayout& layout, const std::vector<Mach
             }
             // The attempt that came closest tells what is in the way.
             auto left = router.blocked();
-            if (!failed || left.size() < blocked.size())
+            if (!failed || left.size() < blocked.size()) {
                 blocked = std::move(left);
+                blocks  = router.blocked_blocks();
+            }
             failed = true;
         }
     constexpr std::size_t shown = 8;
@@ -879,9 +905,10 @@ Mach5Routing route_mach5(const Mach5DeviceLayout& layout, const std::vector<Mach
         message += (n ? "; " : "") + blocked[n];
     if (blocked.size() > shown)
         message += "; and " + plural(blocked.size() - shown, "more shared resource");
-    throw LogicError(message + " (" + plural(starts, "attempt") + " of " +
-                     plural(std::max(limits.iterations, 1u), "iteration") +
-                     "). Move a signal out of a named block or segment.");
+    throw Mach5RouteError(message + " (" + plural(starts, "attempt") + " of " +
+                              plural(std::max(limits.iterations, 1u), "iteration") +
+                              "). Move a signal out of a named block or segment.",
+                          std::move(blocks));
 }
 
 }  // namespace machxl

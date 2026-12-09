@@ -384,6 +384,23 @@ int main(int argc, char** argv)
         assert(contains(message, " is wanted by "));
         assert(contains(message, "(4 attempts of 400 iterations)"));
         assert(message == refusal(small, signals));
+        // The refusal carries the blocks of the contested segment for a
+        // placer to relieve; a design beyond a capacity names none.
+        try {
+            route_mach5(small, signals);
+            assert(false);
+        } catch (const Mach5RouteError& error) {
+            assert(!error.blocks.empty() && error.blocks.front() < 4);
+        }
+        try {
+            signals.clear();
+            for (unsigned n = 0; n < 33; ++n)
+                signals.push_back({"w" + std::to_string(n), {{Kind::Cell, 4 + n / 16, n % 16, false}}, {0}});
+            route_mach5(small, signals);
+            assert(false);
+        } catch (const Mach5RouteError& error) {
+            assert(error.blocks.empty());
+        }
     }
     // Sources that are not a place of the device.
     assert(contains(refusal(small, {{"x", {}, {0}}}), "x is read but has no place"));
