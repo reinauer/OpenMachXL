@@ -91,10 +91,9 @@ struct Record
 const std::map<std::string, std::pair<unsigned, unsigned>>& record_kinds()
 {
     static const std::map<std::string, std::pair<unsigned, unsigned>> kinds{
-        {"PIN", {2, 3}},      {"NODE", {2, 3}},        {"POWER", {2, 2}},    {"SLEW", {2, 2}},
-        {"PINCLOCK", {3, 3}}, {"CLOCK", {3, 3}},       {"CONTROL", {3, 3}},  {"CLUSTER", {3, 3}},
-        {"TERM", {4, 4}},     {"INPUT", {4, 4}},       {"FEED", {4, 4}},     {"DRIVE", {4, 4}},
-        {"LISTEN", {4, 4}},   {"FILLCLUSTER", {3, 3}}, {"FILLROW", {3, 34}}, {"FILLSETRESET", {3, 3}}};
+        {"PIN", {2, 3}},   {"NODE", {2, 3}},    {"POWER", {2, 2}},   {"SLEW", {2, 2}},     {"PINCLOCK", {3, 3}},
+        {"CLOCK", {3, 3}}, {"CONTROL", {3, 3}}, {"CLUSTER", {3, 3}}, {"TERM", {4, 4}},     {"INPUT", {4, 4}},
+        {"FEED", {4, 4}},  {"DRIVE", {4, 4}},   {"LISTEN", {4, 4}},  {"FILLROW", {3, 34}}, {"FILLSETRESET", {3, 3}}};
     return kinds;
 }
 
@@ -211,7 +210,6 @@ class PlacedFit
           cell_owner_(layout_.macrocells, -1),
           pad_owner_(layout_.macrocells, -1),
           cluster_owner_(layout_.macrocells, -1),
-          cluster_filled_(layout_.macrocells, false),
           input_signal_(std::size_t(layout_.blocks()) * array_inputs, -1),
           element_used_(std::size_t(layout_.blocks()) * Mach5DeviceLayout::elements_per_block, false),
           element_read_(std::size_t(layout_.blocks()) * Mach5DeviceLayout::elements_per_block, false),
@@ -231,7 +229,7 @@ class PlacedFit
             {},  // the macrocells of the outputs
             {"FEED", "DRIVE", "LISTEN"},
             {"INPUT"},
-            {"CLUSTER", "FILLCLUSTER", "PINCLOCK"},
+            {"CLUSTER", "PINCLOCK"},
             {"TERM", "CLOCK", "CONTROL", "FILLSETRESET", "POWER", "SLEW"},
             {},  // the logic of every macrocell
             {"FILLROW"}};
@@ -495,8 +493,6 @@ class PlacedFit
             slew(record);
         else if (kind == "FILLSETRESET")
             fill_set_reset(record);
-        else if (kind == "FILLCLUSTER")
-            fill_cluster(record);
         else if (kind == "FILLROW")
             fill_row(record);
     }
@@ -829,8 +825,6 @@ class PlacedFit
         if (owner >= 0)
             record.fail("cluster " + record.fields[1] + " of block " + block_name(b) + " serves " +
                         signals_[std::size_t(owner)].name + " already");
-        if (cluster_filled_[std::size_t(b) * cells + c])
-            record.fail("cluster " + record.fields[1] + " of block " + block_name(b) + " is steered already");
         owner                                   = number_of(user);
         physical_.blocks[b].macrocells[c].steer = std::uint8_t(cell % 8);
     }
@@ -1000,12 +994,13 @@ class PlacedFit
     void build_logic()
     {
         // The terms of a cluster go where its steering field points: to
-        // the macrocell of a Cluster or FillCluster record, else to the one
-        // the erased field names. If that macrocell has logic, a row of the
-        // cluster without a term would add logic 1 to its sum, so the row
-        // must be constant 0. Term 0 of a cluster is the XOR input of its
-        // own macrocell instead when that macrocell uses it.
-        for (unsigned b = 0; b < layout_.blocks(); ++b)
+        // the macrocell of a Cluster record, else where the fitter steers
+        // a cluster without terms. If that macrocell has logic, a row of
+        // the cluster without a term would add logic 1 to its sum, so the
+        // row must be constant 0. Term 0 of a cluster is the XOR input of
+        // its own macrocell instead when that macrocell uses it.
+        for (unsigned b = 0; b < layout_.blocks(); ++b) {
+            steer_clusters(b);
             for (unsigned c = 0; c < cells; ++c) {
                 const int target     = mach5_steering_target(c, physical_.blocks[b].macrocells[c].steer);
                 const int fed        = target < 0 ? -1 : cell_owner_[std::size_t(b) * cells + unsigned(target)];
@@ -1024,6 +1019,7 @@ class PlacedFit
                     }
                 }
             }
+        }
         std::vector<std::array<std::optional<ClockUse>, 4>> clocks(layout_.blocks());
         std::vector<std::array<std::optional<bool>, 3>> inverted(layout_.blocks());
         for (auto& signal : signals_) {
@@ -1270,22 +1266,62 @@ class PlacedFit
         }
     }
 
-    // FillCluster BLOCK CLUSTER MACROCELL: a cluster without terms is
-    // steered to a macrocell. If that macrocell has logic, the rows of the
-    // cluster must be constant 0.
-    void fill_cluster(const Record& record)
+    // Where DesignDirect's fitter steers the clusters that carry no term.
+    // It goes through the macrocells without logic in a fixed order and
+    // gives each one every cluster in its reach that is still free;
+    // clusters 0 to 2 keep the erased field, which reaches no macrocell.
+    // What is left then can go to macrocells with logic only. Macrocells
+    // 15, 7 and 3 take it, in that order: clusters 3 to 15 with the erased
+    // field, which names macrocell 7 or 15 there, and clusters 0 to 2 with
+    // the field of macrocell 3.
+    void steer_clusters(unsigned b)
     {
-        const unsigned b    = block(record, 0);
-        const unsigned c    = record.number(1, cells, "cluster");
-        const unsigned cell = record.number(2, cells, "macrocell");
-        const auto reach    = mach5_steering_clusters(cell);
-        const auto at       = std::size_t(b) * cells + c;
-        if (c < reach.first || c > reach.last)
-            record.fail("macrocell " + record.fields[2] + " cannot take cluster " + record.fields[1]);
-        if (cluster_owner_[at] >= 0 || cluster_filled_[at])
-            record.fail("cluster " + record.fields[1] + " of block " + block_name(b) + " is steered already");
-        cluster_filled_[at]                     = true;
-        physical_.blocks[b].macrocells[c].steer = std::uint8_t(cell % 8);
+        static const std::array<unsigned, cells> order{15, 7, 3, 14, 13, 6, 5, 11, 12, 4, 10, 9, 2, 1, 8, 0};
+        // free[macrocell][cluster]: the cluster can still go to the macrocell.
+        std::array<std::array<bool, cells>, cells> free{};
+        for (unsigned cell = 0; cell < cells; ++cell) {
+            const auto reach = mach5_steering_clusters(cell);
+            for (unsigned c = reach.first; c <= reach.last; ++c)
+                free[cell][c] = true;
+        }
+        const auto take = [&](unsigned cell, unsigned c) {
+            for (unsigned other = 0; other < cells; ++other)
+                if (other != cell)
+                    free[other][c] = false;
+        };
+        // The fitter takes a cluster as free for a macrocell when it is
+        // free for a neighbour of the macrocell too.
+        const auto open = [&](unsigned cell, unsigned c) {
+            if (!free[cell][c])
+                return false;
+            return cell == 0           ? free[1][c]
+                   : cell == cells - 1 ? free[cells - 2][c]
+                                       : free[cell - 1][c] || free[cell + 1][c];
+        };
+        for (unsigned c = 0; c < cells; ++c) {
+            const int owner = cluster_owner_[std::size_t(b) * cells + c];
+            if (owner >= 0)
+                take(unsigned(signals_[std::size_t(owner)].cell) % cells, c);
+        }
+        auto& words = physical_.blocks[b].macrocells;
+        for (const unsigned cell : order) {
+            if (cell_owner_[std::size_t(b) * cells + cell] >= 0)
+                continue;
+            for (unsigned c = 0; c < cells; ++c)
+                if (open(cell, c)) {
+                    take(cell, c);
+                    words[c].steer = std::uint8_t(c < 3 ? 7 : cell % 8);
+                }
+        }
+        for (std::size_t n = 0; n < 3; ++n) {
+            const unsigned cell = order[n];
+            for (unsigned c = 0; c < cells; ++c)
+                if (open(cell, c)) {
+                    take(cell, c);
+                    if (c < 3)
+                        words[c].steer = std::uint8_t(cell % 8);
+                }
+        }
     }
 
     // FillRow BLOCK ROW INPUT...: a row is constant 0 by both literals of
@@ -1495,9 +1531,8 @@ class PlacedFit
     std::vector<int> pad_owner_;   // signal on the pin of each pad
     std::array<int, 4> clock_owner_{-1, -1, -1, -1};
     std::vector<int> cluster_owner_;  // signal that each cluster serves
-    std::vector<bool> cluster_filled_;
-    std::vector<int> input_signal_;  // signal on each array input
-    std::vector<bool> settled_;      // array inputs that are read, kept on their own element or parked
+    std::vector<int> input_signal_;   // signal on each array input
+    std::vector<bool> settled_;       // array inputs that are read, kept on their own element or parked
     std::map<std::pair<unsigned, int>, unsigned> signal_input_;  // (block, signal) -> array input
     std::vector<bool> element_used_;                             // source elements that drive a line
     std::vector<bool> element_read_;                             // source elements that an array input reads locally

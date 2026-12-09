@@ -23,12 +23,5 @@ Input 1B 20 a1 Local
 Input 1B 24 a2 Local
 Feed 1 115 oe Pad
 ; What the fitter left in resources that no logic uses
-FillCluster 1B 4 6
-FillCluster 1B 5 6
-FillCluster 1B 6 6
-FillCluster 1B 7 6
-FillCluster 1B 8 6
-FillCluster 1B 9 13
-FillCluster 1B 10 14
 FillRow 1B 3.2 0 1
 FillRow 1B 3.3 0 1

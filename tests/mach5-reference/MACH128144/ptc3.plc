@@ -21,14 +21,6 @@ Input 0A 18 b Local
 Input 0A 22 c Local
 Input 0A 24 d Local
 ; What the fitter left in resources that no logic uses
-FillCluster 0A 3 6
-FillCluster 0A 4 6
-FillCluster 0A 5 6
-FillCluster 0A 6 6
-FillCluster 0A 7 6
-FillCluster 0A 8 6
-FillCluster 0A 9 13
-FillCluster 0A 10 14
 FillRow 0A RI0 0 1
 FillSetReset q2 RI0 Reset
 FillSetReset q0 RI0 Reset
