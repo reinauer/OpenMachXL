@@ -1,0 +1,95 @@
+TITLE    Simulation of the XOR term of a macrocell
+CHIP sim_xor M5-128/68-10YC
+
+PIN 13  CLK
+PIN 93  A
+PIN 94  B
+PIN 95  C
+PIN 96  D
+PIN 97  EN
+PIN 98  /P
+PIN 99  Q0 REGISTERED
+PIN 100 Q1 REGISTERED
+PIN 4   Q2 REGISTERED
+PIN 9   /Q3 REGISTERED
+PIN 7   E
+PIN 8   L LATCHED
+PIN 10  X
+
+EQUATIONS
+; The parity of five inputs is a sum of 16 product terms. As the XOR of one
+; input with the parity of the other four it is the XOR term and eight
+; product terms.
+P = A :+: B :+: C :+: D :+: EN
+; A counter with an enable. As a sum, bit n has n + 2 product terms; with
+; the XOR term it has two. Bit 0 has two either way and stays a sum. Q3 is
+; active low at its pin.
+Q0 = Q0 :+: EN
+Q0.CLKF = CLK
+Q1 = Q1 :+: (EN * Q0)
+Q1.CLKF = CLK
+Q2 = Q2 :+: (EN * Q0 * Q1)
+Q2.CLKF = CLK
+Q3 = Q3 :+: (EN * Q0 * Q1 * Q2)
+Q3.CLKF = CLK
+; Two product terms as a sum and two with the XOR term: the sum stays.
+E = A :+: B
+; A latch: four product terms as a sum, three with the XOR term.
+L = (A * B + C) :+: D
+L.CLKF = EN
+; An XNOR: the complement goes into the XOR term, which is /D.
+X = D :*: (A * B + C)
+
+SIMULATION
+TRACE_ON CLK A B C D EN P E X L Q0 Q1 Q2 Q3
+; Every input false: the parity is even, X = 0 xnor 0 = 1. The latch is
+; closed and holds the low level of power-up. The registers hold a low pin
+; level, which is the true value of Q3: the counter starts at 8.
+SETF /CLK /A /B /C /D /EN
+CHECK /P /E X /L /Q0 /Q1 /Q2 Q3
+; A alone: odd, E = 1, X = 0 xnor (A*B + C) = 0 xnor 0 = 1.
+SETF A
+CHECK P E X
+; A and B: even, E = 0, X = 0 xnor 1 = 0.
+SETF B
+CHECK /P /E /X
+; A, B, C and D: even, X = 1 xnor 1 = 1. Without D: odd, X = 0.
+SETF C D
+CHECK /P X
+SETF /D
+CHECK P /X
+; EN as the fourth true input: even. The latch opens: L = (A*B + C) xor D
+; = 1 xor 0 = 1.
+SETF EN
+CHECK /P L
+; The counter counts 9, 10, 11, 12 while EN is true.
+CLOCKF CLK
+CHECK Q0 /Q1 /Q2 Q3
+CLOCKF CLK
+CHECK /Q0 Q1 /Q2 Q3
+CLOCKF CLK
+CHECK Q0 Q1 /Q2 Q3
+CLOCKF CLK
+CHECK /Q0 /Q1 Q2 Q3
+; All five true: odd. L = 1 xor 1 = 0, X = 1 xnor 1 = 1.
+SETF D
+CHECK P /L X
+; EN false: the latch closes on 0 and keeps it when D falls. Three inputs
+; are true: odd, and X = 0 xnor 1 = 0. The counter holds 12.
+SETF /EN
+SETF /D
+CLOCKF CLK
+CHECK P /X /L /Q0 /Q1 Q2 Q3
+; EN true: even. The latch opens: L = 1 xor 0 = 1.
+SETF EN
+CHECK /P L
+; The counter counts 13, 14, 15, then 0 and 1.
+CLOCKF CLK
+CLOCKF CLK
+CLOCKF CLK
+CHECK Q0 Q1 Q2 Q3
+CLOCKF CLK
+CHECK /Q0 /Q1 /Q2 /Q3
+CLOCKF CLK
+CHECK Q0 /Q1 /Q2 /Q3
+TRACE_OFF

@@ -39,6 +39,15 @@ fitter report of the source must agree with the report that `machfitr`
 writes for the PLA of the source at the saved places. For a part of another
 family the `.CE` equation is refused.
 
+`sim_xor.pds` writes equations as XORs: a parity, the bits of a counter, a
+latch and an XNOR. Where that needs fewer product terms than the sum, the
+compiler gives the macrocell its XOR term. The script writes the same design
+with every XOR as a sum of product terms and requires that the PLA of the
+source has the XOR terms and the product terms stated here and the PLA of
+the sums has none, that the JEDEC file of the source holds the logic of the
+PLA of the sums, which tests/mach5_logic.py compares, and that both give the
+same history. The fitter reports of the source and of its PLA must agree.
+
 With its clock declared active low, `sim_count.pds` must pass its CHECK
 statements as before and agree with the MACH 4 part: CLOCKF pulses the pin
 low.
@@ -57,6 +66,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
+from mach5_logic import compare, load
 from report_banner import without_banner
 
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -65,7 +75,7 @@ from mach5_report_sections import design_sections, sections
 machxl = Path(sys.argv[1]).resolve()
 machfitr = Path(sys.argv[2]).resolve()
 SOURCES = ROOT / 'tests/mach5-sources'
-PLACED = ['sim_cells', 'sim_enable']
+PLACED = ['sim_cells', 'sim_enable', 'sim_xor']
 # The equations of a source with clock enables, and the same with feedback terms.
 FEEDBACK = {'sim_enable': [('QA = D\n', 'QA = EN0 * D + /EN0 * QA\n'), ('QA.CE = EN0\n', ''),
                            ('QB = D\n', 'QB = EN0 * D + /EN0 * QB\n'), ('QB.CE = EN0\n', ''),
@@ -76,6 +86,29 @@ FEEDBACK = {'sim_enable': [('QA = D\n', 'QA = EN0 * D + /EN0 * QA\n'), ('QA.CE =
 # their value on a part of another family is the other one. The CHECK statements before that
 # do not name them there.
 POWER_UP = {'sim_enable': {'QC': 9}}
+
+
+
+def parity(names):
+    """The odd parity of the signals `names` as a sum of product terms."""
+    return ' + '.join(' * '.join(('' if bit == '1' else '/') + name for name, bit in zip(names, f'{value:0{len(names)}b}'))
+                      for value in range(2 ** len(names)) if f'{value:b}'.count('1') % 2)
+
+
+# The equations of a source that are XORs, and the same as sums.
+SUMS = {'sim_xor': [('P = A :+: B :+: C :+: D :+: EN\n', f'P = {parity(["A", "B", "C", "D", "EN"])}\n'),
+                    ('Q0 = Q0 :+: EN\n', 'Q0 = Q0 * /EN + /Q0 * EN\n'),
+                    ('Q1 = Q1 :+: (EN * Q0)\n', 'Q1 = Q1 * /EN + Q1 * /Q0 + /Q1 * EN * Q0\n'),
+                    ('Q2 = Q2 :+: (EN * Q0 * Q1)\n', 'Q2 = Q2 * /EN + Q2 * /Q0 + Q2 * /Q1 + /Q2 * EN * Q0 * Q1\n'),
+                    ('Q3 = Q3 :+: (EN * Q0 * Q1 * Q2)\n',
+                     'Q3 = Q3 * /EN + Q3 * /Q0 + Q3 * /Q1 + Q3 * /Q2 + /Q3 * EN * Q0 * Q1 * Q2\n'),
+                    ('E = A :+: B\n', 'E = A * /B + /A * B\n'),
+                    ('L = (A * B + C) :+: D\n', 'L = A * B * /D + C * /D + /A * /C * D + /B * /C * D\n'),
+                    ('X = D :*: (A * B + C)\n', 'X = A * B * D + C * D + /A * /C * /D + /B * /C * /D\n')]}
+# The product terms of the data of each signal of such a source, its XOR term among them, and of
+# the same signal as a sum. A signal with the same number in both stays a sum.
+TERMS = {'sim_xor': {'P': (9, 16), 'Q0': (2, 2), 'Q1': (2, 3), 'Q2': (2, 4), 'Q3': (2, 5), 'E': (2, 2), 'L': (3, 4),
+                     'X': (3, 4)}}
 OPEN = ['sim_common', 'sim_count']
 OTHER_PARTS = ['MACH435', 'MACH210']
 ROW = re.compile(r'^[ /]([A-Za-z_]\w*) +([HLZX?]+) *$')
@@ -89,6 +122,22 @@ def run(directory, name, *options):
     return result, *[path.read_bytes() if path.exists() else b'' for path in reports]
 
 
+def data_terms(pla):
+    """The product terms of the data of each signal of a PLA, and the signals with an XOR term."""
+    lines = pla.decode().splitlines()
+    start = next(at for at, line in enumerate(lines) if line.startswith('.ob'))
+    end = next(at for at in range(start + 1, len(lines)) if lines[at].startswith('.'))
+    labels = [label.rstrip('-').partition('.') for label in ' '.join(lines[start:end]).split()[1:]]
+    count = {}
+    for line in lines[end:]:
+        row = line.split()
+        if len(row) == 2 and set(row[0]) <= set('01-') and len(row[1]) == len(labels):
+            for (name, _, kind), mark in zip(labels, row[1]):
+                if mark == '1' and kind.split('_')[0] in ('', 'REG', 'G', 'XORL', 'XORR'):
+                    count[name] = count.get(name, 0) + 1
+    return count, {name for name, _, kind in labels if kind.startswith('XORL')}
+
+
 def history(report):
     """The values of every signal of a history report, page after page."""
     rows = {}
@@ -100,7 +149,7 @@ def history(report):
 
 
 failures = []
-simulated = fixed_open = compared = vectors = feedback = 0
+simulated = fixed_open = compared = vectors = feedback = sums = 0
 with tempfile.TemporaryDirectory() as work:
     work = Path(work)
     for name in PLACED + OPEN:
@@ -141,16 +190,19 @@ with tempfile.TemporaryDirectory() as work:
         else:
             fixed_open += 1
 
-        # Clock enables: the same design with feedback terms, on this part and on a MACH 4 part;
-        # the fitter report; and the refusal for another family.
-        if name in FEEDBACK:
+        # Clock enables: the same design with feedback terms, on this part and on a MACH 4 part.
+        # XOR terms: the same design with sums.
+        for table, parts, marks, what in ((FEEDBACK, (None, 'MACH435'), ['.CE'], 'feedback'),
+                                          (SUMS, (None,), [':+:', ':*:'], 'sums')):
+            if name not in table:
+                continue
             twin = source
-            for old, new in FEEDBACK[name]:
+            for old, new in table[name]:
                 assert twin.count(old) == 1, old
                 twin = twin.replace(old, new)
-            assert '.CE' not in twin
-            for part in (None, 'MACH435'):
-                other = work / f'{name}-feedback-{part}'
+            assert not any(mark in twin for mark in marks)
+            for part in parts:
+                other = work / f'{name}-{what}-{part}'
                 other.mkdir()
                 text = re.sub(r'^(PIN|NODE) +\S+', r'\1 ?', twin, flags=re.M)
                 if part:
@@ -167,10 +219,15 @@ with tempfile.TemporaryDirectory() as work:
                 if written.returncode or clashes - set(late) or set(theirs) != set(rows) or any(
                         theirs[signal][late.get(signal, 0):] != rows[signal][late.get(signal, 0):]
                         for signal in rows):
-                    failures.append(f'{name} with feedback terms, {part or "MACH 5"}: '
+                    failures.append(f'{name} with {"sums" if table is SUMS else "feedback terms"}, {part or "MACH 5"}: '
                                     f'{written.stderr.decode().strip() or "another history"}')
+                elif table is SUMS:
+                    sums += 1
                 else:
                     feedback += 1
+
+        # The fitter report of such a source and of its PLA.
+        if name in FEEDBACK or name in SUMS:
             other = work / f'{name}-report'
             other.mkdir()
             (other / f'{name}.pds').write_text(source)
@@ -191,6 +248,27 @@ with tempfile.TemporaryDirectory() as work:
                              (sorted if title.endswith('_Signal_List') else list)(same.get(title, []))]
                 if list(got) != list(same) or 'Pinout_Listing' not in got or differing:
                     failures.append(f'{name}: the fitter reports of the source and of its PLA differ: {differing}')
+
+        # XOR terms where they need fewer product terms, and the logic of the sums.
+        if name in SUMS:
+            flat = subprocess.run([machxl, '--emit-pla', f'{name}.pds'], cwd=work / f'{name}-sums-None',
+                                  capture_output=True)
+            (work / f'{name}-sums-None' / f'{name}.pla').write_bytes(flat.stdout)
+            (directory / f'{name}.jed').write_bytes(result.stdout)
+            (terms, exclusive), (flat_terms, flat_exclusive) = data_terms(logic.stdout), data_terms(flat.stdout)
+            expected = TERMS[name]
+            if terms != {signal: both[0] for signal, both in expected.items()}:
+                failures.append(f'{name}: product terms {terms}')
+            elif flat_terms != {signal: both[1] for signal, both in expected.items()} or flat_exclusive:
+                failures.append(f'{name} with sums: product terms {flat_terms}, XOR terms {sorted(flat_exclusive)}')
+            elif exclusive != {signal for signal, both in expected.items() if both[0] < both[1]}:
+                failures.append(f'{name}: XOR terms of {sorted(exclusive)}')
+            else:
+                differences = compare(load(work / f'{name}-sums-None' / f'{name}.pla'), load(directory / f'{name}.jed'))
+                failures.extend(f'{name} against its sums: {difference}' for difference in differences)
+
+        # A clock enable is refused for another family.
+        if name in FEEDBACK:
             other = work / f'{name}-family'
             other.mkdir()
             (other / f'{name}.pds').write_text(re.sub(r'^(PIN|NODE) +\S+', r'\1 ?', re.sub(
@@ -277,8 +355,8 @@ with tempfile.TemporaryDirectory() as work:
 print(f'sources simulated with every CHECK true {simulated}/{len(PLACED + OPEN)}, other places with the same '
       f'history {fixed_open}/{len(PLACED + OPEN)}, other families with the same history '
       f'{compared}/{len(OPEN) * len(OTHER_PARTS)} ({vectors} history columns), clock enables as feedback terms '
-      f'with the same history {feedback}/{2 * len(FEEDBACK)}, sources without a simulation taken '
-      f'{modelled}/{len(others)}')
+      f'with the same history {feedback}/{2 * len(FEEDBACK)}, XOR terms as sums with the same history '
+      f'{sums}/{len(SUMS)}, sources without a simulation taken {modelled}/{len(others)}')
 for failure in failures:
     print(failure)
 sys.exit(1 if failures else 0)

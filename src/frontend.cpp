@@ -2884,6 +2884,21 @@ void find_paired_gate_owners(const Design& design, std::map<std::string, std::st
         }
 }
 
+// An expression that is an XOR or XNOR, or the complement of one, as the XOR
+// or XNOR of the same halves; null for any other expression.
+ExprPtr exclusive_form(const ExprPtr& expression)
+{
+    bool complemented = false;
+    auto inner        = expression;
+    for (; inner->kind == ExprKind::Not; inner = inner->left)
+        complemented = !complemented;
+    if (inner->kind != ExprKind::Xor && inner->kind != ExprKind::Xnor)
+        return {};
+    if (!complemented)
+        return inner;
+    return make_binary(inner->kind == ExprKind::Xor ? ExprKind::Xnor : ExprKind::Xor, inner->left, inner->right);
+}
+
 // Minimizes a synthesized design signal by signal and writes the PLA.
 class PlaEmitter
 {
@@ -2891,7 +2906,8 @@ class PlaEmitter
     PlaEmitter(const Design& input_design, OptimizerOptions emit_options)
         : design(input_design),
           options(emit_options),
-          hardware_xor(mach_family(design.device) == '3' || mach_family(design.device) == '4')
+          hardware_xor(mach_family(design.device) == '3' || mach_family(design.device) == '4'),
+          xor_term(mach_family(design.device) == '5')
     {
         options.dos_compatibility = design.dos_compatibility;
         apply_requested_power_up(design);
@@ -2927,6 +2943,11 @@ class PlaEmitter
     Design design;
     OptimizerOptions options;
     const bool hardware_xor;
+    // A MACH 5 macrocell has an XOR in front of its register or output
+    // whose second input is one product term. An equation that is written
+    // as an XOR takes it where that needs fewer product terms than the
+    // sum; every other equation is minimized as a sum.
+    const bool xor_term;
     std::map<std::string, std::string> paired_gate_owner;
     std::map<std::string, bool> paired_gate_phase;
     std::map<std::string, PreparedXor> prepared_registers;
@@ -3073,22 +3094,39 @@ class PlaEmitter
                 if (equation.signal != signal || equation.function != function)
                     continue;
                 const auto prepared = prepared_registers.find(equation.signal + "." + equation.function);
-                if (hardware_xor &&
-                    (prepared != prepared_registers.end() ||
-                     (!equation.opposite_expression &&
-                      (equation.function == "COM" || equation.function == "REG" || equation.function == "T" ||
-                       equation.function == "G") &&
-                      (equation.expression->kind == ExprKind::Xor || equation.expression->kind == ExprKind::Xnor)))) {
+                const bool source_xor =
+                    !equation.opposite_expression &&
+                    (equation.function == "COM" || equation.function == "REG" || equation.function == "T" ||
+                     equation.function == "G") &&
+                    (equation.expression->kind == ExprKind::Xor || equation.expression->kind == ExprKind::Xnor);
+                if (hardware_xor && (prepared != prepared_registers.end() || source_xor)) {
                     minimize_xor_equation(equation, prepared);
                     continue;
+                }
+                // A T register is the register whose XOR term reads its own
+                // output: its XOR term is taken. A register that the
+                // settings convert, and an equation that is not minimized,
+                // stay sums.
+                if (xor_term && !equation.opposite_expression && equation.minimize && !equation.converted_excitation &&
+                    (equation.function == "COM" || equation.function == "REG" || equation.function == "G")) {
+                    auto written       = equation;
+                    written.expression = exclusive_form(equation.expression);
+                    if (written.expression && minimize_xor_equation(written, prepared_registers.end(), true))
+                        continue;
                 }
                 minimize_cover(equation);
             }
     }
     // Minimizes an equation for the hardware XOR: split into XORL/XORR
-    // halves where that is cheaper, or as one plain cover.
-    void minimize_xor_equation(const Equation& equation, std::map<std::string, PreparedXor>::iterator prepared)
+    // halves where that is cheaper, or as one plain cover. With
+    // `split_only` nothing but the split form with one product term as its
+    // XORL half is of use: false, and nothing changed, when the equation
+    // does not come out that way.
+    bool minimize_xor_equation(const Equation& equation, std::map<std::string, PreparedXor>::iterator prepared,
+                               bool split_only = false)
     {
+        OptimizerState trial = state;
+        auto* const shared   = split_only ? &trial : &state;
         std::vector<std::string> variables;
         append_expression_variables(variables, equation.expression->right);
         append_expression_variables(variables, equation.expression->left);
@@ -3123,15 +3161,32 @@ class PlaEmitter
             check_optimizer_term_limit(result.right.size());
         } else if (prepared != prepared_registers.end())
             result =
-                minimize_prepared_xor(prepared->second, candidate_minimum.at(equation.signal), options, &state, true);
+                minimize_prepared_xor(prepared->second, candidate_minimum.at(equation.signal), options, shared, true);
         else if (equation.converted_excitation) {
             auto converted = prepare_xor(equation.expression, equation.care, equation.opposite_expression, false);
-            result         = minimize_prepared_xor(converted, converted.minimum_terms(), options, &state, true);
+            result         = minimize_prepared_xor(converted, converted.minimum_terms(), options, shared, true);
         } else
             result =
-                minimize_xor(equation.expression, equation.care, equation.opposite_expression, options, &state, true);
+                minimize_xor(equation.expression, equation.care, equation.opposite_expression, options, shared, true);
+        if (split_only) {
+            if (!result.available || !result.split || result.left.size() != 1 || result.left.front().empty())
+                return false;
+            // The polarity of the equation stays what the source and the
+            // settings make it: a complement goes into an XORL half of one
+            // literal. With a longer one the split is of use only where
+            // the polarity is free.
+            if (result.inverted) {
+                auto& term = result.left.front();
+                if (term.size() == 1) {
+                    term.begin()->second = !term.begin()->second;
+                    result.inverted = result.phase_inverted = false;
+                } else if (!options.best_polarity)
+                    return false;
+            }
+            state = trial;
+        }
         if (!result.available)
-            return;
+            return true;
         if (prepared != prepared_registers.end())
             variables = prepared->second.variables;
         auto remember_phase = [&](const std::string& key) {
@@ -3167,6 +3222,7 @@ class PlaEmitter
             remember_phase(key);
             ordered_variables[key] = variables;
         }
+        return true;
     }
     // Minimizes an equation as a sum of products, choosing its phase.
     void minimize_cover(const Equation& equation)
@@ -3594,9 +3650,12 @@ class PlaEmitter
             labels(".ilb", input_labels);
         std::vector<std::string> outputs;
         for (const auto& equation : equations) {
+            const bool optimized = optimized_inversions.count(equation.signal + "." + equation.function);
+            // A MACH 5 function has one polarity.
+            const std::string marks = xor_term ? (equation.inverted != optimized ? "-" : "")
+                                               : std::string(equation.inverted ? "-" : "") + (optimized ? "%" : "");
             outputs.push_back(emitted(equation.signal) + (equation.function == "COM" ? "" : "." + equation.function) +
-                              (equation.inverted ? "-" : "") +
-                              (optimized_inversions.count(equation.signal + "." + equation.function) ? "%" : ""));
+                              marks);
         }
         labels(".ob", outputs);
         out << ".phase " << std::string(equations.size(), '1') << "\n.p " << products.size() << '\n';
