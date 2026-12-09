@@ -281,6 +281,7 @@ class PlacedFit
         // Places first.
         apply_kinds(records, {"PIN", "NODE"});
         place_logic();
+        placed_ = true;
         if (routes)
             lay_routes(records);
         // The clusters, the control terms and the clock lines: what the
@@ -314,43 +315,44 @@ class PlacedFit
     // nothing open.
     const std::string& chosen() const { return chosen_; }
 
-    // What the fitter report tells about the finished fit: every signal
-    // with its place and its logic, and the lines and array inputs in use.
-    Mach5ReportData report() const
+    // What the fitter report tells about the fit: every signal with its
+    // place and its logic, and with `routed`, for a finished fit, the lines
+    // and array inputs in use.
+    Mach5ReportData report(bool routed = true) const
     {
         Mach5ReportData data;
-        data.layout       = &layout_;
-        data.array_inputs = input_signal_;
-        data.clusters     = cluster_owner_;
-        data.long_lines   = unsigned(long_lines_.size());
-        // An array input that is not on its local source reads the line of
-        // its select.
-        std::set<std::pair<unsigned, unsigned>> read;  // (segment, line)
-        for (unsigned b = 0; b < layout_.blocks(); ++b)
-            for (unsigned i = 0; i < array_inputs; ++i)
-                if (input_signal_[std::size_t(b) * array_inputs + i] >= 0 &&
-                    !element_read_[std::size_t(b) * Mach5DeviceLayout::elements_per_block + i])
-                    read.emplace(b / Mach5DeviceLayout::blocks_per_segment,
-                                 layout_.level1_line(b, i, physical_.blocks[b].level1_selects[i]));
-        data.lines.assign(layout_.segments, {});
-        for (const auto& entry : lines_) {
-            Mach5ReportData::Line line;
-            line.signal    = entry.second.signal;
-            line.read      = read.count(entry.first) != 0;
-            line.number    = entry.first.second;
-            line.source    = entry.second.source;
-            line.long_line = entry.second.from;
-            data.lines[entry.first.first].push_back(line);
-        }
-        for (const auto& entry : long_lines_)
-            data.long_line_list.push_back({entry.first, entry.second.signal, entry.second.segment, entry.second.line});
+        data.layout   = &layout_;
+        data.clusters = cluster_owner_;
+        data.array_inputs.assign(input_signal_.size(), -1);
         data.input_lines.assign(input_signal_.size(), -1);
-        for (unsigned b = 0; b < layout_.blocks(); ++b)
-            for (unsigned i = 0; i < array_inputs; ++i)
-                if (input_signal_[std::size_t(b) * array_inputs + i] >= 0 &&
-                    !element_read_[std::size_t(b) * Mach5DeviceLayout::elements_per_block + i])
-                    data.input_lines[std::size_t(b) * array_inputs + i] =
-                        int(layout_.level1_line(b, i, physical_.blocks[b].level1_selects[i]));
+        data.lines.assign(layout_.segments, {});
+        if (routed) {
+            data.array_inputs = input_signal_;
+            data.long_lines   = unsigned(long_lines_.size());
+            // An array input that is not on its local source reads the
+            // line of its select.
+            std::set<std::pair<unsigned, unsigned>> read;  // (segment, line)
+            for (unsigned b = 0; b < layout_.blocks(); ++b)
+                for (unsigned i = 0; i < array_inputs; ++i)
+                    if (input_signal_[std::size_t(b) * array_inputs + i] >= 0 &&
+                        !element_read_[std::size_t(b) * Mach5DeviceLayout::elements_per_block + i]) {
+                        const auto line = layout_.level1_line(b, i, physical_.blocks[b].level1_selects[i]);
+                        read.emplace(b / Mach5DeviceLayout::blocks_per_segment, line);
+                        data.input_lines[std::size_t(b) * array_inputs + i] = int(line);
+                    }
+            for (const auto& entry : lines_) {
+                Mach5ReportData::Line line;
+                line.signal    = entry.second.signal;
+                line.read      = read.count(entry.first) != 0;
+                line.number    = entry.first.second;
+                line.source    = entry.second.source;
+                line.long_line = entry.second.from;
+                data.lines[entry.first.first].push_back(line);
+            }
+            for (const auto& entry : long_lines_)
+                data.long_line_list.push_back(
+                    {entry.first, entry.second.signal, entry.second.segment, entry.second.line});
+        }
         data.pin_clocks = pin_clock_;
         for (unsigned b = 0; b < layout_.blocks(); ++b)
             data.power.push_back(physical_.blocks[b].power);
@@ -367,6 +369,7 @@ class PlacedFit
             entry.clock_pin     = signal.clock_pin;
             entry.pad           = signal.pad;
             entry.cell          = signal.cell;
+            entry.node          = signal.node;
             entry.assigned      = !design_.pins[n].node && design_.pins[n].number != 0;
             entry.output_enable = signal.output_enable.present();
             entry.clock_line    = signal.clock_line;
@@ -389,9 +392,8 @@ class PlacedFit
                 if (function == &signal.exclusive)
                     entry.data_reads = entry.reads;
             }
-            if (signal.storage != Storage::None && signal.cell >= 0) {
-                const auto cell = unsigned(signal.cell);
-                entry.terms     = unsigned(pla_.terms[std::size_t(signal.data.column)].size());
+            if (signal.storage != Storage::None && signal.data.present()) {
+                entry.terms = unsigned(pla_.terms[std::size_t(signal.data.column)].size());
                 // A register toggles when its XOR term is its own output.
                 bool toggles = false;
                 if (signal.exclusive.present()) {
@@ -406,15 +408,36 @@ class PlacedFit
                              : signal.storage == Storage::Latch       ? Mach5ReportSignal::Kind::Latch
                              : toggles                                ? Mach5ReportSignal::Kind::Toggle
                                                                       : Mach5ReportSignal::Kind::Register;
-                entry.slow = !physical_.blocks[cell / cells].fast_slew[cell % cells];
+                if (signal.cell >= 0)
+                    entry.slow =
+                        !physical_.blocks[unsigned(signal.cell) / cells].fast_slew[unsigned(signal.cell) % cells];
             }
-            if (signal.pad >= 0) {
+            if (signal.pad >= 0 && routed) {
                 const auto element = unsigned(signal.pad) / cells * Mach5DeviceLayout::elements_per_block + cells +
                                      unsigned(signal.pad) % cells;
                 entry.pad_read = element_read_[element] || element_used_[element];
             }
             data.signals.push_back(std::move(entry));
         }
+        return data;
+    }
+
+    // Whether every signal has its place: run() got past the places.
+    bool placed() const { return placed_; }
+
+    // What the report of a refused fit tells: the design, and the places
+    // as far as they are set. No route says which pins are read back: a
+    // pin with an output enable is, when logic reads it.
+    Mach5ReportData known() const
+    {
+        auto data = report(false);
+        std::vector<bool> read(signals_.size(), false);
+        for (const auto& entry : data.signals)
+            for (const int source : entry.reads)
+                read[std::size_t(source)] = true;
+        for (std::size_t n = 0; n < signals_.size(); ++n)
+            if (!signals_[n].node && signals_[n].output_enable.present() && read[n])
+                data.signals[n].pad_read = true;
         return data;
     }
 
@@ -2405,6 +2428,7 @@ class PlacedFit
     std::map<unsigned, LongLine> long_lines_;
     std::vector<int> pin_clock_;                              // signal of each pin-clock selector
     std::set<std::pair<unsigned, unsigned>> pin_clock_used_;  // (block, selector) that a register takes
+    bool placed_ = false;                                     // run() has set every place
     std::set<std::pair<unsigned, unsigned>> resting_;         // (block, selector) that a latch rests on
     std::vector<unsigned> power_line_;                        // line of the Power record of each block, 0 for none
     std::vector<bool> slew_set_;                              // by macrocell
@@ -2414,7 +2438,15 @@ class PlacedFit
 }  // namespace
 
 namespace {
-FuseImage fit_design(const Design& design, const FitterOptions& fitting)
+// What is known of a fit when it is refused, for its report.
+struct Refused
+{
+    std::optional<Mach5ReportData> known;
+    bool placed = false;           // every signal has its place
+    std::vector<unsigned> blocks;  // the blocks that the router names
+};
+
+FuseImage fit_design(const Design& design, const FitterOptions& fitting, Refused& refused)
 {
     const auto selection = mach5_select(design.device);
     if (!selection.part)
@@ -2428,8 +2460,22 @@ FuseImage fit_design(const Design& design, const FitterOptions& fitting)
     Mach5Physical physical;
     std::string places;  // the places that the fitter chose, as records
     PlacedFit stated(design, pla, selection);
+    // Keeps what a refused fit got to.
+    const auto keep = [&](const PlacedFit& fit, const LogicError& error) {
+        if (!fitting.mach5_report)
+            return;
+        refused.known     = fit.known();
+        refused.placed    = fit.placed();
+        const auto* route = dynamic_cast<const Mach5RouteError*>(&error);
+        refused.blocks    = route ? route->blocks : std::vector<unsigned>{};
+    };
     if (!stated.state_places(records)) {
-        physical = chosen_fit->run(records);
+        try {
+            physical = chosen_fit->run(records);
+        } catch (const LogicError& error) {
+            keep(*chosen_fit, error);
+            throw;
+        }
     } else {
         // The fitter chooses the places that are open. The records of the
         // other groups name blocks and rows, which follow from the places.
@@ -2463,10 +2509,14 @@ FuseImage fit_design(const Design& design, const FitterOptions& fitting)
                 try {
                     physical = chosen_fit->run(std::move(all));
                 } catch (const Mach5RouteError& error) {
+                    keep(*chosen_fit, error);
                     refusal   = error.what();
                     placement = error.blocks.empty() ? std::nullopt : placer.relieve(error.blocks);
                     ++moves;
                     continue;
+                } catch (const LogicError& error) {
+                    keep(*chosen_fit, error);
+                    throw;
                 }
                 fitted = true;
                 places = "; Places chosen by the fitter: " + std::to_string(placement->blocks) + " blocks, " +
@@ -2480,8 +2530,11 @@ FuseImage fit_design(const Design& design, const FitterOptions& fitting)
             if (!fitted)
                 placement = placer.next();
         }
-        if (!fitted && !placements)
+        if (!fitted && !placements) {
+            if (fitting.mach5_report)
+                refused.known = stated.known();
             throw LogicError("the design cannot be placed on " + selection.number + ": " + placer.failure());
+        }
         if (!fitted)
             throw LogicError("the design cannot be fitted to " + selection.number + ": the router refused " +
                              std::to_string(placements) + (placements == 1 ? " placement" : " placements") + " in " +
@@ -2531,14 +2584,25 @@ FuseImage fit_design(const Design& design, const FitterOptions& fitting)
 
 FuseImage fit_mach5_placed(const Design& design, const FitterOptions& fitting)
 {
+    Refused refused;
     if (!fitting.mach5_report)
-        return fit_design(design, fitting);
+        return fit_design(design, fitting, refused);
     try {
-        return fit_design(design, fitting);
+        return fit_design(design, fitting, refused);
     } catch (const LogicError& error) {
-        // A fit that is refused leaves a report with the refusal.
-        fitting.mach5_report->text = render_mach5_failure_report(
-            fitting.mach5_report->name, fitting.mach5_report->timestamp, design.device, error.what());
+        // A fit that is refused leaves a report with the refusal and with
+        // what the fit got to.
+        auto& report = *fitting.mach5_report;
+        if (refused.known) {
+            const auto selection       = mach5_select(design.device);
+            refused.known->name        = report.name;
+            refused.known->timestamp   = report.timestamp;
+            refused.known->part        = selection.part;
+            refused.known->part_number = selection.number;
+        }
+        report.text =
+            render_mach5_failure_report(report.name, report.timestamp, design.device, error.what(),
+                                        refused.known ? &*refused.known : nullptr, refused.placed, refused.blocks);
         throw;
     }
 }

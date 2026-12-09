@@ -18,8 +18,15 @@ number cannot be stated in a PLA; for those parts the mark is not compared.
 
 An automatic fit, without a placement, writes a report too, and the pin of
 every signal in its pinout is the pin that the saved placement of that fit
-states. A fit without the option writes no report, a fit that is refused
-leaves a report with the refusal, and a part of another family is refused.
+states. A fit without the option writes no report, and a part of another
+family is refused.
+
+A fit that is refused leaves a report with the refusal. When no placement
+holds the design the report has the design summary beside it. When the fit
+is refused after every signal has its place, by the control terms of a
+block or by the router, the report has the design summary, the pinout and
+the signal lists with the stated places, and a section for the block that
+refused with its functions and the number of signals that it has to read.
 
 `machxl --emit-jedec NAME.pds --fitter-reports DIR` writes the report for a
 source that names a MACH 5 part. The test compiles
@@ -39,7 +46,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
-from mach5_report_sections import design_sections, sections
+from mach5_report_sections import DESIGN, design_sections, sections
 
 fitter = Path(sys.argv[1]).resolve()
 machxl = Path(sys.argv[2]).resolve()
@@ -199,6 +206,47 @@ with tempfile.TemporaryDirectory() as temporary:
     result, report = run(temporary / 'wide', 'wide', wide, options=['--fitter-reports', 'reports'])
     check(result.returncode != 0 and report is not None and 'was NOT Fitted' in report and
           result.stderr.strip().split(': ', 1)[-1] in report, f'refused fit: no report with the refusal: {report}')
+    # No placement holds that design: the report has the design summary
+    # and nothing of a fit.
+    found = sections(report or '')
+    check('cannot be placed' in result.stderr and set(found) & set(DESIGN) == {'Design_Summary'} and
+          any(re.fullmatch(r'  Total Input Pins :\s+33', line) for line in found.get('Design_Summary', [])) and
+          any(re.fullmatch(r'  Total Output Pins :\s+1', line) for line in found.get('Design_Summary', [])),
+          f'refused placement: the report has {sorted(found)}')
+
+    # A fit that is refused after every signal has its place: the report
+    # has the design summary, the pinout and the signal lists as placed and
+    # the block that refused. Three output enables in one block find no
+    # control terms; 33 signals for one block find no array inputs.
+    enables = ('#AMD TITLE  enables\n#AMD DEVICE  M5-128/68-10YC\n'
+               '#AMD PIN  9 a:5 b:6 c:7 e0:8 e1:9 e2:10 y0:93 y1:94 y2:95\n'
+               '.i 6\n.o 6\n.type f\n.ilb a b c e0 e1 e2\n.ob y0 y0.OE y1 y1.OE y2 y2.OE\n.p 6\n'
+               '1----- 100000\n---1-- 010000\n-1---- 001000\n----1- 000100\n--1--- 000010\n-----1 000001\n.e\n')
+    pins = [*range(5, 13), *range(19, 27), 27, *range(31, 39), *range(43, 51)]
+    routed = ('#AMD TITLE  routed\n#AMD DEVICE  M5-128/68-10YC\n#AMD PIN  34 ' +
+              ' '.join(f'i{n}:{pins[n]}' for n in range(33)) + ' y:93\n.i 33\n.o 1\n.type f\n.ilb ' +
+              ' '.join(f'i{n}' for n in range(33)) + '\n.ob y\n.p 1\n' + '1' * 33 + ' 1\n.e\n')
+    for name, pla, refusal, outputs, block_rows, read in (
+            ('enables', enables, 'block 0A has too few output enables', ('y0', 'y1', 'y2'), 3, 6),
+            ('routed', routed, 'block 0A', ('y',), 1, 33)):
+        result, report = run(temporary / name, name, pla, options=['--fitter-reports', 'reports'])
+        found = sections(report or '')
+        refused = found.get('BLOCK_0A_AS_REFUSED', [])
+        pinout = {fields[0].strip(): fields[4].strip() for fields in
+                  (line.split('|') for line in found.get('Pinout_Listing', [])) if len(fields) == 5}
+        check(result.returncode != 0 and refusal in result.stderr and report is not None and
+              'was NOT Fitted' in report and result.stderr.strip().split(': ', 1)[-1] in report,
+              f'{name}: not refused with a report: {result.stderr.strip()}')
+        check({'Design_Summary', 'Pinout_Listing', 'Input_Signal_List', 'Output_Signal_List'} <= set(found) and
+              not any(title.endswith('LOGIC_ARRAY_FANIN') or title == 'Device_Resource_Summary' for title in found),
+              f'{name}: the report of the refused fit has {sorted(found)}')
+        check(all(pinout.get(str(93 + n)) == output for n, output in enumerate(outputs)) and
+              listed(found.get('Output_Signal_List', [])) == list(outputs),
+              f'{name}: the pinout and the output list are not the stated places')
+        check(any(re.fullmatch(rf'  Macrocells with Logic :\s+{block_rows} of 16', line) for line in refused) and
+              any(re.fullmatch(rf'  Signals to Read :\s+{read} of 32', line) for line in refused) and
+              all(any(line.split()[-1:] == [output] for line in refused) for output in outputs),
+              f'{name}: the refused block is not described: {refused[:8]}')
 
     # A part of another family has no such report on this path.
     other = ('#AMD TITLE  other\n#AMD DEVICE  MACH110\n#AMD PIN  2 a:0 y:0\n.i 1\n.o 1\n.type f\n.ilb a\n.ob y\n'
