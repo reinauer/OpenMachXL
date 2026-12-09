@@ -14,4 +14,3 @@ Input 0A 26 clk 21
 Input 0A 4 q0 Local
 Input 0A 23 a2 Local
 Feed 0 21 clk Clock
-; What the fitter left in resources that no logic uses

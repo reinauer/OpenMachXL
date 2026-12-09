@@ -37,8 +37,3 @@ Listen 5 25 a 124
 Listen 5 65 b 94
 Listen 5 5 g2 56
 Listen 5 105 g3 107
-; What the fitter left in resources that no logic uses
-FillRow 0A RI0 0 1
-FillRow 5B 7.2 0 1
-FillRow 5B 7.3 0 1
-FillSetReset q0 RI0 Reset

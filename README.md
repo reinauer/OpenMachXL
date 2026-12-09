@@ -457,18 +457,12 @@ term of a cluster as `CLUSTER.TERM`.
 | `Listen SEGMENT LINE SIGNAL LONG` | A block-interconnect line of a segment takes a segment-interconnect line. |
 
 Resources that no logic uses are filled the way DesignDirect's fitter fills
-them, so that the file equals DesignDirect's. The fit derives the electrical
-fuses of blocks and macrocells without logic, the turbo fuse, the clock pin
-of every pin-clock selector that no clock line uses, the clock line that a
-latch names, the lines that array inputs without a signal are parked on
-with the macrocells and pads that drive those lines, and the macrocells
-that clusters without terms are steered to. The kinds below state the rest
-of that fill. They do not change the logic of the device.
-
-| Record | Fill |
-| --- | --- |
-| `FillRow BLOCK ROW INPUT...` | A row that is constant 0, by both literals of the array inputs listed. Where the logic needs such a row, the record is required. |
-| `FillSetReset SIGNAL TERM Reset` or `Preset` | The set/reset term, constant 0, that a register without set and reset names. |
+them, so that the file equals DesignDirect's: array inputs without a signal
+are parked on free lines, clusters without terms are steered to macrocells
+without logic or made constant 0, a register without set and reset gets a
+reset term that is constant 0, unused pin-clock selectors name a clock pin,
+and the turbo fuse is set unless every block runs at `Low`. The placement
+states none of this, and none of it changes the logic of the device.
 
 The PLA of a MACH 5 design uses the output functions above with these
 differences:
@@ -482,7 +476,8 @@ differences:
   enable, and set or reset in `RI1` and `RI2`.
 - `XORL` is the term of the macrocell's XOR input, `XORR` the sum beside it.
 - There is no T flip-flop; write its XOR form. A macrocell has a set or a
-  reset, not both.
+  reset, not both. `RE` or `PR` without a product term and without `-` is no
+  set or reset and takes no `Control` record.
 
 `+pu` sets the pull-up fuse of an M5A part. `SIGNATURE` and `GROUP` records
 have no effect and give a warning.

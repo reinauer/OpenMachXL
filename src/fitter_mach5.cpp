@@ -86,14 +86,13 @@ struct Record
 
 // The record kinds with their number of fields. Pin and Node are the
 // records of the other families' placements, where a word for the kind of
-// macrocell can follow the signal; it is not used. FillRow lists the array
-// inputs whose two literals make the row constant 0.
+// macrocell can follow the signal; it is not used.
 const std::map<std::string, std::pair<unsigned, unsigned>>& record_kinds()
 {
     static const std::map<std::string, std::pair<unsigned, unsigned>> kinds{
-        {"PIN", {2, 3}},   {"NODE", {2, 3}},    {"POWER", {2, 2}},   {"SLEW", {2, 2}},     {"PINCLOCK", {3, 3}},
-        {"CLOCK", {3, 3}}, {"CONTROL", {3, 3}}, {"CLUSTER", {3, 3}}, {"TERM", {4, 4}},     {"INPUT", {4, 4}},
-        {"FEED", {4, 4}},  {"DRIVE", {4, 4}},   {"LISTEN", {4, 4}},  {"FILLROW", {3, 34}}, {"FILLSETRESET", {3, 3}}};
+        {"PIN", {2, 3}},   {"NODE", {2, 3}},    {"POWER", {2, 2}},   {"SLEW", {2, 2}}, {"PINCLOCK", {3, 3}},
+        {"CLOCK", {3, 3}}, {"CONTROL", {3, 3}}, {"CLUSTER", {3, 3}}, {"TERM", {4, 4}}, {"INPUT", {4, 4}},
+        {"FEED", {4, 4}},  {"DRIVE", {4, 4}},   {"LISTEN", {4, 4}}};
     return kinds;
 }
 
@@ -161,14 +160,12 @@ struct Signal
     Function data, exclusive, clock, enable, reset, preset, output_enable;
     std::vector<bool> placed_terms;  // the terms of `data` that have a row
     // Choices of the placement.
-    int clock_line     = -1;     // Clock: a clock line that is a clock pin
-    int clock_term     = -1;     // Control: CK0 or CK3 as the clock, 0 or 3
-    int enable_term    = -1;     // Control: CK0 to CK3 as the clock enable, 0-3
-    int latch_term     = -1;     // Control: RI2 as the latch enable, 0
-    int set_reset_line = -1;     // Control or FillSetReset: RI0 to RI2, 0-2
-    bool idle_preset   = false;  // FillSetReset: Preset
-    bool idle_line     = false;  // the line comes from FillSetReset
-    int output_term    = -1;     // Control: OE0 or OE1, 0-1
+    int clock_line     = -1;  // Clock: a clock line that is a clock pin
+    int clock_term     = -1;  // Control: CK0 or CK3 as the clock, 0 or 3
+    int enable_term    = -1;  // Control: CK0 to CK3 as the clock enable, 0-3
+    int latch_term     = -1;  // Control: RI2 as the latch enable, 0
+    int set_reset_line = -1;  // Control: RI0 to RI2, 0-2
+    int output_term    = -1;  // Control: OE0 or OE1, 0-1
 };
 
 // What a row of the AND array has to hold.
@@ -178,14 +175,12 @@ struct Content
     {
         Free,   // nothing asks for the row
         Blank,  // logic 1: every fuse intact
-        Zero,   // constant 0: the placement names the literals
+        Zero,   // constant 0
         Product
     };
     Kind kind = Free;
     Term term{};
-    std::string user;     // what asked for it
-    bool filled = false;  // a FillRow record gave the literals
-    Term fill{};
+    std::string user;  // what asked for it
 };
 
 bool blank(const Term& term)
@@ -224,30 +219,29 @@ class PlacedFit
     {
         // Places first, then the routes, which name signals by their place,
         // then the logic, which reads its inputs through the routes.
-        static const std::vector<std::vector<std::string>> passes{
-            {"PIN", "NODE"},
-            {},  // the macrocells of the outputs
-            {"FEED", "DRIVE", "LISTEN"},
-            {"INPUT"},
-            {"CLUSTER", "PINCLOCK"},
-            {"TERM", "CLOCK", "CONTROL", "FILLSETRESET", "POWER", "SLEW"},
-            {},  // the logic of every macrocell
-            {"FILLROW"}};
+        static const std::vector<std::vector<std::string>> passes{{"PIN", "NODE"},
+                                                                  {},  // the macrocells of the outputs
+                                                                  {"FEED", "DRIVE", "LISTEN"},
+                                                                  {"INPUT"},
+                                                                  {"CLUSTER", "PINCLOCK"},
+                                                                  {"TERM", "CLOCK", "CONTROL", "POWER", "SLEW"}};
         for (std::size_t pass = 0; pass < passes.size(); ++pass) {
             if (pass == 1)
                 place_logic();
             if (pass == 3)
                 check_routes();
-            if (pass == 6) {
-                build_logic();
-                park();
-                electrical();
-            }
             for (const auto& record : records)
                 if (std::find(passes[pass].begin(), passes[pass].end(), record.kind) != passes[pass].end())
                     apply(record);
         }
-        finish();
+        // The logic of every macrocell, then what DesignDirect's fitter
+        // writes into the resources that no logic uses.
+        build_logic();
+        park();
+        fill_clusters();
+        electrical();
+        fill_pin_clocks();
+        write_rows();
         return physical_;
     }
 
@@ -353,6 +347,15 @@ class PlacedFit
         }
     }
 
+    // The set or reset function of a register. One without a product term
+    // that is not complemented never sets or resets: its register is one
+    // without set and reset.
+    const Function* set_reset(const Signal& signal) const
+    {
+        const auto& function = signal.reset.present() ? signal.reset : signal.preset;
+        return function.present() && (!terms(function).empty() || function.inverted) ? &function : nullptr;
+    }
+
     const std::vector<std::string>& terms(const Function& function) const
     {
         static const std::vector<std::string> none;
@@ -443,11 +446,7 @@ class PlacedFit
     {
         auto& held = content(block, row);
         if (held.kind == Content::Free) {
-            const bool filled = held.filled;
-            const auto fill   = held.fill;
-            held              = wanted;
-            held.filled       = filled;
-            held.fill         = fill;
+            held = wanted;
         } else if (!same(held, wanted)) {
             throw LogicError("row " + row_name(row) + " of block " + block_name(block) + " cannot serve " + held.user +
                              " and " + wanted.user + ": they need different terms");
@@ -491,10 +490,6 @@ class PlacedFit
             power(record);
         else if (kind == "SLEW")
             slew(record);
-        else if (kind == "FILLSETRESET")
-            fill_set_reset(record);
-        else if (kind == "FILLROW")
-            fill_row(record);
     }
 
     void place_pin(const Record& record, const std::string& name, Signal& signal)
@@ -915,7 +910,11 @@ class PlacedFit
         if (kind == "OE") {
             need(user.output_enable, row_oe0, row_oe0 + 1, user.output_term);
         } else if (kind == "RE" || kind == "PR") {
-            need(kind == "RE" ? user.reset : user.preset, row_ri0, row_ri2, user.set_reset_line);
+            const auto& function = kind == "RE" ? user.reset : user.preset;
+            if (function.present() && !set_reset(user))
+                record.fail(record.fields[2] + " has no product term: " + user.name +
+                            " is a register without set and reset, whose term the fitter chooses");
+            need(function, row_ri0, row_ri2, user.set_reset_line);
         } else if (kind == "CE") {
             need(user.enable, row_ck0, row_ck3, user.enable_term);
         } else if (kind == "C" && user.storage == Storage::Latch) {
@@ -930,20 +929,6 @@ class PlacedFit
         } else {
             record.fail("no control term serves " + record.fields[2]);
         }
-    }
-
-    // FillSetReset SIGNAL RIn Reset|Preset: the set/reset line that a
-    // register without set or reset names. The line is constant 0.
-    void fill_set_reset(const Record& record)
-    {
-        auto& user = signal(record, 0);
-        if (user.storage != Storage::Register || user.reset.present() || user.preset.present())
-            record.fail(user.name + " is no register without set and reset");
-        if (user.idle_line)
-            record.fail(user.name + " has a set/reset line already");
-        user.set_reset_line = int(record.word(1, {"RI0", "RI1", "RI2"}));
-        user.idle_preset    = record.word(2, {"RESET", "PRESET"}) == 1;
-        user.idle_line      = true;
     }
 
     // Power BLOCK Low|MedLow|MedHigh|High: the power level of a block with
@@ -993,32 +978,16 @@ class PlacedFit
     // the choices of the placement.
     void build_logic()
     {
-        // The terms of a cluster go where its steering field points: to
-        // the macrocell of a Cluster record, else where the fitter steers
-        // a cluster without terms. If that macrocell has logic, a row of
-        // the cluster without a term would add logic 1 to its sum, so the
-        // row must be constant 0. Term 0 of a cluster is the XOR input of
-        // its own macrocell instead when that macrocell uses it.
-        for (unsigned b = 0; b < layout_.blocks(); ++b) {
-            steer_clusters(b);
-            for (unsigned c = 0; c < cells; ++c) {
-                const int target     = mach5_steering_target(c, physical_.blocks[b].macrocells[c].steer);
-                const int fed        = target < 0 ? -1 : cell_owner_[std::size_t(b) * cells + unsigned(target)];
-                const int own        = cell_owner_[std::size_t(b) * cells + c];
-                const bool exclusive = own >= 0 && signals_[std::size_t(own)].exclusive.present();
-                for (unsigned k = 0; k < cluster_terms; ++k) {
-                    const unsigned r = control_terms + c * cluster_terms + k;
-                    if (k == 0 && exclusive) {
-                        if (content(b, r).kind != Content::Free)
-                            throw LogicError("row " + row_name(r) + " of block " + block_name(b) +
-                                             " is the XOR input of " + signals_[std::size_t(own)].name);
-                        claim(b, r, function_content(b, signals_[std::size_t(own)].exclusive));
-                    } else if (fed >= 0 && content(b, r).kind == Content::Free) {
-                        claim(b, r, Content::Zero,
-                              "the sum of " + signals_[std::size_t(fed)].name + ", which has no term there");
-                    }
-                }
-            }
+        // The set/reset terms that functions hold.
+        std::vector<std::array<bool, 3>> occupied(layout_.blocks());
+        for (const auto& signal : signals_) {
+            if (!signal.data.present())
+                continue;
+            auto& rows = occupied[unsigned(signal.cell) / cells];
+            if (signal.storage == Storage::Latch)
+                rows[2] = true;
+            else if (set_reset(signal) && signal.set_reset_line >= 0)
+                rows[std::size_t(signal.set_reset_line)] = true;
         }
         std::vector<std::array<std::optional<ClockUse>, 4>> clocks(layout_.blocks());
         std::vector<std::array<std::optional<bool>, 3>> inverted(layout_.blocks());
@@ -1045,20 +1014,26 @@ class PlacedFit
             };
             if (signal.storage == Storage::Register) {
                 register_clock(signal, b, clocks[b]);
-                word.clock           = std::uint8_t(signal.clock_line >= 0 ? signal.clock_line : signal.clock_term);
-                const auto& function = signal.reset.present() ? signal.reset : signal.preset;
-                if (signal.set_reset_line < 0)
-                    throw LogicError(signal.name + " has no set/reset line: " +
-                                     (function.present() ? "Control" : "FillSetReset") + " record missing");
-                if (function.present() && signal.idle_line)
-                    throw LogicError(signal.name + " has a Control record and a FillSetReset record");
-                const auto line = unsigned(signal.set_reset_line);
-                word.set_reset  = std::uint8_t(line);
-                word.preset     = function.present() ? signal.preset.present() : signal.idle_preset;
-                if (function.present()) {
-                    claim(b, row_ri0 + line, function_content(b, function));
-                    set_reset_polarity(line, function.inverted, function.label);
+                word.clock = std::uint8_t(signal.clock_line >= 0 ? signal.clock_line : signal.clock_term);
+                if (const auto* function = set_reset(signal)) {
+                    if (signal.set_reset_line < 0)
+                        throw LogicError(signal.name + " has no set/reset line: Control record missing");
+                    const auto line = unsigned(signal.set_reset_line);
+                    word.set_reset  = std::uint8_t(line);
+                    word.preset     = function == &signal.preset;
+                    claim(b, row_ri0 + line, function_content(b, *function));
+                    set_reset_polarity(line, function->inverted, function->label);
                 } else {
+                    // DesignDirect's fitter gives a register without set
+                    // and reset a reset that is constant 0, in the first of
+                    // RI0 to RI2 that holds no other term.
+                    const auto free = std::find(occupied[b].begin(), occupied[b].end(), false);
+                    if (free == occupied[b].end())
+                        throw LogicError("block " + block_name(b) + " has no set/reset term left for the register " +
+                                         signal.name + ", which has neither set nor reset");
+                    const auto line = unsigned(free - occupied[b].begin());
+                    word.set_reset  = std::uint8_t(line);
+                    word.preset     = 0;
                     claim(b, row_ri0 + line, Content::Zero, "the register " + signal.name + " without set and reset");
                     set_reset_polarity(line, false, signal.name);
                 }
@@ -1084,7 +1059,6 @@ class PlacedFit
             block_word(b, clocks[b], inverted[b]);
             rest_latches(b, clocks[b]);
         }
-        fill_pin_clocks();
     }
 
     void register_clock(const Signal& signal, unsigned b, std::array<std::optional<ClockUse>, 4>& clocks)
@@ -1266,83 +1240,154 @@ class PlacedFit
         }
     }
 
-    // Where DesignDirect's fitter steers the clusters that carry no term.
-    // It goes through the macrocells without logic in a fixed order and
-    // gives each one every cluster in its reach that is still free;
-    // clusters 0 to 2 keep the erased field, which reaches no macrocell.
-    // What is left then can go to macrocells with logic only. Macrocells
-    // 15, 7 and 3 take it, in that order: clusters 3 to 15 with the erased
-    // field, which names macrocell 7 or 15 there, and clusters 0 to 2 with
-    // the field of macrocell 3.
-    void steer_clusters(unsigned b)
+    // What DesignDirect's fitter writes into a row of a cluster that holds
+    // no term: nothing, or constant 0 because the cluster belongs to a
+    // function or because a macrocell with logic had to take it.
+    enum class Idle : std::uint8_t
+    {
+        Blank,
+        Function,
+        Low
+    };
+    struct IdleRows
+    {
+        Idle first = Idle::Blank;  // term 0
+        Idle rest  = Idle::Blank;  // terms 1 to 3
+    };
+
+    // Where DesignDirect's fitter steers the clusters that carry no term,
+    // and what it writes into the rows of every cluster that hold none.
+    //
+    // Term 0 of a cluster is the XOR input of the cluster's own macrocell
+    // if that macrocell uses it, else it goes with terms 1 to 3. A cluster
+    // of a function belongs to the function: its rows without a term are
+    // constant 0. For the other clusters the fitter goes through the
+    // macrocells without logic in a fixed order and gives each one every
+    // cluster in its reach that is still free; clusters 0 to 2 keep the
+    // erased field, which reaches no macrocell. The rows of these clusters
+    // stay blank. What is left then can go to macrocells with logic only.
+    // Macrocells 15, 7 and 3 take it, in that order: clusters 3 to 15 with
+    // the erased field, which names macrocell 7 or 15 there, and clusters
+    // 0 to 2 with the field of macrocell 3. Their rows are constant 0.
+    std::array<IdleRows, cells> steer_clusters(unsigned b)
     {
         static const std::array<unsigned, cells> order{15, 7, 3, 14, 13, 6, 5, 11, 12, 4, 10, 9, 2, 1, 8, 0};
-        // free[macrocell][cluster]: the cluster can still go to the macrocell.
-        std::array<std::array<bool, cells>, cells> free{};
+        using Table = std::array<std::array<bool, cells>, cells>;
+        // [macrocell][cluster]: terms 1 to 3 of the cluster can still go to
+        // the macrocell; term 0 of the cluster can.
+        Table rest{}, first{};
         for (unsigned cell = 0; cell < cells; ++cell) {
             const auto reach = mach5_steering_clusters(cell);
             for (unsigned c = reach.first; c <= reach.last; ++c)
-                free[cell][c] = true;
+                rest[cell][c] = first[cell][c] = true;
         }
-        const auto take = [&](unsigned cell, unsigned c) {
+        const auto take = [](Table& table, unsigned cell, unsigned c) {
             for (unsigned other = 0; other < cells; ++other)
                 if (other != cell)
-                    free[other][c] = false;
+                    table[other][c] = false;
         };
         // The fitter takes a cluster as free for a macrocell when it is
         // free for a neighbour of the macrocell too.
         const auto open = [&](unsigned cell, unsigned c) {
-            if (!free[cell][c])
+            if (!rest[cell][c])
                 return false;
-            return cell == 0           ? free[1][c]
-                   : cell == cells - 1 ? free[cells - 2][c]
-                                       : free[cell - 1][c] || free[cell + 1][c];
+            return cell == 0           ? rest[1][c]
+                   : cell == cells - 1 ? rest[cells - 2][c]
+                                       : rest[cell - 1][c] || rest[cell + 1][c];
         };
+        const auto logic     = [&](unsigned cell) { return cell_owner_[std::size_t(b) * cells + cell]; };
+        const auto exclusive = [&](unsigned cell) {
+            return logic(cell) >= 0 && signals_[std::size_t(logic(cell))].exclusive.present();
+        };
+        std::array<IdleRows, cells> rows;
+        auto& words = physical_.blocks[b].macrocells;
+        for (unsigned cell = 0; cell < cells; ++cell)
+            if (exclusive(cell)) {
+                take(first, cell, cell);
+                rows[cell].first = Idle::Function;
+            }
         for (unsigned c = 0; c < cells; ++c) {
             const int owner = cluster_owner_[std::size_t(b) * cells + c];
-            if (owner >= 0)
-                take(unsigned(signals_[std::size_t(owner)].cell) % cells, c);
+            if (owner < 0)
+                continue;
+            const unsigned cell = unsigned(signals_[std::size_t(owner)].cell) % cells;
+            take(rest, cell, c);
+            rows[c].rest = Idle::Function;
+            if (exclusive(c)) {
+                take(first, c, c);
+            } else {
+                take(first, cell, c);
+                rows[c].first = Idle::Function;
+            }
         }
-        auto& words = physical_.blocks[b].macrocells;
         for (const unsigned cell : order) {
-            if (cell_owner_[std::size_t(b) * cells + cell] >= 0)
+            if (logic(cell) >= 0)
                 continue;
             for (unsigned c = 0; c < cells; ++c)
                 if (open(cell, c)) {
-                    take(cell, c);
+                    take(rest, cell, c);
                     words[c].steer = std::uint8_t(c < 3 ? 7 : cell % 8);
+                    if (rows[c].first == Idle::Blank)
+                        take(first, cell, c);
                 }
         }
         for (std::size_t n = 0; n < 3; ++n) {
             const unsigned cell = order[n];
             for (unsigned c = 0; c < cells; ++c)
                 if (open(cell, c)) {
-                    take(cell, c);
+                    take(rest, cell, c);
                     if (c < 3)
                         words[c].steer = std::uint8_t(cell % 8);
+                    if (rows[c].first == Idle::Blank)
+                        take(first, cell, c);
+                    if (rows[c].rest == Idle::Blank) {
+                        rows[c].rest = Idle::Low;
+                        if (words[c].steer != 0 && rows[c].first == Idle::Blank)
+                            rows[c].first = Idle::Low;
+                    }
                 }
         }
+        // Term 0 of a cluster that is still its own macrocell's, without
+        // being that macrocell's XOR term.
+        for (unsigned cell = 0; cell < cells; ++cell)
+            if (logic(cell) >= 0 && first[cell][cell] && rows[cell].first == Idle::Blank)
+                rows[cell].first = Idle::Low;
+        return rows;
     }
 
-    // FillRow BLOCK ROW INPUT...: a row is constant 0 by both literals of
-    // the array inputs listed.
-    void fill_row(const Record& record)
+    // The rows of the clusters that hold no product term of a sum: the XOR
+    // term of a macrocell, constant 0, or nothing.
+    void fill_clusters()
     {
-        const unsigned b = block(record, 0);
-        const unsigned r = row(record, 1);
-        auto& held       = content(b, r);
-        if (held.filled)
-            record.fail("row " + record.fields[1] + " of block " + block_name(b) + " is constant 0 already");
-        if (held.kind == Content::Blank || held.kind == Content::Product)
-            record.fail("row " + record.fields[1] + " of block " + block_name(b) + " serves " + held.user +
-                        " and is not constant 0");
-        held.filled = true;
-        held.fill.fill(Literal::DontCare);
-        for (std::size_t field = 2; field < record.fields.size(); ++field) {
-            auto& literal = held.fill[record.number(field, array_inputs, "array input")];
-            if (literal == Literal::Contradiction)
-                record.fail("array input " + record.fields[field] + " is listed twice");
-            literal = Literal::Contradiction;
+        for (unsigned b = 0; b < layout_.blocks(); ++b) {
+            const auto rows = steer_clusters(b);
+            for (unsigned c = 0; c < cells; ++c) {
+                const int target     = mach5_steering_target(c, physical_.blocks[b].macrocells[c].steer);
+                const int fed        = target < 0 ? -1 : cell_owner_[std::size_t(b) * cells + unsigned(target)];
+                const int own        = cell_owner_[std::size_t(b) * cells + c];
+                const bool exclusive = own >= 0 && signals_[std::size_t(own)].exclusive.present();
+                for (unsigned k = 0; k < cluster_terms; ++k) {
+                    const unsigned r = control_terms + c * cluster_terms + k;
+                    const auto idle  = k ? rows[c].rest : rows[c].first;
+                    if (k == 0 && exclusive) {
+                        if (content(b, r).kind != Content::Free)
+                            throw LogicError("row " + row_name(r) + " of block " + block_name(b) +
+                                             " is the XOR input of " + signals_[std::size_t(own)].name);
+                        claim(b, r, function_content(b, signals_[std::size_t(own)].exclusive));
+                    } else if (content(b, r).kind != Content::Free) {
+                        continue;
+                    } else if (idle != Idle::Blank) {
+                        claim(b, r, Content::Zero,
+                              fed >= 0 ? "the sum of " + signals_[std::size_t(fed)].name + ", which has no term there"
+                                       : "a cluster that adds to no sum");
+                    } else if (fed >= 0) {
+                        // The fill must not change the logic: a blank row
+                        // would add logic 1 to the sum.
+                        throw LogicError("row " + row_name(r) + " of block " + block_name(b) +
+                                         " would stay blank in the sum of " + signals_[std::size_t(fed)].name);
+                    }
+                }
+            }
         }
     }
 
@@ -1442,6 +1487,12 @@ class PlacedFit
     // those either.
     void fill_pin_clocks()
     {
+        for (unsigned b = 0; b < layout_.blocks(); ++b)
+            for (unsigned selector = 0; selector < 3; ++selector)
+                if (pin_clock_[std::size_t(b) * 3 + selector] >= 0 && !pin_clock_used_.count({b, selector}))
+                    throw LogicError("no register of block " + block_name(b) + " takes the clock pin of " +
+                                     signals_[std::size_t(pin_clock_[std::size_t(b) * 3 + selector])].name +
+                                     ", which a PinClock record gives it");
         std::array<bool, 4> clock{}, read{};
         const auto taken = [&](unsigned b, unsigned selector) {
             return pin_clock_used_.count({b, selector}) || resting_.count({b, selector});
@@ -1497,26 +1548,42 @@ class PlacedFit
     }
 
     // ---- the rest --------------------------------------------------------
-    void finish()
+    // The terms of the rows. A row that is constant 0 holds both literals of
+    // two array inputs: the two lowest ones of its block that are read,
+    // kept on their own element or parked. Should a block have fewer than
+    // two of those, DesignDirect's fitter takes the next array input of a
+    // count that runs over all such rows of the device.
+    void write_rows()
     {
+        unsigned count = 0;
         for (unsigned b = 0; b < layout_.blocks(); ++b) {
             auto& fields = physical_.blocks[b];
+            std::array<int, 2> zero{-1, -1};
+            for (unsigned i = 0, found = 0; i < array_inputs && found < zero.size(); ++i)
+                if (settled_[std::size_t(b) * array_inputs + i])
+                    zero[found++] = int(i);
+            std::array<bool, array_inputs> read{};
             for (unsigned r = 0; r < term_rows; ++r) {
                 const auto& held = content(b, r);
-                if (held.kind == Content::Zero && !held.filled)
-                    throw LogicError("row " + row_name(r) + " of block " + block_name(b) + " must be constant 0 for " +
-                                     held.user + ": FillRow record missing");
                 auto& term = r < control_terms ? fields.control_terms[r] : fields.cluster_terms[r - control_terms];
-                if (held.filled)
-                    term = held.fill;
-                else if (held.kind == Content::Product)
+                if (held.kind == Content::Product) {
                     term = held.term;
+                    for (unsigned i = 0; i < array_inputs; ++i)
+                        read[i] = read[i] || term[i] != Literal::DontCare;
+                }
+                if (held.kind != Content::Zero)
+                    continue;
+                for (const int input : zero)
+                    term[input >= 0 ? unsigned(input) : count++ % array_inputs] = Literal::Contradiction;
             }
-            for (unsigned selector = 0; selector < 3; ++selector)
-                if (pin_clock_[std::size_t(b) * 3 + selector] >= 0 && !pin_clock_used_.count({b, selector}))
-                    throw LogicError("no register of block " + block_name(b) + " takes the clock pin of " +
-                                     signals_[std::size_t(pin_clock_[std::size_t(b) * 3 + selector])].name +
-                                     ", which a PinClock record gives it");
+            // An array input that carries a signal is no free one for the
+            // rules above: a product term must read it.
+            for (unsigned i = 0; i < array_inputs; ++i) {
+                const int carried = input_signal_[std::size_t(b) * array_inputs + i];
+                if (carried >= 0 && !read[i])
+                    throw LogicError("array input " + std::to_string(i) + " of block " + block_name(b) + " reads " +
+                                     signals_[std::size_t(carried)].name + ", which no product term of the block uses");
+            }
         }
     }
 

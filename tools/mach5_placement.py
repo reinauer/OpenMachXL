@@ -18,13 +18,12 @@ and a signal that the fitter made has the fitter's name.
 
 NAME.plc states every choice of the fit, one record a line; `machfitr
 NAME.pla +p NAME.plc` writes the JEDEC file again from the two files. The
-README describes the records. Records whose first word begins with `Fill`
-describe what the fitter left in resources that no logic uses.
+README describes the records.
 
-Where the native fitter fills unused resources by the rules of DesignDirect's
-fitter, the placement has no record. The script applies the same rules and
-warns of every fuse that the file holds otherwise; `machfitr` then writes
-that fuse as the rules give it, not as the file has it.
+The placement says nothing about resources that no logic uses: `machfitr`
+fills them by the rules of DesignDirect's fitter. The script applies the same
+rules and warns of every fuse that the file holds otherwise; `machfitr` then
+writes that fuse as the rules give it, not as the file has it.
 
 The script refuses a file that holds something the records cannot state.
 """
@@ -213,8 +212,8 @@ class Translation:
         self.line_signal = {}           # (segment, line) -> signal
         self.pads_read = set()          # (block, pad) of the pads that logic reads a macrocell through
         self.used_feeds, self.used_long = set(), set()
-        claimed = set()                 # (block, row) that a function or a term stands in
-        self.claimed = claimed
+        self.terms = set()              # (block, row) that hold a term of the logic
+        self.lows = set()               # (block, row) of the functions without a term: constant 0
         derived = {}                    # (block, cell) -> the word that the records give
         block_words = {}
 
@@ -226,7 +225,6 @@ class Translation:
             for c in mine:
                 # Term 0 of a cluster is the XOR input of macrocell c instead when its fuse says so.
                 rows = [FIRST_CLUSTER_ROW + 4 * c + k for k in range(4) if k or block.cells[c].xor_term]
-                claimed.update((b, row) for row in rows)
                 if all(block.rows[row].zero for row in rows):
                     # No term: the cluster adds nothing to the sum. The fitter steered it here.
                     continue
@@ -239,6 +237,7 @@ class Translation:
                     if not block.rows[row].zero:
                         self.add('Term', block_name(b), f'{c}.{(row - FIRST_CLUSTER_ROW) % 4}', signal, len(terms))
                         terms.append(self.term(b, row))
+                        self.terms.add((b, row))
             if cell.xor_term:
                 self.functions.append((signal + ('.' + kind if kind else '') + mark, terms))
             else:
@@ -251,13 +250,14 @@ class Translation:
             if kind == 'REG':
                 word['clock'] = cell.clock
                 self.clock(b, m, signal, cell.clock, words)
-                self.set_reset(b, signal, cell, word, words)
+                self.set_reset(b, m, signal, cell, word, words)
             elif kind == 'G':
                 # The latch enable is the control term RI2.
                 inverted = not block.ri_polarity[2]
                 self.function(b, self.control_row('RI2'), f'{signal}.C{"-" if inverted else ""}')
                 self.add('Control', block_name(b), 'RI2', f'{signal}.C')
                 words['ri'][2].add(inverted)
+                words['held'].add(2)
                 # The clock line that a latch names is no choice: see latch_lines().
                 word['clock'] = cell.clock
                 words['clocked'].append((m, 'latch', None, None))
@@ -334,7 +334,8 @@ class Translation:
     @staticmethod
     def no_users():
         """What the registers and latches of a block ask of its block word."""
-        return {'term3': False, 'ri': {1: set(), 2: set()}, 'pin_clocks': {}, 'clocked': []}
+        return {'term3': False, 'ri': {1: set(), 2: set()}, 'pin_clocks': {}, 'clocked': [], 'held': set(),
+                'idle': []}
 
     @staticmethod
     def control_row(name):
@@ -354,8 +355,8 @@ class Translation:
 
     def function(self, b, row, label):
         """An output function that is the single term of a row; no term if the row is constant 0."""
-        self.claimed.add((b, row))
         content = self.image.blocks[b].rows[row]
+        (self.lows if content.zero else self.terms).add((b, row))
         self.functions.append((label, [] if content.zero else [self.term(b, row)]))
 
     def clock(self, b, m, signal, line, words):
@@ -452,18 +453,20 @@ class Translation:
                     rising0 = True
         return rests, selectors
 
-    def set_reset(self, b, signal, cell, word, words):
+    def set_reset(self, b, m, signal, cell, word, words):
         block = self.image.blocks[b]
         name = f'RI{cell.set_reset}'
         inverted = cell.set_reset > 0 and not block.ri_polarity[cell.set_reset]
         word['set_reset'], word['preset'] = cell.set_reset, cell.preset
         if block.rows[self.control_row(name)].zero and not inverted:
-            # No set or reset: the register names a line that is constant 0.
-            self.add('FillSetReset', signal, name, 'Preset' if cell.preset else 'Reset')
+            # No set or reset: the register names a term that is constant 0. Which one is no
+            # choice: see fill_blocks().
+            words['idle'].append(m)
             return
         function = f'{signal}.{"PR" if cell.preset else "RE"}'
         self.function(b, self.control_row(name), function + ('-' if inverted else ''))
         self.add('Control', block_name(b), name, function)
+        words['held'].add(cell.set_reset)
         if cell.set_reset:
             words['ri'][cell.set_reset].add(inverted)
 
@@ -613,39 +616,68 @@ class Translation:
 
     # ---- what remains of the blocks ---------------------------------------
     def steering(self, b):
-        """The steering fields that the fitter gives the clusters of block b that carry no term.
+        """What the fitter does with the clusters of block b: the steering field of each, and whether
+        its term 0 and its terms 1 to 3 are constant 0 where they hold no term.
 
-        The fitter goes through the macrocells without logic in a fixed order and gives each one every
-        cluster in its reach that is still free; clusters 0 to 2 keep the erased field, which reaches
-        no macrocell. What is left then can go to macrocells with logic only. Macrocells 15, 7 and 3
-        take it, in that order: clusters 3 to 15 with the erased field, which names macrocell 7 or 15
-        there, and clusters 0 to 2 with the field of macrocell 3."""
-        free = [[first <= c <= last for c in range(16)] for first, last in map(steering_clusters, range(16))]
+        Term 0 of a cluster is the XOR input of the cluster's own macrocell if that macrocell uses
+        it, else it goes with terms 1 to 3. A cluster of a function belongs to the function: its rows
+        without a term are constant 0. For the other clusters the fitter goes through the macrocells
+        without logic in a fixed order and gives each one every cluster in its reach that is still
+        free; clusters 0 to 2 keep the erased field, which reaches no macrocell. The rows of these
+        clusters stay blank. What is left then can go to macrocells with logic only. Macrocells 15, 7
+        and 3 take it, in that order: clusters 3 to 15 with the erased field, which names macrocell 7
+        or 15 there, and clusters 0 to 2 with the field of macrocell 3. Their rows are constant 0."""
+        cells = self.image.blocks[b].cells
+        # [macrocell][cluster]: terms 1 to 3 of the cluster can still go to the macrocell; term 0 can.
+        rest_free = [[first <= c <= last for c in range(16)] for first, last in map(steering_clusters, range(16))]
+        first_free = [list(row) for row in rest_free]
 
-        def take(cell, c):
+        def take(table, cell, c):
             for other in range(16):
-                free[other][c] &= other == cell
+                table[other][c] &= other == cell
 
         def is_open(cell, c):
             # The fitter takes a cluster as free for a macrocell when it is free for a neighbour too.
-            return free[cell][c] and any(free[near][c] for near in (cell - 1, cell + 1) if 0 <= near < 16)
+            return rest_free[cell][c] and any(rest_free[near][c] for near in (cell - 1, cell + 1) if 0 <= near < 16)
 
+        exclusive = lambda cell: (b, cell) in self.clusters and not cells[cell].xor_term
+        steer, first, rest = [UNSTEERED] * 16, [False] * 16, [False] * 16
+        for cell in range(16):
+            if exclusive(cell):
+                take(first_free, cell, cell)
+                first[cell] = True
         for c in range(16):
             if (b, c) in self.allocated:
-                take(self.allocated[b, c], c)
-        steer = [UNSTEERED] * 16
+                take(rest_free, self.allocated[b, c], c)
+                rest[c] = True
+                if exclusive(c):
+                    take(first_free, c, c)
+                else:
+                    take(first_free, self.allocated[b, c], c)
+                    first[c] = True
         for cell in STEERING_ORDER:
             for c in () if (b, cell) in self.clusters else range(16):
                 if is_open(cell, c):
-                    take(cell, c)
+                    take(rest_free, cell, c)
                     steer[c] = UNSTEERED if c < 3 else cell % 8
+                    if not first[c]:
+                        take(first_free, cell, c)
         for cell in STEERING_ORDER[:3]:
             for c in range(16):
                 if is_open(cell, c):
-                    take(cell, c)
+                    take(rest_free, cell, c)
                     if c < 3:
                         steer[c] = cell % 8
-        return steer
+                    if not first[c]:
+                        take(first_free, cell, c)
+                    if not rest[c]:
+                        rest[c] = True
+                        first[c] |= steer[c] != 0
+        # Term 0 of a cluster that is still its own macrocell's, without being that macrocell's XOR
+        # term.
+        for cell in range(16):
+            first[cell] |= (b, cell) in self.clusters and first_free[cell][cell]
+        return steer, first, rest
 
     def fill_blocks(self, block_words):
         image = self.image
@@ -654,8 +686,25 @@ class Translation:
         # If there is none, the selectors take in turn the clock pins that are read as signals but
         # are no clock of a block, or all four in turn if there is none of those either.
         taken, resting = {}, set()      # (block, selector) -> clock pin; those that latches rest on
+        lows = {}                       # block -> the control terms that are constant 0 without a function
         for b, words in block_words.items():
             rests, selectors = self.latch_lines(b, words)
+            # The enable of a clock line that latches rest on is constant 0, and so is the term of
+            # the edge of clock line 1 that no register uses.
+            lows[b] = {name for line in selectors for name in (('CK0',), ('CK1', 'CK2'), ('CK3',))[line]}
+            lows[b] |= {'CK2' if rising else 'CK1' for _, kind, line, rising in words['clocked']
+                        if kind == 'pin' and line == 1}
+            # A register without set and reset gets a reset that is constant 0, in the first of RI0
+            # to RI2 that holds no other term.
+            for m in words['idle']:
+                line = min(set(range(3)) - words['held'], default=None)
+                if line is None:
+                    raise Untranslatable(f'block {block_name(b)} has no set/reset term left for the register '
+                                         f'{self.cell_signal[b, m]}, which has neither set nor reset')
+                first = b * BLOCK_FUSES + MACROCELL_WORDS + 12 * m + 9
+                self.expect(f'set/reset term of the register {self.cell_signal[b, m]}, which has neither set nor '
+                            'reset', (first, first + 1, first + 2), (line & 1, line >> 1, 0))
+                lows[b].add(f'RI{line}')
             for m, line in rests.items():
                 first = b * BLOCK_FUSES + MACROCELL_WORDS + 12 * m + 5
                 self.expect(f'clock line of the latch {self.cell_signal[b, m]}', (first, first + 1),
@@ -680,10 +729,11 @@ class Translation:
                 first, code = b * BLOCK_FUSES + BLOCK_WORD + 2 + 2 * selector, 3 - pin
                 self.expect(f'pin-clock selector {selector} of block {block_name(b)}', (first, first + 1),
                             (code & 1, code >> 1))
+        count = 0
         for b, block in enumerate(image.blocks):
             name = block_name(b)
             words = block_words.get(b, self.no_users())
-            steer = self.steering(b)
+            steer, zero_first, zero_rest = self.steering(b)
             for c in range(16):
                 first = b * BLOCK_FUSES + MACROCELL_WORDS + 12 * c
                 if (b, c) not in self.allocated:
@@ -692,16 +742,29 @@ class Translation:
                 if (b, c) not in self.clusters:
                     self.expect(f'macrocell {c} of block {name}, which holds no logic',
                                 (first, first + 1, *range(first + 5, first + 12)), (1,) * 9)
+            # The rows without a term: blank, or constant 0 by both literals of two array inputs,
+            # the two lowest ones of the block that are read, kept on their own element or parked.
+            # Should a block have fewer than two of those, the fitter takes the next array input
+            # of a count that runs over all such rows of the device.
+            inputs = [i for i in range(32) if (b, i) in self.settled][:2]
             for row in range(FIRST_CONTROL_ROW, 76):
-                content = block.rows[row]
-                where = CONTROLS[row - FIRST_CONTROL_ROW] if row < FIRST_CLUSTER_ROW else \
-                    f'{(row - FIRST_CLUSTER_ROW) // 4}.{(row - FIRST_CLUSTER_ROW) % 4}'
-                if content.zero:
-                    if len(content.true) != len(content.both) or len(content.false) != len(content.both):
-                        raise Untranslatable(f'block {name} row {where}: constant 0 with further literals')
-                    self.add('FillRow', name, where, *content.both)
-                elif not content.blank and (b, row) not in self.claimed:
-                    raise Untranslatable(f'block {name} row {where} holds a term that nothing uses')
+                if (b, row) in self.terms:
+                    continue
+                c, k = divmod(row - FIRST_CLUSTER_ROW, 4)
+                if row < FIRST_CLUSTER_ROW:
+                    where = CONTROLS[row - FIRST_CONTROL_ROW]
+                    low = where in lows.get(b, ())
+                else:
+                    where = f'{c}.{k}'
+                    low = zero_rest[c] if k else zero_first[c]
+                bits = [1] * 64
+                if low or (b, row) in self.lows:
+                    for i in inputs + [None] * (2 - len(inputs)):
+                        if i is None:
+                            i, count = count % 32, count + 1
+                        bits[2 * i] = bits[2 * i + 1] = 0
+                first = b * BLOCK_FUSES + 64 * row
+                self.expect(f'row {where} of block {name}, which holds no term', range(first, first + 64), bits)
             # The block word. The registers and latches of the block set the mode and the polarity
             # of clock line 0, whether line 3 is the term CK3, and the polarities of RI1 and RI2;
             # those fields were read with them. A field that none of them uses stays erased, and
@@ -793,13 +856,10 @@ class Translation:
             text.append(f'Pin {where} {name}')
         for (b, m), name in sorted(self.nodes.items()):
             text.append(f'Node {16 * b + m + 2} {name}')
-        for kind in ('Power', 'Slew', 'PinClock', 'Clock', 'Control', 'Cluster', 'Term', 'Input', 'Feed', 'Drive',
-                     'Listen'):
-            text += self.records.pop(kind, [])
-        text.append('; What the fitter left in resources that no logic uses')
-        for kind in ('FillRow', 'FillSetReset'):
-            text += self.records.pop(kind, [])
-        assert not self.records, self.records
+        kinds = ('Power', 'Slew', 'PinClock', 'Clock', 'Control', 'Cluster', 'Term', 'Input', 'Feed', 'Drive', 'Listen')
+        assert set(self.records) <= set(kinds), self.records
+        for kind in kinds:
+            text += self.records.get(kind, [])
         return '\n'.join(text + [''])
 
 

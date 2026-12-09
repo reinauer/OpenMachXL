@@ -30,10 +30,3 @@ Input 1B 29 a5 Local
 Input 1B 16 a0 Local
 Input 1B 17 a1 Local
 Input 1B 20 a2 Local
-; What the fitter left in resources that no logic uses
-FillRow 1B 2.2 0 1
-FillRow 1B 2.3 0 1
-FillRow 1B 3.2 0 1
-FillRow 1B 3.3 0 1
-FillRow 1B 8.2 0 1
-FillRow 1B 8.3 0 1

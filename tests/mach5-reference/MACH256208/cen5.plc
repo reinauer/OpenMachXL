@@ -22,9 +22,3 @@ Input 0A 17 d0 Local
 Input 0A 26 d1 Local
 Input 0A 24 e0 Local
 Input 0A 28 e1 Local
-; What the fitter left in resources that no logic uses
-FillRow 0A RI0 0 1
-FillRow 0A CK1 0 1
-FillSetReset q2 RI0 Reset
-FillSetReset q0 RI0 Reset
-FillSetReset q1 RI0 Reset
