@@ -39,6 +39,10 @@ struct FitterOptions
     // stored with its severity. The fitters run their preparation once per
     // placement candidate; each text is kept once.
     std::shared_ptr<std::vector<std::string>> warnings;
+    // Optional sink for the complete placement of a MACH 5 fit: the
+    // placement that was given, followed by the records of every choice
+    // that the fitter made itself.
+    std::shared_ptr<std::string> used_placement;
     // Pins chosen by the placement on a logical device, not by the design:
     // they do not constrain the routing order of their inputs.
     std::vector<std::string> logical_pins;

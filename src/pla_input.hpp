@@ -42,6 +42,9 @@ struct MachfitrOptions
     bool compatibility = false;
     std::string log_file;
     std::string placement_file;
+    // --save-placement: where to write the complete placement of a MACH 5
+    // fit, with the choices that the fitter made itself.
+    std::string placement_output;
     bool help = false;
 };
 // Options start from MACHFITR's defaults, which differ from MACHXL's

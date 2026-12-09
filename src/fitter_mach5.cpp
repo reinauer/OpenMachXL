@@ -1,6 +1,7 @@
 #include "fitter_mach5.hpp"
 
 #include "device_mach5.hpp"
+#include "fitter_mach5_route.hpp"
 #include "logic.hpp"
 
 #include <algorithm>
@@ -58,12 +59,15 @@ struct Record
     unsigned line = 0;
     std::string kind;
     std::vector<std::string> fields;
+    bool routed = false;  // a route that the fitter chose
 
     // Line 0 is a location that the PLA gives a signal.
     [[noreturn]] void fail(const std::string& message) const
     {
-        throw LogicError((line ? "placement line " + std::to_string(line) : std::string("PLA location")) + ": " +
-                         message);
+        throw LogicError((routed ? std::string("route chosen by the fitter")
+                          : line ? "placement line " + std::to_string(line)
+                                 : std::string("PLA location")) +
+                         ": " + message);
     }
     // A field that is a number below `limit`.
     unsigned number(std::size_t field, unsigned limit, const std::string& what) const
@@ -215,7 +219,7 @@ class PlacedFit
         read_design();
     }
 
-    Mach5Physical run(const std::vector<Record>& records)
+    Mach5Physical run(std::vector<Record> records)
     {
         // Places first, then the routes, which name signals by their place,
         // then the logic, which reads its inputs through the routes.
@@ -225,9 +229,17 @@ class PlacedFit
                                                                   {"INPUT"},
                                                                   {"CLUSTER", "PINCLOCK"},
                                                                   {"TERM", "CLOCK", "CONTROL", "POWER", "SLEW"}};
+        // A placement that states no route leaves the routes to the fitter.
+        const bool routes = std::any_of(records.begin(), records.end(), [](const Record& record) {
+            return record.kind == "FEED" || record.kind == "DRIVE" || record.kind == "LISTEN" || record.kind == "INPUT";
+        });
         for (std::size_t pass = 0; pass < passes.size(); ++pass) {
             if (pass == 1)
                 place_logic();
+            if (pass == 2 && !routes) {
+                const auto chosen = route(records);
+                records.insert(records.end(), chosen.begin(), chosen.end());
+            }
             if (pass == 3)
                 check_routes();
             for (const auto& record : records)
@@ -244,6 +256,10 @@ class PlacedFit
         write_rows();
         return physical_;
     }
+
+    // The records of the routes that the fitter chose, as a placement
+    // states them; empty when the placement stated the routes.
+    const std::string& routes() const { return routes_; }
 
     void notes(FuseImage& image) const
     {
@@ -791,6 +807,116 @@ class PlacedFit
         held = number_of(source);
         if (!signal_input_.emplace(std::make_pair(b, number_of(source)), index).second)
             record.fail("block " + block_name(b) + " reads " + source.name + " through another array input already");
+    }
+
+    // ---- routes that the placement leaves open ----------------------------
+    // The source elements that array inputs can read a signal from. An
+    // input signal is read from its pin: a pad or a clock pin. A signal
+    // with logic is read from its macrocell. Its pad is a second source
+    // where it carries the same signal: the pin of an output, or a pad that
+    // the package does not bond out and that holds no pin signal. A signal
+    // with an output enable is read from its pad only, because the logic
+    // means the pin.
+    Mach5RouteSignal route_signal(const Signal& signal) const
+    {
+        using Kind = Mach5RouteSource::Kind;
+        Mach5RouteSignal net;
+        net.name = signal.name;
+        if (signal.clock_pin >= 0) {
+            net.sources.push_back({Kind::Clock, 0, unsigned(signal.clock_pin), false});
+        } else if (!signal.data.present()) {
+            net.sources.push_back({Kind::Pad, unsigned(signal.pad) / cells, unsigned(signal.pad) % cells, false});
+        } else {
+            const unsigned b = unsigned(signal.cell) / cells, k = unsigned(signal.cell) % cells;
+            const bool pad = signal.pad == signal.cell || (signal.node && pad_owner_[std::size_t(signal.cell)] < 0);
+            if (signal.output_enable.present() && pad) {
+                net.sources.push_back({Kind::Pad, b, k, false});
+            } else {
+                net.sources.push_back({Kind::Cell, b, k, false});
+                if (pad && !signal.output_enable.present() && (!signal.node || !layout_.pad_pin(b, k)))
+                    net.sources.push_back({Kind::Pad, b, k, true});
+            }
+        }
+        return net;
+    }
+
+    // The Feed, Drive, Listen and Input records for a placement without
+    // them: every block reads the signals of its product terms through the
+    // routes that route_mach5() finds. The records pass the same checks as
+    // records of a placement file.
+    std::vector<Record> route(const std::vector<Record>& records)
+    {
+        // The clock of a register is a product term only where a Control
+        // record puts it; a clock pin reaches the register without an
+        // array input.
+        std::set<int> term_clocks;
+        for (const auto& record : records) {
+            if (record.kind != "CONTROL")
+                continue;
+            const auto dot = record.fields[2].rfind('.');
+            if (dot == std::string::npos || upper(record.fields[2].substr(dot + 1)) != "C")
+                continue;
+            const auto found = index_.find(record.fields[2].substr(0, dot));
+            if (found != index_.end())
+                term_clocks.insert(found->second);
+        }
+        std::vector<std::set<std::string>> read(layout_.blocks());
+        for (const auto& signal : signals_) {
+            if (!signal.data.present())
+                continue;
+            for (const auto* function : {&signal.data, &signal.exclusive, &signal.clock, &signal.enable, &signal.reset,
+                                         &signal.preset, &signal.output_enable}) {
+                if (function == &signal.clock && signal.storage == Storage::Register &&
+                    !term_clocks.count(number_of(signal)))
+                    continue;
+                for (const auto& pattern : terms(*function))
+                    for (std::size_t column = 0; column < pattern.size(); ++column)
+                        if (pattern[column] != '-')
+                            read[unsigned(signal.cell) / cells].insert(pla_.inputs[column]);
+            }
+        }
+        std::vector<Mach5RouteSignal> nets;
+        std::map<int, std::size_t> net_of;
+        for (unsigned b = 0; b < layout_.blocks(); ++b)
+            for (const auto& name : read[b]) {
+                const int number = index_.at(name);
+                const auto added = net_of.emplace(number, nets.size());
+                if (added.second)
+                    nets.push_back(route_signal(signals_[std::size_t(number)]));
+                nets[added.first->second].readers.push_back(b);
+            }
+        const auto routing = route_mach5(layout_, nets);
+
+        std::vector<Record> chosen;
+        routes_ = "; Routes chosen by the fitter: signals " + std::to_string(routing.signals) + ", iterations " +
+                  std::to_string(routing.iterations) + ", attempt " + std::to_string(routing.starts) +
+                  (routing.matched ? ", array inputs by matching" : "") +
+                  (routing.local_pads ? ", local reads of second-source pads" : "") + "\n";
+        const auto add = [&](const std::string& kind, std::vector<std::string> fields) {
+            Record record;
+            record.routed = true;
+            record.kind   = upper(kind);
+            routes_ += kind;
+            for (const auto& field : fields)
+                routes_ += " " + field;
+            routes_ += "\n";
+            record.fields = std::move(fields);
+            chosen.push_back(std::move(record));
+        };
+        static const std::array<const char*, 3> sources{"Cell", "Pad", "Clock"};
+        const auto number = [](unsigned value) { return std::to_string(value); };
+        for (const auto& input : routing.inputs)
+            add("Input", {block_name(input.block), number(input.input), nets[input.signal].name,
+                          input.line < 0 ? std::string("Local") : number(unsigned(input.line))});
+        for (const auto& feed : routing.feeds)
+            add("Feed", {number(feed.segment), number(feed.line), nets[feed.signal].name,
+                         sources[std::size_t(nets[feed.signal].sources[feed.source].kind)]});
+        for (const auto& drive : routing.drives)
+            add("Drive", {number(drive.long_line), nets[drive.signal].name, number(drive.segment), number(drive.line)});
+        for (const auto& listen : routing.listens)
+            add("Listen",
+                {number(listen.segment), number(listen.line), nets[listen.signal].name, number(listen.long_line)});
+        return chosen;
     }
 
     // ---- logic -----------------------------------------------------------
@@ -1610,6 +1736,7 @@ class PlacedFit
     std::set<std::pair<unsigned, unsigned>> resting_;         // (block, selector) that a latch rests on
     std::vector<unsigned> power_line_;                        // line of the Power record of each block, 0 for none
     std::vector<bool> slew_set_;                              // by macrocell
+    std::string routes_;                                      // the records of the routes that the fitter chose
 };
 }  // namespace
 
@@ -1627,6 +1754,14 @@ FuseImage fit_mach5_placed(const Design& design, const FitterOptions& fitting)
     const auto& layout = mach5_device_layout(selection.part->device);
     PlacedFit fit(design, *fitting.supplied_pla, selection);
     auto physical = fit.run(read_records(fitting.saved_placement));
+    if (fitting.used_placement) {
+        // The placement as given, then what the fitter added to it.
+        auto& text = *fitting.used_placement;
+        text       = fitting.saved_placement;
+        if (!text.empty() && text.back() != '\n')
+            text += '\n';
+        text += fit.routes();
+    }
     if (fitting.pull_up && selection.part->family != Mach5Family::M5A)
         fitting.warn("pull-up: " + selection.number + " has no pull-up option");
     physical.pull_up = fitting.pull_up && selection.part->family == Mach5Family::M5A;

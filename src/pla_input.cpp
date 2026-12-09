@@ -318,7 +318,11 @@ MachfitrOptions parse_machfitr_options(const std::vector<std::string>& args)
             result.help = true;
         else if (arg == "--COMPATIBILITY")
             result.compatibility = true;
-        else if (arg == "-LOG") {
+        else if (arg == "--SAVE-PLACEMENT") {
+            if (++i == args.size())
+                throw LogicError("--save-placement requires a file name");
+            result.placement_output = args[i];
+        } else if (arg == "-LOG") {
             if (++i == args.size())
                 throw LogicError("-log requires a file name");
             result.log_file = args[i];
@@ -356,6 +360,8 @@ FuseImage fit_machfitr_pla(const MachfitrPla& input, const MachfitrOptions& opti
     const auto& device               = design.device;
     if (mach5_select(device).part)
         return fit_mach5_placed(design, fitting);
+    if (fitting.used_placement)
+        throw LogicError("--save-placement writes the placement of a MACH 5 fit only");
     const auto die                   = mach_die(device);
     const bool modern =
         die == "MACH355" || die == "MACH435" || die == "MACH445" || die == "MACH446" || die == "MACH465";

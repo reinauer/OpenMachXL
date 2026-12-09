@@ -366,6 +366,7 @@ minimization.
 | `+p FILE` | Use the placement in a `.plc` file. A MACH 5 part needs one; see [MACH 5 placements](#mach-5-placements). |
 | `-log FILE` | Accepted for compatibility; no log is written. |
 | `--compatibility` | Place MACH446 designs and write MACH446's 129 power fuses as MACHFITR does. |
+| `--save-placement FILE` | Write the complete placement of a MACH 5 fit: the given one and the routes the fitter chose. Not a MACHFITR option. |
 
 Without options, partitioning is unbalanced, placement is not spread and no
 iteration takes place, as in MACHFITR; MachXL projects normally select
@@ -456,6 +457,29 @@ term of a cluster as `CLUSTER.TERM`.
 | `Drive LONG SIGNAL SEGMENT LINE` | A block-interconnect line of a segment drives a segment-interconnect line. |
 | `Listen SEGMENT LINE SIGNAL LONG` | A block-interconnect line of a segment takes a segment-interconnect line. |
 
+A placement can leave the routes to the fitter. When it has no `Input`,
+`Feed`, `Drive` and `Listen` record at all, `machfitr` routes the design
+itself: every block reads the signals of its product terms, and the fitter
+chooses the block-interconnect lines, the segment-interconnect lines and the
+array inputs that bring them there. An input signal is read from its pin. A
+signal with logic is read from its macrocell, and from its pad where the pad
+carries the same signal: the pin of an output, or a pad that the package
+does not bond out. A signal with an output enable is read from its pin only.
+The router is a negotiation: every signal takes the cheapest of its routes,
+a resource costs more the more signals want it and the more often it was
+contested, and the signals on contested resources are routed again until no
+line and no array input is shared. The same PLA and placement give the same
+file on every platform. A placement with its routes left out fits to the
+same logic as the complete one, not to the same fuses: the routes are chosen
+anew. A design that cannot be routed is refused with the block whose array
+inputs, or the segment whose lines, the named signals contest. A block reads
+at most 32 signals. The router can give up on a design whose blocks all read
+31 or 32 signals; its refusal does not prove that there is no routing. A
+placement that states some routes must state all of them. `--save-placement
+FILE` writes the given placement followed by the chosen routes, which fits
+to the same file again, and `tools/mach5_placement.py --unrouted` writes the
+placement of a JEDEC file without its routes.
+
 Resources that no logic uses are filled the way DesignDirect's fitter fills
 them, so that the file equals DesignDirect's: array inputs without a signal
 are parked on free lines, clusters without terms are steered to macrocells
@@ -516,7 +540,7 @@ List the configured tests with:
 ctest --test-dir build -N
 ```
 
-There are currently 75 tests. If only 22 appear, CMake did not find Python;
+There are currently 77 tests. If only 23 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 
