@@ -96,7 +96,6 @@ REFUSED = (
     ('FillSource 0A Cell 3 98', 'FillSource 0A Cell 3 114', 'that source element cannot drive line 114'),
     ('FillSource 0A Cell 3 98', 'FillSource 0C Pad 2 114', 'line 114 carries a'),
     ('FillCluster 0A 3 3', 'FillCluster 0A 3 11', 'macrocell 11 cannot take cluster 3'),
-    ('FillPinClock 0A 0 1', 'FillPinClock 1A 2 1', 'that pin-clock selector is set already'),
 )
 # Changes that the fitter must accept: a record that states another choice gives another file, a
 # record that states what the fitter does without it gives the same file.

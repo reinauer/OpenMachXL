@@ -144,8 +144,7 @@ class Image:
                 cell.set_reset, cell.preset = number(w[9:11]), w[11]
                 block.cells.append(cell)
             w = f[BLOCK_WORD:]
-            if w[0] != 1 or w[1] != 1:
-                raise Untranslatable(f'block {block_name(b)}: an input-mux fuse of the block word is programmed')
+            block.input_mux = (w[0], w[1])
             block.pin_clocks = [3 - number(w[2 + 2 * k:4 + 2 * k]) for k in range(3)]
             block.clock0_enable, block.clock0_polarity, block.clock23_mode = w[8], w[9], w[10]
             block.ri_polarity = {1: w[11], 2: w[12]}
@@ -248,7 +247,7 @@ class Translation:
             words = block_words.setdefault(b, self.no_users())
             if kind == 'REG':
                 word['clock'] = cell.clock
-                self.clock(b, signal, cell.clock, words)
+                self.clock(b, m, signal, cell.clock, words)
                 self.set_reset(b, signal, cell, word, words)
             elif kind == 'G':
                 # The latch enable is the control term RI2.
@@ -256,9 +255,9 @@ class Translation:
                 self.function(b, self.control_row('RI2'), f'{signal}.C{"-" if inverted else ""}')
                 self.add('Control', block_name(b), 'RI2', f'{signal}.C')
                 words['ri'][2].add(inverted)
-                if cell.clock != 3:
-                    self.add('FillLatchClock', signal, cell.clock)
-                    word['clock'] = cell.clock
+                # The clock line that a latch names is no choice: see latch_lines().
+                word['clock'] = cell.clock
+                words['clocked'].append((m, 'latch', None, None))
             if cell.output_enable in (1, 2):
                 name = CONTROLS[cell.output_enable - 1]
                 self.function(b, self.control_row(name), f'{signal}.OE')
@@ -332,7 +331,7 @@ class Translation:
     @staticmethod
     def no_users():
         """What the registers and latches of a block ask of its block word."""
-        return {'clock0': set(), 'term3': False, 'ri': {1: set(), 2: set()}, 'pin_clocks': {}}
+        return {'term3': False, 'ri': {1: set(), 2: set()}, 'pin_clocks': {}, 'clocked': []}
 
     @staticmethod
     def control_row(name):
@@ -356,8 +355,8 @@ class Translation:
         content = self.image.blocks[b].rows[row]
         self.functions.append((label, [] if content.zero else [self.term(b, row)]))
 
-    def clock(self, b, signal, line, words):
-        """The clock of a register on a clock line of its block."""
+    def clock(self, b, m, signal, line, words):
+        """The clock of the register of macrocell m on a clock line of its block."""
         block = self.image.blocks[b]
         if (line == 0 and not block.clock0_enable) or (line == 3 and not block.clock23_mode):
             # The line is the product term CK0 or CK3; CK0 can be complemented.
@@ -365,10 +364,8 @@ class Translation:
             inverted = line == 0 and not block.clock0_polarity
             self.function(b, self.control_row(name), f'{signal}.C{"-" if inverted else ""}')
             self.add('Control', block_name(b), name, f'{signal}.C')
-            if line == 0:
-                words['clock0'].add(('term', inverted))
-            else:
-                words['term3'] = True
+            words['term3'] |= line == 3
+            words['clocked'].append((m, 'term', line, None))
             return
         # The line is a clock pin; a control term enables it.
         selector = min(line, 2)
@@ -378,7 +375,6 @@ class Translation:
         rows = {name: block.rows[self.control_row(name)] for name in CONTROLS}
         if line == 0:
             rising, enable = bool(block.clock0_polarity), 'CK0'
-            words['clock0'].add(('pin', rising))
         elif line == 1:
             # CK1 enables the rising edge and CK2 the falling edge.
             if rows['CK1'].zero == rows['CK2'].zero:
@@ -394,6 +390,64 @@ class Translation:
         self.add('Clock', block_name(b), line, signal)
         self.add('PinClock', block_name(b), selector, pin)
         words['pin_clocks'][selector] = block.pin_clocks[selector]
+        words['clocked'].append((m, 'pin', line, rising))
+
+    def latch_lines(self, b, words):
+        """The clock line that each latch of block b names, {macrocell: line}, and the selectors of
+        the lines that only latches name.
+
+        A latch has no clock: its enable is RI2. On the dies with fewer than five segments the fitter
+        gives it a clock line all the same, as if it were a register on the rising edge of the first
+        clock pin whose clock enable is constant 0. The fitter gives out the clock lines of a block to
+        the registers on product-term clocks first, then to the registers on clock pins and to the
+        latches in the order of their macrocells. A latch therefore sees the lines of the registers
+        below it. It shares a line that rests on the first clock pin with its enable at constant 0;
+        else it takes a free line: 2 unless line 3 is the term CK3, then 0, then 1."""
+        rests, selectors = {}, set()
+        if self.device.segments >= 5:
+            return rests, selectors
+        lines = {line: (kind, rising) for _, kind, line, rising in words['clocked'] if kind != 'latch'}
+        terms = {line for line, (kind, _) in lines.items() if kind == 'term'}
+        # Lines in use at this point of the fitter's order. Both edges of one clock pin are set up
+        # before the macrocells are visited.
+        used = set(terms)
+        if 2 in lines and 3 in lines and 3 not in terms:
+            used |= {2, 3}
+        pins = dict(words['pin_clocks'])
+        # The terms CK0 to CK3 that are constant 0: the unused edge of line 1, and the enables of the
+        # lines that latches rest on.
+        low = {2 if lines[1][1] else 1} if 1 in lines else set()
+        rising0 = True
+        for m, kind, line, rising in words['clocked']:
+            if kind == 'pin':
+                used |= {line, 2} if line == 3 else {line}
+                if line == 0:
+                    rising0 = rising
+            if kind != 'latch':
+                continue
+            if 2 in used and 3 not in terms and pins.get(2) == 0 and 3 in low:
+                line = 2
+            elif 0 in used and 0 not in terms and pins.get(0) == 0 and rising0 and 0 in low:
+                line = 0
+            elif 1 in used and pins.get(1) == 0 and 1 in low:
+                line = 1
+            elif 2 not in used and 3 not in terms:
+                line = 2
+            elif 0 not in used:
+                line = 0
+            elif 1 not in used:
+                line = 1
+            else:
+                raise Untranslatable(f'block {block_name(b)} has no clock line left for the latch of macrocell {m}')
+            rests[m] = line
+            if line not in used:
+                used.add(line)
+                selectors.add(line)
+                pins[line] = 0
+                low |= {0: {0}, 1: {1, 2}, 2: {3}}[line]
+                if line == 0:
+                    rising0 = True
+        return rests, selectors
 
     def set_reset(self, b, signal, cell, word, words):
         block = self.image.blocks[b]
@@ -512,6 +566,37 @@ class Translation:
     # ---- what remains of the blocks ---------------------------------------
     def fill_blocks(self, owner, block_words):
         image = self.image
+        # The clock lines of the latches, and the clock pin of every pin-clock selector that no clock
+        # line uses: the first clock pin that is neither the clock of a block nor read as a signal.
+        # If there is none, the selectors take in turn the clock pins that are read as signals but
+        # are no clock of a block, or all four in turn if there is none of those either.
+        taken, resting = {}, set()      # (block, selector) -> clock pin; those that latches rest on
+        for b, words in block_words.items():
+            rests, selectors = self.latch_lines(b, words)
+            for m, line in rests.items():
+                first = b * BLOCK_FUSES + MACROCELL_WORDS + 12 * m + 5
+                self.expect(f'clock line of the latch {self.cell_signal[b, m]}', (first, first + 1),
+                            (line & 1, line >> 1))
+            taken.update(((b, selector), pin) for selector, pin in words['pin_clocks'].items())
+            taken.update(((b, selector), 0) for selector in selectors)
+            resting.update((b, selector) for selector in selectors)
+        clocks = set(taken.values())
+        read = {driver[1] for driver in self.used_feeds if driver[0] == 'clock'}
+        spare = [k for k in range(4) if k not in clocks and k not in read]
+        ring = [k for k in range(4) if k not in clocks and k in read] or [0, 1, 2, 3]
+        turn = 0
+        for b in range(self.device.blocks):
+            for selector in range(3):
+                if (b, selector) in resting:
+                    pin = 0
+                elif (b, selector) in taken:
+                    continue            # read with the registers of its clock line
+                else:
+                    pin = spare[0] if spare else ring[turn % len(ring)]
+                    turn += 1
+                first, code = b * BLOCK_FUSES + BLOCK_WORD + 2 + 2 * selector, 3 - pin
+                self.expect(f'pin-clock selector {selector} of block {block_name(b)}', (first, first + 1),
+                            (code & 1, code >> 1))
         for b, block in enumerate(image.blocks):
             name = block_name(b)
             words = block_words.get(b, self.no_users())
@@ -533,20 +618,24 @@ class Translation:
                     self.add('FillRow', name, where, *content.both)
                 elif not content.blank and (b, row) not in self.claimed:
                     raise Untranslatable(f'block {name} row {where} holds a term that nothing uses')
-            # The block word, as the registers and latches of the block set it.
-            # Line 0 is a clock pin unless a register takes the term CK0 as its clock; the polarity
-            # fuse is 0 for the falling edge of the pin and for the complement of the term. Line 3
-            # is the falling edge of the pin of line 2 unless a register takes the term CK3.
-            kind, flag = next(iter(words['clock0']), ('pin', True))
-            expected = (int(kind == 'pin'), int(flag if kind == 'pin' else not flag), int(not words['term3']),
-                        int(True not in words['ri'][1]), int(True not in words['ri'][2]))
-            actual = (block.clock0_enable, block.clock0_polarity, block.clock23_mode, block.ri_polarity[1],
-                      block.ri_polarity[2])
-            if expected != actual:
-                raise Untranslatable(f'block {name}: the block word is {actual}, the registers give {expected}')
-            for selector, pin in enumerate(block.pin_clocks):
-                if selector not in words['pin_clocks'] and pin:
-                    self.add('FillPinClock', name, selector, pin)
+            # The block word. The registers and latches of the block set the mode and the polarity
+            # of clock line 0, whether line 3 is the term CK3, and the polarities of RI1 and RI2;
+            # those fields were read with them. A field that none of them uses stays erased, and
+            # so do the two input-mux fuses, which the records cannot state.
+            word = b * BLOCK_FUSES + BLOCK_WORD
+            if block.input_mux != (1, 1) and b in block_words:
+                raise Untranslatable(f'block {name}: an input-mux fuse of the block word is programmed')
+            self.expect(f'input muxes of block {name}', (word, word + 1), (1, 1))
+            lines = {line for _, kind, line, _ in words['clocked'] if kind != 'latch'}
+            if 0 not in lines:
+                self.expect(f'clock line 0 of block {name}', (word + 8, word + 9), (1, 1))
+            if not lines & {2, 3}:
+                self.expect(f'clock lines 2 and 3 of block {name}', (word + 10,), (1,))
+            elif not block.clock23_mode and not words['term3']:
+                raise Untranslatable(f'block {name}: clock line 3 is the term CK3, but no register takes it')
+            for line in (1, 2):
+                if not words['ri'][line]:
+                    self.expect(f'polarity of RI{line} of block {name}', (word + 10 + line,), (1,))
 
     def electrical(self):
         """Power and slew rate are choices where there is logic: High and fast unless a record says
@@ -624,8 +713,7 @@ class Translation:
                      'Listen'):
             text += self.records.pop(kind, [])
         text.append('; What the fitter left in resources that no logic uses')
-        for kind in ('FillInput', 'FillSource', 'FillCluster', 'FillRow', 'FillSetReset', 'FillLatchClock',
-                     'FillPinClock'):
+        for kind in ('FillInput', 'FillSource', 'FillCluster', 'FillRow', 'FillSetReset'):
             text += self.records.pop(kind, [])
         assert not self.records, self.records
         return '\n'.join(text + [''])

@@ -177,26 +177,3 @@ FillRow 1A RI0 0 1
 FillRow 1A 11.2 0 1
 FillRow 1A 11.3 0 1
 FillSetReset q0 RI0 Reset
-FillPinClock 0A 0 1
-FillPinClock 0A 1 1
-FillPinClock 0A 2 1
-FillPinClock 0B 0 1
-FillPinClock 0B 1 1
-FillPinClock 0B 2 1
-FillPinClock 0C 0 1
-FillPinClock 0C 1 1
-FillPinClock 0C 2 1
-FillPinClock 0D 0 1
-FillPinClock 0D 1 1
-FillPinClock 0D 2 1
-FillPinClock 1A 0 1
-FillPinClock 1A 1 1
-FillPinClock 1B 0 1
-FillPinClock 1B 1 1
-FillPinClock 1B 2 1
-FillPinClock 1C 0 1
-FillPinClock 1C 1 1
-FillPinClock 1C 2 1
-FillPinClock 1D 0 1
-FillPinClock 1D 1 1
-FillPinClock 1D 2 1
