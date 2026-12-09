@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the logic and the placement that a MACH 5 JEDEC file holds.
 
-usage: mach5_placement.py FILE.JED... [-o DIRECTORY]
+usage: mach5_placement.py FILE.JED... [-o DIRECTORY] [--unrouted]
 
 For NAME.JED the script writes NAME.pla and NAME.plc, beside the JEDEC file
 or into DIRECTORY. The JEDEC file must name its part in a `NOTE DEVICE AMD`
@@ -24,6 +24,11 @@ The placement says nothing about resources that no logic uses: `machfitr`
 fills them by the rules of DesignDirect's fitter. The script applies the same
 rules and warns of every fuse that the file holds otherwise; `machfitr` then
 writes that fuse as the rules give it, not as the file has it.
+
+With --unrouted the placement has no Input, Feed, Drive and Listen records:
+it states where every signal and every product term sits and leaves the
+routes to `machfitr`, which then chooses its own. The JEDEC file of such a
+fit has the logic of the first one, not its fuses.
 
 The script refuses a file that holds something the records cannot state.
 """
@@ -51,6 +56,8 @@ STEERING_ORDER = (15, 7, 3, 14, 13, 6, 5, 11, 12, 4, 10, 9, 2, 1, 8, 0)
 # five segments exchange the two middle codes.
 POWER = ('Low', 'MedLow', 'MedHigh', 'High')
 EXCHANGED = ('Low', 'MedHigh', 'MedLow', 'High')
+# The records that state the routes of the signals.
+ROUTES = ('Input', 'Feed', 'Drive', 'Listen')
 
 
 class Untranslatable(ValueError):
@@ -848,7 +855,8 @@ class Translation:
             text.append(pattern + ' ' + ''.join('1' if n in outputs else '0' for n in range(len(self.functions))))
         return '\n'.join(text + ['.e', ''])
 
-    def plc(self, source):
+    def plc(self, source, routes=True):
+        """The placement; without `routes` it leaves out the records of the routes."""
         device = self.device
         text = [f'; MACH 5 placement of {self.title}, regenerated from {source}',
                 f'; DEVICE {device.part}']
@@ -859,7 +867,8 @@ class Translation:
         kinds = ('Power', 'Slew', 'PinClock', 'Clock', 'Control', 'Cluster', 'Term', 'Input', 'Feed', 'Drive', 'Listen')
         assert set(self.records) <= set(kinds), self.records
         for kind in kinds:
-            text += self.records.get(kind, [])
+            if routes or kind not in ROUTES:
+                text += self.records.get(kind, [])
         return '\n'.join(text + [''])
 
 
@@ -868,6 +877,8 @@ def main(argv=None):
     parser.add_argument('jedec', nargs='+', type=Path, metavar='FILE.JED')
     parser.add_argument('-o', '--output', type=Path, metavar='DIRECTORY',
                         help='where to write NAME.pla and NAME.plc; default: beside each JEDEC file')
+    parser.add_argument('--unrouted', action='store_true',
+                        help='leave the Input, Feed, Drive and Listen records out of NAME.plc')
     arguments = parser.parse_args(argv)
     status = 0
     for path in arguments.jedec:
@@ -879,7 +890,7 @@ def main(argv=None):
             continue
         directory = arguments.output or path.parent
         (directory / f'{path.stem}.pla').write_text(translation.pla())
-        (directory / f'{path.stem}.plc').write_text(translation.plc(path.name))
+        (directory / f'{path.stem}.plc').write_text(translation.plc(path.name, routes=not arguments.unrouted))
         for difference in translation.differences:
             print(f'{path}: warning: {difference}', file=sys.stderr)
         if translation.differences:

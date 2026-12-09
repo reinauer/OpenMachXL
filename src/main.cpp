@@ -141,7 +141,7 @@ int run_machfitr(const std::vector<std::string>& args)
 {
     const std::string usage =
         "Usage: machfitr input.pla [+r] [+s] [+sh] [+pu] [+e] [+g|-g] [-t] [j=N] [l=N] [x=N] "
-        "[-log file] [+p file]\n";
+        "[-log file] [+p file] [--save-placement file]\n";
     if (args.empty() || args[0].empty() || args[0][0] == '-' || args[0][0] == '+') {
         std::cerr << usage;
         return 2;
@@ -161,6 +161,8 @@ int run_machfitr(const std::vector<std::string>& args)
             fitting.saved_placement = read_file(options.placement_file);
         }
         fitting.warnings = std::make_shared<std::vector<std::string>>();
+        if (!options.placement_output.empty())
+            fitting.used_placement = std::make_shared<std::string>();
         const auto input = machxl::read_machfitr_pla(read_file(pla_path));
         auto jedec_path  = std::filesystem::path(pla_path);
         jedec_path.replace_extension(".jed");
@@ -178,6 +180,11 @@ int run_machfitr(const std::vector<std::string>& args)
         std::ofstream out(jedec_path, std::ios::binary);
         if (!(out << output) || !out.flush())
             throw machxl::LogicError("Cannot write " + jedec_path.string());
+        if (fitting.used_placement) {
+            std::ofstream placement(options.placement_output, std::ios::binary);
+            if (!(placement << *fitting.used_placement) || !placement.flush())
+                throw machxl::LogicError("Cannot write " + options.placement_output);
+        }
         return 0;
     } catch (const std::runtime_error& error) {
         std::cerr << pla_path << ": " << error.what() << '\n';
