@@ -1,9 +1,11 @@
 #pragma once
 
 #include "device_mach5.hpp"
+#include "logic.hpp"
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace machxl {
@@ -84,9 +86,24 @@ struct Mach5RouteLimits
     unsigned starts     = 4;    // attempts for each of the two rules for Local reads
 };
 
-// Routes every signal, or throws LogicError with the resources that stay
-// contested: the block whose array inputs, or the segment whose lines, the
-// named signals cannot share. The result is the same on every platform.
+// The failure of route_mach5(). `blocks` are the blocks that a placer can
+// relieve, the most contested first: a block counts once for each of its
+// array inputs that stays contested and a quarter for each contested line
+// of its segment. It is empty when the design exceeds a capacity that no
+// routing can change.
+class Mach5RouteError : public LogicError
+{
+   public:
+    Mach5RouteError(const std::string& message, std::vector<unsigned> contested)
+        : LogicError(message), blocks(std::move(contested))
+    {
+    }
+    std::vector<unsigned> blocks;
+};
+
+// Routes every signal, or throws Mach5RouteError with the resources that
+// stay contested: the block whose array inputs, or the segment whose lines,
+// the named signals cannot share. The result is the same on every platform.
 //
 // The method is negotiated congestion. Every signal in turn takes the
 // cheapest of its complete routes, where a resource costs more the more
