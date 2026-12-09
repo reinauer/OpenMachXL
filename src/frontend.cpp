@@ -2708,8 +2708,11 @@ Design parse_design(const std::string& source, FrontendOptions options, const st
     SynthesisParser(design, options, groups).run(expand_aliases(body, aliases));
     resolve_pairing(design, options);
     check_group_members(design);
-    if (mach_family(design.device) == '5')
+    if (mach_family(design.device) == '5') {
+        auto declared = std::make_shared<const Design>(design);
         prepare_mach5_design(design);
+        design.declared = std::move(declared);
+    }
     return design;
 }
 

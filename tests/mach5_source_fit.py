@@ -229,14 +229,8 @@ with tempfile.TemporaryDirectory() as temporary:
         failures.extend(f'pull-up: {difference}'
                         for difference in compare(load(plas['low']), load(directory / 'pulled.jed')))
 
-    # Simulation does not cover these parts: no file is written.
-    directory = work / 'features'
-    result = run(directory, '--emit-jedec', 'features.pds', '--simulate', '--fitter-reports', 'reports')
-    if not result.returncode or result.stdout or '--simulate does not cover MACH 5 devices' not in result.stderr.decode():
-        failures.append(f'--simulate: {result.stderr.decode().strip() or "taken"}')
-    if (directory / 'reports').exists() and any((directory / 'reports').iterdir()):
-        failures.append('--simulate: a report was written')
     # The fitter report is written, and the JEDEC file stays as it is.
+    directory = work / 'features'
     plain = run(directory, '--emit-jedec', 'features.pds')
     reported = run(directory, '--emit-jedec', 'features.pds', '--fitter-reports', 'reports')
     report = directory / 'reports' / 'features.RPT'

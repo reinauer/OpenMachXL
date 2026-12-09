@@ -113,7 +113,9 @@ source states.
 With `--fitter-reports DIR` both programs write the fitter report of the
 fit, `NAME.RPT`; see [Simulation and reports](#simulation-and-reports).
 
-Still missing: simulation does not cover these parts.
+With `--simulate`, `machxl` runs the `SIMULATION` section of such a source
+on the design as it was fitted; see
+[Simulation and reports](#simulation-and-reports).
 
 The PLA names the part by its ordering part number, as in `#AMD DEVICE
 M5-128/68-10YC`. That fixes family, die and package. It can also name the
@@ -325,9 +327,9 @@ and not by both, therefore goes high on a reset and low on a set.
 [MACH 5 placements](#mach-5-placements), which can state places and any
 other choice of the fit, and `--save-placement FILE` writes the placement
 that was used. `PULL_UP` in the project settings is the `+pu` option of
-`machfitr`. `--fitter-reports DIR` writes the fitter report described under
-[Simulation and reports](#simulation-and-reports). `--simulate` is refused
-for a MACH 5 part before anything is written.
+`machfitr`. `--fitter-reports DIR` writes the fitter report and `--simulate`
+runs the `SIMULATION` section on the fitted design, both described under
+[Simulation and reports](#simulation-and-reports).
 
 ## Placement and routing
 
@@ -518,6 +520,21 @@ prevent JEDEC vector generation, and `PRELOAD` disables subsequent vectors.
 For MACH3/4 devices, `Design file` simulation does not generate JEDEC vectors;
 use the current fit or a saved placement instead.
 
+For a MACH 5 part the simulation runs on the design as it was fitted: every
+macrocell with its sum, XOR term and polarity, the clock of its register
+with its edge or the enable of its latch, its set or reset and its output
+enable. `SETF`, `CHECK` and the reports use the signals as the source
+declares them, also those that are active low. A register and a latch hold a
+low pin level at power-up. Logic that reads an output with an output enable
+reads its pin, also when the output is registered: while the output is
+disabled, it sees what `SETF` drives onto the pin, and an unknown value when
+nothing drives it. `CLOCKF` pulses a clock that is declared active low to
+its true level and back. The history lists the signals by pin and then the
+buried ones, without the supply pins. The result does not depend on where
+the signals are placed, and `SIM_PLACE` has no effect. The JEDEC file of a
+MACH 5 part carries no test vectors, so `--simulate` leaves the file as it
+is.
+
 ### MACH 5 placements
 
 For a MACH 5 part the file of `+p FILE` states the choices of the fit that
@@ -704,7 +721,7 @@ List the configured tests with:
 ctest --test-dir build -N
 ```
 
-There are currently 83 tests. If only 25 appear, CMake did not find Python;
+There are currently 84 tests. If only 25 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 

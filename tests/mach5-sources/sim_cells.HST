@@ -1,0 +1,32 @@
+OpenMachXL v0.2 MACHSIMU (12-8-26)
+ Copyright (C) 2026 by the OpenMachXL team
+
+MACHXL SIMULATION HISTORY LISTING
+
+Title     : Simulation of the functi Author   :                  
+Pattern   :                          Company  :                  
+Revision  :                          Date     :                  
+
+M5-128/68-10YC 
+Page : 1 
+      gc  ggc  ggggggggggc  c                                     
+ L0   HHHHHLLLLLLLLLLLHHHHHHHHH                                   
+ L1   HHHHHHHHHLLLLLLLHHHHHHHHH                                   
+ Y2   LLLLHHHLLXHLLLLLLLLLLLLLL                                   
+/QT   LLHHHHHHHHHHHHHHHHHHLLLHH                                   
+ Y3   LLLLLHHHHHHHHHHHHHLLLLLLL                                   
+ CLK  LHHLLLHHLLLLLHLLLLLHHLHHL                                   
+ Q3   LLHHHHHLLZHLLLLLLLLLHHHHH                                   
+/Q2   HHHHHHHLLHHHHLLHHHHHHHHHH                                   
+ A    HHHHHLLLLLLLLLLLHHHHHHHHH                                   
+ B    LLLLHHHHHHHHHHHLLHLLLLLLL                                   
+/C    HHHHHLLLLLLLHHHHHHHHHHHHH                                   
+ EN   HHHHHHHHHLLHHHHHHHHHHHHHH                                   
+ Y0   LLLLHHHHHZZHLLLLLHLLLLLLL                                   
+/Y1   LLLLLHHHHHHHHHHHLLLLLLLLL                                   
+ Q0   LLHHLLLLLLLLLLLLLLLLHHHHH                                   
+ Q1   HHHHHHHHHHHHHHLHHHHHHHHHH                                   
+ N0   LLLLLHHHHHHHLLLLLLLLLLLLL                                   
+ R0   LLLLHHHHHHHLLLLLLHHHHHHHH                                   
+ R1   LLLLLLLLLHHHHHHHHHLLLLLLL                                   
+

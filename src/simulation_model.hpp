@@ -34,5 +34,14 @@ struct SimulationFitModel
     std::map<unsigned, std::string> implicit_inputs;
     std::map<std::string, SimulationRegisterModel> registers;
     std::map<std::string, ExprPtr> combinatorial;
+    // The output enable of an output as the fit holds it. Without an entry
+    // the equation of the source applies.
+    std::map<std::string, ExprPtr> output_enable;
+    // Whether the logic that reads an output sees its pin (true) or its
+    // macrocell (false). Without an entry the rule of the simulator
+    // applies: the pin of a combinatorial output, the storage of another.
+    std::map<std::string, bool> pin_feedback;
+    // Not empty: why the fitted device cannot be simulated.
+    std::string unsupported;
 };
 }  // namespace machxl

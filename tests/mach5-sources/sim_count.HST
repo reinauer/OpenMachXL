@@ -1,0 +1,21 @@
+OpenMachXL v0.2 MACHSIMU (12-8-26)
+ Copyright (C) 2026 by the OpenMachXL team
+
+MACHXL SIMULATION HISTORY LISTING
+
+Title     : Simulation of a counter  Author   :                  
+Pattern   :                          Company  :                  
+Revision  :                          Date     :                  
+
+M5LV-256/68-10Y
+Page : 1 
+        ggc  c  c  ggc  gc  c  g                                    
+ CLK    LLHHLHHLHHLLLHHLLHHLHHLL                                    
+ C1     LLLLLLHHHHHHHHHHHHLLLLLL                                    
+ UP     LHHHHHHHHHHHLLLLHHHHHHHH                                    
+/C0     HHHLLLHHHLLLLLLLLLHHHLLH                                    
+/CLR    LHHHHHHHHHHHHHHHHHHHHHHL                                    
+/ZERO   LLLHHHHHHHHHHHHHHHLLLHHL                                    
+/OE     LLLLLLLLLLLHLLLLLLLLLLLL                                    
+ CARRY  LLLLLLLLLHHZLLLLHHLLLLLL                                    
+

@@ -1,5 +1,6 @@
 #include "simulator.hpp"
 #include "device_family.hpp"
+#include "device_mach5.hpp"
 #include "logic.hpp"
 
 #include <algorithm>
@@ -181,6 +182,7 @@ struct Literal
 class Simulator
 {
     const Design& design;
+    const char family;  // mach_family() of the device
     SimulationOptions options;
     SimulationResult result;
     std::map<std::string, const Pin*> pins;
@@ -304,6 +306,11 @@ class Simulator
     }
     Value control(const std::string& name, const std::string& function, Value fallback) const
     {
+        if (function == "OE" && options.fitted_model) {
+            const auto enable = options.fitted_model->output_enable.find(name);
+            if (enable != options.fitted_model->output_enable.end())
+                return evaluate(enable->second);
+        }
         if (auto model = fitted_register(name)) {
             auto expression = function == "C"    ? model->clock
                               : function == "RE" ? model->reset
@@ -320,8 +327,8 @@ class Simulator
             if (default_clock_inverted)
                 value = invert_value(value);
             auto storage = primary.find(name);
-            if (storage != primary.end() && storage->second->function == "G" &&
-                design.device.compare(0, 5, "MACH2") == 0 && design.device != "MACH215")
+            if (storage != primary.end() && storage->second->function == "G" && family == '2' &&
+                design.device != "MACH215")
                 value = invert_value(value);
             return value;
         }
@@ -342,8 +349,7 @@ class Simulator
                 return driven->second;
             return control(name, "OE", Value::High) == Value::Low ? Value::HighImpedance : Value::Unknown;
         }
-        if (q && primary.count(name) && primary.at(name)->function != "COM" &&
-            (design.device.compare(0, 5, "MACH1") == 0 || design.device.compare(0, 5, "MACH2") == 0)) {
+        if (q && primary.count(name) && primary.at(name)->function != "COM" && (family == '1' || family == '2')) {
             // CHECKQ observes the legacy flip-flop before its output XOR.
             // Legacy physical storage powers up low; the logical fitted
             // power-up value therefore records this observation's phase.
@@ -384,7 +390,7 @@ class Simulator
                     auto requested = design.requested_power_up.find(name);
                     const bool inverse =
                         (requested == design.requested_power_up.end() ? e.inverted : requested->second) &&
-                        (options.legacy_set_reset || (design.device[4] != '3' && design.device[4] != '4'));
+                        (options.legacy_set_reset || (family != '3' && family != '4'));
                     const auto reset_value  = model && model->reset_value ? *model->reset_value
                                               : inverse                   ? Value::High
                                                                           : Value::Low;
@@ -789,12 +795,12 @@ class Simulator
                     if (!is_known_value(clock.value))
                         error("CLOCKF requires a known polarity");
                     // Negative physical clock pulses are supported only on MACH215 and
-                    // MACH3/4 devices. Validate the requested polarity before falling
+                    // MACH3/4/5 devices. Validate the requested polarity before falling
                     // back to a positive pulse on other devices.
                     const bool negative =
                         pins.count(clock.name) ? pins.at(clock.name)->inverted : default_clock_inverted;
-                    const bool k_vectors = design.device == "MACH215" || design.device.compare(0, 5, "MACH3") == 0 ||
-                                           design.device.compare(0, 5, "MACH4") == 0;
+                    const bool k_vectors =
+                        design.device == "MACH215" || family == '3' || family == '4' || family == '5';
                     const auto requested = negative ? invert_value(clock.value) : clock.value;
                     auto current         = values.at(clock.name);
                     if (negative)
@@ -821,8 +827,10 @@ class Simulator
     }
 
    public:
-    Simulator(const Design& d, SimulationOptions o) : design(d), options(o)
+    Simulator(const Design& d, SimulationOptions o) : design(d), family(mach_family(d.device)), options(o)
     {
+        if (options.fitted_model && !options.fitted_model->unsupported.empty())
+            error(options.fitted_model->unsupported);
         result.device = design.device;
         for (const auto& p : design.pins) {
             pins[p.name]   = &p;
@@ -848,6 +856,8 @@ class Simulator
             default_clock_pin = default_pin->second;
         else if (mach_die(design.device) != design.device)
             default_clock_pin = mach_device_layout(design.device).clock_pins.front();
+        else if (const auto mach5 = mach5_select(design.device); mach5.part)
+            default_clock_pin = mach5_device_layout(mach5.part->device).clock_pins.front();
         else
             error("unsupported device clock architecture: " + design.device);
         default_clock_name = "$PIN" + std::to_string(default_clock_pin);
@@ -940,6 +950,13 @@ class Simulator
             if (pin.node && !pin.pair.empty() && pin.pair_kind != "IPAIR")
                 physical_feedback.insert(pin.pair);
         }
+        if (options.fitted_model)
+            for (const auto& feedback : options.fitted_model->pin_feedback) {
+                if (feedback.second)
+                    physical_feedback.insert(feedback.first);
+                else
+                    physical_feedback.erase(feedback.first);
+            }
         for (const auto& entry : registers)
             if (!equations.count(entry.first + ".C"))
                 clock_inputs.insert(default_clock_name);

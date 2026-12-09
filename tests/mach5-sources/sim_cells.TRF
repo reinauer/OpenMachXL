@@ -1,0 +1,29 @@
+OpenMachXL v0.2 MACHSIMU (12-8-26)
+ Copyright (C) 2026 by the OpenMachXL team
+
+MACHXL SIMULATION SELECTIVE TRACE LISTING
+
+Title     : Simulation of the functi Author   :                  
+Pattern   :                          Company  :                  
+Revision  :                          Date     :                  
+
+M5-128/68-10YC 
+Page : 1 
+
+      gc  ggc  ggggggggggc  c                                     
+ CLK  LHHLLLHHLLLLLHLLLLLHHLHHL                                   
+ A    HHHHHLLLLLLLLLLLHHHHHHHHH                                   
+ B    LLLLHHHHHHHHHHHLLHLLLLLLL                                   
+ C    LLLLLHHHHHHHLLLLLLLLLLLLL                                   
+ EN   HHHHHHHHHLLHHHHHHHHHHHHHH                                   
+ Q0   LLHHLLLLLLLLLLLLLLLLHHHHH                                   
+ Q1   HHHHHHHHHHHHHHLHHHHHHHHHH                                   
+ Q2   LLLLLLLHHLLLLHHLLLLLLLLLL                                   
+ Q3   LLHHHHHLLZHLLLLLLLLLHHHHH                                   
+ QT   HHLLLLLLLLLLLLLLLLLLHHHLL                                   
+ R0   LLLLHHHHHHHLLLLLLHHHHHHHH                                   
+ R1   LLLLLLLLLHHHHHHHHHLLLLLLL                                   
+ L0   HHHHHLLLLLLLLLLLHHHHHHHHH                                   
+ L1   HHHHHHHHHLLLLLLLHHHHHHHHH                                   
+ Y2   LLLLHHHLLXHLLLLLLLLLLLLLL                                   
+
