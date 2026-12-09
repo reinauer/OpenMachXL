@@ -8,8 +8,8 @@ signal. For each source the script runs `machxl --emit-pla` and `machxl
 
 - that the JEDEC file names the part of the CHIP statement,
 - that the fitter PLA has the functions the source is there for: registers
-  and latches, clocks, set or reset, output enables, complemented sums and
-  buried nodes,
+  and latches, clocks, set or reset, output enables, complemented sums,
+  XOR terms and buried nodes,
 - and that the JEDEC file holds the logic of the PLA, which
   tests/mach5_logic.py compares.
 
@@ -53,6 +53,9 @@ DESIGNS = [
     ('balls', 'M5LV-512/256-10AC', ['Y0', 'Q0.REG', 'Q0.C', 'Y1', 'Y1.OE', 'N0', '#AMD NODE 1 N0:451']),
     ('excitation', 'M5A-128/68-YC', ['QJ.REG', 'QJ.C', 'QS.REG', 'QS.C', 'QS.RE']),
     ('placed', 'M5-192/120-10YC', ['N0.REG', 'N0.C', 'Y0']),
+    ('sim_xor', 'M5-128/68-10YC',
+     ['P.XORL-', 'P.XORR-', 'Q0.REG', 'Q1.XORL_REG', 'Q1.XORR_REG', 'Q3.XORL_REG-', 'Q3.XORR_REG-', 'E', 'L.XORL_G',
+      'L.XORR_G', 'X.XORL', 'X.XORR']),
     ('float', 'M5LV-256/68-10YC',
      ['Y', 'Y.OE', 'BUSY.REG', 'T0.T', 'T0.PR', 'L.G', 'N', 'R.REG', 'R.RE', '_ST0.REG', '#AMD PIN 1 CLK:0',
       '#AMD NODE 1 N:0', '#AMD NODE 1 _ST0:0']),

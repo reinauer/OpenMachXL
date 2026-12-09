@@ -1,0 +1,27 @@
+OpenMachXL v0.2 MACHSIMU (12-8-26)
+ Copyright (C) 2026 by the OpenMachXL team
+
+MACHXL SIMULATION HISTORY LISTING
+
+Title     : Simulation of the XOR te Author   :                  
+Pattern   :                          Company  :                  
+Revision  :                          Date     :                  
+
+M5-128/68-10YC 
+Page : 1 
+      ggggggc  c  c  c  gggc  gc  c  c  c  c                      
+ Q2   LLLLLLLLLLLLLLLLHHHHHHHHHHHHHHHHHHHLLLLL                    
+ E    LHLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL                    
+ L    LLLLLHHHHHHHHHHHHHLLLLLLHHHHHHHHHHHHHHHH                    
+/Q3   LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLHHHHH                    
+ X    HHLHLLLLLLLLLLLLLLHHLLLLLLLLLLLLLLLLLLLL                    
+ CLK  LLLLLLHHLHHLHHLHHLLLLHHLLHHLHHLHHLHHLHHL                    
+ A    LHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH                    
+ B    LLHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH                    
+ C    LLLHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH                    
+ D    LLLHLLLLLLLLLLLLLLHHLLLLLLLLLLLLLLLLLLLL                    
+ EN   LLLLLHHHHHHHHHHHHHHLLLLLHHHHHHHHHHHHHHHH                    
+/P    HLHHLHHHHHHHHHHHHHLHLLLLHHHHHHHHHHHHHHHH                    
+ Q0   LLLLLLLHHHLLLHHHLLLLLLLLLLHHHLLLHHHLLLHH                    
+ Q1   LLLLLLLLLLHHHHHHLLLLLLLLLLLLLHHHHHHLLLLL                    
+

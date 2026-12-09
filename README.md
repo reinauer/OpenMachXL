@@ -313,6 +313,18 @@ JK and SR equations become D registers, and a T register is one whose XOR
 term reads its own output. With gate splitting on, a sum is split above 16
 product terms, the four clusters that a macrocell can take.
 
+An equation that is written as an XOR, with `:+:` or `:*:`, takes the XOR
+term of its macrocell where that needs fewer product terms than the sum: one
+half becomes the term and the other the sum beside it. The parity of five
+inputs is then the XOR term and eight product terms instead of 16, and bit
+*n* of a counter with an enable is two instead of *n* + 2. The polarity of
+the equation stays what the source and the project settings make it: the
+complement of an XNOR goes into an XOR term of one literal, and with a
+longer term the equation stays a sum unless the polarity setting is `Best
+for device`. A T register has its XOR term in use. A register that the
+project settings convert to the other type and an equation that is not
+minimized stay sums.
+
 `.CE` is the clock enable of a register on a clock pin: with `Q.CE = EN` the
 register takes its data at a clock edge only while `EN` is true, and holds
 it otherwise. The enable is one product term. It has no polarity of its
