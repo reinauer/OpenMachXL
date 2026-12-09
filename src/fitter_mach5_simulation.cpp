@@ -58,8 +58,6 @@ void build_mach5_simulation_model(FuseImage& image, const Design& design, const 
             model.unsupported = signal.name +
                                 ": the simulation cannot tell the logic that reads the macrocell of an "
                                 "output with an enable from the logic that reads its pin";
-        if (signal.enable.present && model.unsupported.empty())
-            model.unsupported = signal.name + ": the simulation knows no clock enable";
         if (!signal.storage) {
             model.combinatorial[signal.name] = data;
             continue;
@@ -69,6 +67,8 @@ void build_mach5_simulation_model(FuseImage& image, const Design& design, const 
         storage.clock        = level(signal.clock);
         storage.reset        = level(signal.reset);
         storage.preset       = level(signal.preset);
+        if (signal.enable.present)
+            storage.enable = level(signal.enable);
         storage.power_up     = simulation_bit(negative);
         storage.reset_value  = simulation_bit(negative);
         storage.preset_value = simulation_bit(!negative);

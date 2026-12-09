@@ -1,0 +1,24 @@
+OpenMachXL v0.2 MACHSIMU (12-8-26)
+ Copyright (C) 2026 by the OpenMachXL team
+
+MACHXL SIMULATION HISTORY LISTING
+
+Title     : Simulation of clock enab Author   :                  
+Pattern   :                          Company  :                  
+Revision  :                          Date     :                  
+
+M5-128/68-10YC 
+Page : 1 
+       gc  gc  ggggc  gc  gc                                       
+ Y     LLLLLLLLLLLLLLLHHHHHHHH                                     
+ CLK   LHHLLHHLLHLLHHLLHHLLHHL                                     
+ D     HHHHHHHHLLLHHHHLLLLLLLL                                     
+ EN0   LLLLHHHHHHHHHHHLLLLLLLL                                     
+/EN1   HHHHHHHHLLLLLLLLLLLHHHH                                     
+ X     LLLLLLLLHHHHHHHHHHHHHHH                                     
+ QA    LLLLLLHHHLLLLHHHHHHHHHH                                     
+ QB    LLLLLLLHHHLLLLHHHHHHHHH                                     
+/QC    LLLLLLLLLHHHHLLLLHHHHHH                                     
+ QD    LLLHHHHLLLLLLLLLLLLLLLH                                     
+ RT    LLLLLLLLLLLLLHHHHHHHHHH                                     
+

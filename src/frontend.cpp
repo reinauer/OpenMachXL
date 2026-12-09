@@ -643,6 +643,9 @@ class SynthesisParser
             return "PR";
         if (f == "TRST")
             return "OE";
+        // The clock enable of a MACH 5 register on a clock pin.
+        if (f == "CE" && mach_family(design.device) == '5')
+            return "CE";
         // These PAL-era auxiliaries are parsed and may be copied with {},
         // but do not select MACH hardware equations.
         if (f == "T1" || f == "T2" || f == "TURBO" || f == "CMBF" || f == "PRLD")
@@ -2398,6 +2401,22 @@ void prepare_mach5_design(Design& design)
     for (auto& equation : design.equations)
         if ((equation.function == "RE" || equation.function == "PR") && active_low.count(equation.signal))
             equation.function = equation.function == "RE" ? "PR" : "RE";
+    // The clock enable of a macrocell has no polarity: a complemented one
+    // is the enable of the complemented expression. One that is always
+    // true is no enable.
+    for (auto& equation : design.equations)
+        if (equation.function == "CE" && equation.inverted) {
+            equation.expression = make_not(equation.expression);
+            equation.source_clauses.clear();
+            equation.inverted = false;
+        }
+    design.equations.erase(std::remove_if(design.equations.begin(), design.equations.end(),
+                                          [](const Equation& equation) {
+                                              return equation.function == "CE" && equation.expression &&
+                                                     equation.expression->kind == ExprKind::Constant &&
+                                                     equation.expression->value;
+                                          }),
+                           design.equations.end());
 }
 
 // The location numbers of a PIN or NODE declaration, each checked against
@@ -2921,7 +2940,7 @@ class PlaEmitter
     std::vector<Equation> equations;
     const std::vector<std::string> functions = {"REG",    "T",      "G",      "COM",    "XORL_REG", "XORR_REG",
                                                 "XORL_T", "XORR_T", "XORL_G", "XORR_G", "XORL",     "XORR",
-                                                "C",      "PR",     "RE",     "OE"};
+                                                "C",      "CE",     "PR",     "RE",     "OE"};
 
     std::vector<Sop> terms;
     std::set<std::string> used;
@@ -3312,7 +3331,7 @@ class PlaEmitter
         unsigned next_node = 0;
         for (const auto& signal : std::vector<std::string>{current_signal})
             for (const auto& function : functions) {
-                if (function == "C" || function == "PR" || function == "RE" || function == "OE")
+                if (function == "C" || function == "CE" || function == "PR" || function == "RE" || function == "OE")
                     continue;
                 auto found = std::find_if(design.equations.begin(), design.equations.end(), [&](const Equation& e) {
                     return e.signal == signal && e.function == function;
@@ -3467,8 +3486,8 @@ class PlaEmitter
                     if (e.signal == signal) {
                         auto copy   = e;
                         copy.signal = alias.first;
-                        if (copy.function != "C" && copy.function != "PR" && copy.function != "RE" &&
-                            copy.function != "OE")
+                        if (copy.function != "C" && copy.function != "CE" && copy.function != "PR" &&
+                            copy.function != "RE" && copy.function != "OE")
                             copy.inverted = copy.inverted != paired_gate_phase.at(alias.first);
                         const auto source = signal + "." + e.function, target = alias.first + "." + e.function;
                         minimized[target]         = minimized.at(source);
