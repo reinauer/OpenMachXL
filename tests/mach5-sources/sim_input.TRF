@@ -1,0 +1,24 @@
+OpenMachXL v0.2 MACHSIMU (12-8-26)
+ Copyright (C) 2026 by the OpenMachXL team
+
+MACHXL SIMULATION SELECTIVE TRACE LISTING
+
+Title     : Simulation of a register Author   :                  
+Pattern   :                          Company  :                  
+Revision  :                          Date     :                  
+
+M5-128/68-10YC 
+Page : 1 
+
+      ggc  gggggggc  c  gc  c                                     
+ CLK  LLHHLLLLLLLLHHLHHLLHHLHHL                                   
+ G    LLLLLLHHHLLLLLLLLLLLLLLLL                                   
+ IN0  LHHHHHHHHHHLLLLLLLHHHHHHH                                   
+ IN1  LHHHHHHLHHLLLLLLLLLLLLLLL                                   
+ A    LLLLLHHHHHHHHHHHHHHHHHHHH                                   
+ R0   LLLHHHHHHHHHHLLLLLLLHHHHH                                   
+ L1   LLLLLLHLHHHHHHHHHHHHHHHHH                                   
+ Q    LLLLLLLLLLLLLHHHLLLLLLLHH                                   
+ Y0   LLLLLHHHHHHHHLLLLLLLHHHHH                                   
+ Y1   LLLHHLHLHHHHHHHHHHHHHHHHH                                   
+

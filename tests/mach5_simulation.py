@@ -48,6 +48,17 @@ the sums has none, that the JEDEC file of the source holds the logic of the
 PLA of the sums, which tests/mach5_logic.py compares, and that both give the
 same history. The fitter reports of the source and of its PLA must agree.
 
+`sim_input.pds` has an input register and an input latch, written as nodes
+that store a pin. Compiled for a MACH 4 part, whose PLA must pair each pin
+with its node, it must give the same history.
+
+`sim_split.pds` has a sum of 20 product terms in front of an output and of
+a register, and project settings beside it that turn gate splitting on: a
+MACH 5 macrocell takes 16 product terms, so the compiler moves a part of
+each sum into a node, for which the fitter finds a place. A MACH 4 part
+takes such a sum whole: compiled for it without the settings, with a PLA
+that has no node, the source must give the same history.
+
 With its clock declared active low, `sim_count.pds` must pass its CHECK
 statements as before and agree with the MACH 4 part: CLOCKF pulses the pin
 low.
@@ -109,15 +120,30 @@ SUMS = {'sim_xor': [('P = A :+: B :+: C :+: D :+: EN\n', f'P = {parity(["A", "B"
 # the same signal as a sum. A signal with the same number in both stays a sum.
 TERMS = {'sim_xor': {'P': (9, 16), 'Q0': (2, 2), 'Q1': (2, 3), 'Q2': (2, 4), 'Q3': (2, 5), 'E': (2, 2), 'L': (3, 4),
                      'X': (3, 4)}}
-OPEN = ['sim_common', 'sim_count']
-OTHER_PARTS = ['MACH435', 'MACH210']
+OPEN = ['sim_common', 'sim_count', 'sim_input', 'sim_split']
+# The parts of other families for each of them, what the PLA for such a part must have, and the
+# sources whose PLA for such a part must have no node that the compiler made.
+OTHER_PARTS = {'sim_common': ['MACH435', 'MACH210'], 'sim_count': ['MACH435', 'MACH210'],
+               'sim_input': ['MACH435', 'MACH445'], 'sim_split': ['MACH435']}
+OTHER_PLA = {'sim_input': ['#AMD PIN 1 IN0:0/R0 ', '#AMD PIN 1 IN1:0/L1 ']}
+WHOLE = ['sim_split']
 ROW = re.compile(r'^[ /]([A-Za-z_]\w*) +([HLZX?]+) *$')
 
 
-def run(directory, name, *options):
+def settings(directory, name):
+    """The options that give NAME.pds in `directory` the project settings stored beside the source."""
+    stored = SOURCES / f'{name}.mxl'
+    if not stored.exists():
+        return []
+    (directory / stored.name).write_bytes(stored.read_bytes())
+    return ['--settings', stored.name]
+
+
+def run(directory, name, *options, project=True):
     """machxl on NAME.pds in `directory`: the process, the history and the trace."""
     result = subprocess.run([machxl, '--emit-jedec', f'{name}.pds', '--simulate', '--simulation-reports', 'reports',
-                             *options], cwd=directory, capture_output=True)
+                             *(settings(directory, name) if project else []), *options],
+                            cwd=directory, capture_output=True)
     reports = [directory / 'reports' / f'{name}.{kind}' for kind in ('HST', 'TRF')]
     return result, *[path.read_bytes() if path.exists() else b'' for path in reports]
 
@@ -164,7 +190,8 @@ with tempfile.TemporaryDirectory() as work:
         for kind, report in (('HST', hst), ('TRF', trf)):
             if without_banner(report) != without_banner((SOURCES / f'{name}.{kind}').read_bytes()):
                 failures.append(f'{name}: {name}.{kind} differs from the stored report')
-        plain = subprocess.run([machxl, '--emit-jedec', f'{name}.pds'], cwd=directory, capture_output=True)
+        plain = subprocess.run([machxl, '--emit-jedec', f'{name}.pds', *settings(directory, name)], cwd=directory,
+                               capture_output=True)
         if plain.returncode or plain.stdout != result.stdout:
             failures.append(f'{name}: the simulation changes the JEDEC file')
         simulated += 1
@@ -280,14 +307,19 @@ with tempfile.TemporaryDirectory() as work:
         # Another family, the same history.
         if name not in OPEN:
             continue
-        for part in OTHER_PARTS:
+        for part in OTHER_PARTS[name]:
             other = work / f'{name}-{part}'
             other.mkdir()
             (other / f'{name}.pds').write_text(re.sub(r'^(CHIP +\S+) +\S+', rf'\1 {part}', source, flags=re.M))
-            family, family_hst, _ = run(other, name)
+            family, family_hst, _ = run(other, name, project=False)
             theirs = history(family_hst)
+            logic = subprocess.run([machxl, '--emit-pla', f'{name}.pds'], cwd=other, capture_output=True)
             if family.returncode or b'CHECK mismatch' in family.stderr:
                 failures.append(f'{name} for {part}: {family.stderr.decode().strip()}')
+            elif not all(line in logic.stdout.decode().splitlines() for line in OTHER_PLA.get(name, [])):
+                failures.append(f'{name} for {part}: the PLA has no {" and ".join(OTHER_PLA[name])}')
+            elif name in WHOLE and b'_N_O_D_E_' in logic.stdout:
+                failures.append(f'{name} for {part}: the PLA has a node of the compiler')
             elif {signal: theirs.get(signal) for signal in rows} != rows:
                 failures.append(f'{name} for {part}: another history')
             else:
@@ -354,9 +386,9 @@ with tempfile.TemporaryDirectory() as work:
 
 print(f'sources simulated with every CHECK true {simulated}/{len(PLACED + OPEN)}, other places with the same '
       f'history {fixed_open}/{len(PLACED + OPEN)}, other families with the same history '
-      f'{compared}/{len(OPEN) * len(OTHER_PARTS)} ({vectors} history columns), clock enables as feedback terms '
-      f'with the same history {feedback}/{2 * len(FEEDBACK)}, XOR terms as sums with the same history '
-      f'{sums}/{len(SUMS)}, sources without a simulation taken {modelled}/{len(others)}')
+      f'{compared}/{sum(len(parts) for parts in OTHER_PARTS.values())} ({vectors} history columns), clock enables '
+      f'as feedback terms with the same history {feedback}/{2 * len(FEEDBACK)}, XOR terms as sums with the same '
+      f'history {sums}/{len(SUMS)}, sources without a simulation taken {modelled}/{len(others)}')
 for failure in failures:
     print(failure)
 sys.exit(1 if failures else 0)

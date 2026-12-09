@@ -17,6 +17,12 @@ signal. For each source the script runs `machxl --emit-pla` and `machxl
 `low_pins.pds` is the same design written for the levels of the pins, with
 every register as a D equation without a complement, so that a set drives
 the pin high and a reset drives it low: their PLAs must hold the same logic.
+`sim_input.pds` has a register and a latch that store input pins: its PLA
+pairs no pin with a node. `sim_split.pds` has two sums of 20 product terms
+and project settings that turn gate splitting on: its PLA must have a node
+for each sum and no function above 16 product terms, the JEDEC file must
+also hold the logic of the PLA without gate splitting, which has the sums
+whole, and without the settings the fit must refuse the source.
 `float.pds` leaves every pin and node to the fitter, among them the state
 bit of a state machine, and `board.pds` gives the pins and leaves the nodes:
 a second run must write the same file, and so must the saved placement.
@@ -53,6 +59,11 @@ DESIGNS = [
     ('balls', 'M5LV-512/256-10AC', ['Y0', 'Q0.REG', 'Q0.C', 'Y1', 'Y1.OE', 'N0', '#AMD NODE 1 N0:451']),
     ('excitation', 'M5A-128/68-YC', ['QJ.REG', 'QJ.C', 'QS.REG', 'QS.C', 'QS.RE']),
     ('placed', 'M5-192/120-10YC', ['N0.REG', 'N0.C', 'Y0']),
+    ('sim_split', 'M5-128/68-10YC',
+     ['Y', 'Q.REG', 'Q.C', '_N_O_D_E_0', '_N_O_D_E_1', '#AMD NODE 1 _N_O_D_E_0:0', '#AMD NODE 1 _N_O_D_E_1:0']),
+    ('sim_input', 'M5-128/68-10YC',
+     ['R0.REG', 'R0.C', 'L1.G', 'L1.C', 'Q.REG', '#AMD PIN 1 IN0:0', '#AMD PIN 1 IN1:0', '#AMD NODE 1 R0:0',
+      '#AMD NODE 1 L1:0']),
     ('sim_xor', 'M5-128/68-10YC',
      ['P.XORL-', 'P.XORR-', 'Q0.REG', 'Q1.XORL_REG', 'Q1.XORR_REG', 'Q3.XORL_REG-', 'Q3.XORR_REG-', 'E', 'L.XORL_G',
       'L.XORR_G', 'X.XORL', 'X.XORR']),
@@ -64,9 +75,15 @@ DESIGNS = [
 ]
 # Sources that leave places to the fitter: a second run must write the same file.
 OPEN = ['float', 'board']
-# Options of the fit of a source.
+# Options of the fit of a source, and options of its compilation.
 OPTIONS = {'placed': ['--placement', 'placed.plc']}
+SETTINGS = {'sim_split': ['--settings', 'sim_split.mxl']}
+# The sources that gate splitting divides, with the product terms of their largest sum.
+SPLIT = {'sim_split': 20}
 
+# The second sentence of the refusal of a pair.
+NO_PAIR = ('. A MACH 5 macrocell is the cell of its own pad, and a register that stores '
+           'an input pin is a node whose equation reads the pin')
 # Source, the text to replace, its replacement, and the message of the refusal.
 MISTAKES = [
     # The device.
@@ -92,8 +109,11 @@ MISTAKES = [
     ('balls', 'NODE 451 N0', 'NODE 514 N0', 'P128: invalid node number for this device or macro: 514'),
     # What a macrocell does not have.
     ('features', 'Q0.RSTF = C', 'Q0.RSTF = C\nQ0.SETF = EN', 'Q0: a MACH 5 macrocell has a set or a reset, not both'),
-    ('features', 'NODE 18 N0', 'NODE 18 N0 PAIR Y0', 'PAIR is not supported on this device: N0'),
-    ('features', 'PIN 97  Y0', 'PIN 97  Y0 PAIR N0', 'PAIR is not supported on this device: Y0'),
+    ('features', 'NODE 18 N0', 'NODE 18 N0 PAIR Y0', 'PAIR is not supported on this device: N0' + NO_PAIR),
+    ('features', 'PIN 97  Y0', 'PIN 97  Y0 PAIR N0', 'PAIR is not supported on this device: Y0' + NO_PAIR),
+    # An input register as a pair of a pin with its node.
+    ('features', 'PIN 93  A', 'PIN 93  A PAIR R0', 'PAIR is not supported on this device: A' + NO_PAIR),
+    ('features', 'PIN 93  A', 'PIN 93  A IPAIR R0', 'IPAIR is not supported on this device: A' + NO_PAIR),
     ('features', 'L0.CLKF = EN', 'L0.CLKF = EN\nL0.RSTF = A', 'L0: a MACH 5 latch has no clock enable, set or reset'),
     # A clock enable belongs to a register on a clock pin, and it is one product term.
     ('features', 'L0.CLKF = EN', 'L0.CLKF = EN\nL0.CE = A', 'L0: a MACH 5 latch has no clock enable, set or reset'),
@@ -147,6 +167,14 @@ def pla_names(text):
     return set(' '.join(lines[start:end]).split()[1:]) | {line for line in lines if line.startswith('#AMD')}
 
 
+def largest(text):
+    """The product terms of the largest function of a PLA."""
+    lines = [line.split() for line in text.splitlines()]
+    width = int(next(line[1] for line in lines if len(line) == 2 and line[0] == '.o'))
+    rows = [line[1] for line in lines if len(line) == 2 and set(line[0]) <= set('01-') and len(line[1]) == width]
+    return max(sum(row[column] == '1' for row in rows) for column in range(width))
+
+
 def changed(directory, name, old, new):
     """The file of the source `name` with `old` replaced by `new`."""
     text = (sources / f'{name}.pds').read_text()
@@ -158,8 +186,8 @@ def changed(directory, name, old, new):
 
 def fit(directory, name, *options):
     """The PLA and the JEDEC file of a source in `directory`, or None with a failure recorded."""
-    pla = run(directory, '--emit-pla', f'{name}.pds', *options)
-    jedec = run(directory, '--emit-jedec', f'{name}.pds', *options, *OPTIONS.get(name, []))
+    pla = run(directory, '--emit-pla', f'{name}.pds', *options, *SETTINGS.get(name, []))
+    jedec = run(directory, '--emit-jedec', f'{name}.pds', *options, *SETTINGS.get(name, []), *OPTIONS.get(name, []))
     if pla.returncode or jedec.returncode:
         failures.append(f'{name}: {(pla.stderr + jedec.stderr).decode().strip()}')
         return None
@@ -190,6 +218,24 @@ with tempfile.TemporaryDirectory() as temporary:
             failures.extend(f'{name}: {difference}' for difference in differences)
         else:
             fitted += 1
+
+    # Gate splitting: no function above the 16 product terms of a macrocell, the logic of the sums
+    # that the PLA has whole without it, and no fit without it.
+    for name, terms in SPLIT.items():
+        directory = work / name
+        whole = run(directory, '--emit-pla', f'{name}.pds')
+        (directory / 'whole.pla').write_bytes(whole.stdout)
+        refused = run(directory, '--emit-jedec', f'{name}.pds')
+        if name not in plas or whole.returncode:
+            failures.append(f'{name}: no PLA: {whole.stderr.decode().strip()}')
+        elif largest(plas[name].read_text()) > 16 or largest(whole.stdout.decode()) != terms:
+            failures.append(f'{name}: functions of {largest(plas[name].read_text())} product terms with gate '
+                            f'splitting and of {largest(whole.stdout.decode())} without')
+        elif b'_N_O_D_E_' in whole.stdout or not refused.returncode or refused.stdout:
+            failures.append(f'{name} without gate splitting: a node, or a fit')
+        else:
+            failures.extend(f'{name} against its sums: {difference}'
+                            for difference in compare(load(directory / 'whole.pla'), load(directory / f'{name}.jed')))
 
     # Active-low declarations against the same design written for the levels of the pins. With every
     # sum asked for uncomplemented the two PLAs can be compared signal by signal.
