@@ -229,15 +229,23 @@ with tempfile.TemporaryDirectory() as temporary:
         failures.extend(f'pull-up: {difference}'
                         for difference in compare(load(plas['low']), load(directory / 'pulled.jed')))
 
-    # Reports and simulation do not cover these parts: no file is written.
+    # Simulation does not cover these parts: no file is written.
     directory = work / 'features'
-    for options, message in ((['--fitter-reports', 'reports'], '--fitter-reports does not cover MACH 5 devices'),
-                             (['--simulate'], '--simulate does not cover MACH 5 devices')):
-        result = run(directory, '--emit-jedec', 'features.pds', *options)
-        if not result.returncode or result.stdout or message not in result.stderr.decode():
-            failures.append(f'{options[0]}: {result.stderr.decode().strip() or "taken"}')
-        if (directory / 'reports').exists() and any((directory / 'reports').iterdir()):
-            failures.append(f'{options[0]}: a report was written')
+    result = run(directory, '--emit-jedec', 'features.pds', '--simulate', '--fitter-reports', 'reports')
+    if not result.returncode or result.stdout or '--simulate does not cover MACH 5 devices' not in result.stderr.decode():
+        failures.append(f'--simulate: {result.stderr.decode().strip() or "taken"}')
+    if (directory / 'reports').exists() and any((directory / 'reports').iterdir()):
+        failures.append('--simulate: a report was written')
+    # The fitter report is written, and the JEDEC file stays as it is.
+    plain = run(directory, '--emit-jedec', 'features.pds')
+    reported = run(directory, '--emit-jedec', 'features.pds', '--fitter-reports', 'reports')
+    report = directory / 'reports' / 'features.RPT'
+    if plain.returncode or reported.returncode or not report.exists():
+        failures.append(f'--fitter-reports: no report: {reported.stderr.decode().strip()}')
+    elif "Project 'features' was Fitted Successfully" not in report.read_text():
+        failures.append('--fitter-reports: the report does not name the design as fitted')
+    elif records(plain.stdout) != records(reported.stdout):
+        failures.append('--fitter-reports: the option changes the JEDEC file')
 
     mistakes = work / 'mistakes'
     mistakes.mkdir()

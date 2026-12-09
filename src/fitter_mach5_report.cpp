@@ -135,7 +135,6 @@ class Report
         if (!speed.empty())
             line("Speed :                 -" + speed);
         line("Partnumber :            " + data_.part_number);
-        line("Source Format :         PLA");
         line();
         line();
         line("// Project '" + data_.name + "' was Fitted Successfully! //");

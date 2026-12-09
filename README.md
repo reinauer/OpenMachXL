@@ -110,11 +110,10 @@ fits it the same way.
 [Designs for MACH 5 parts](#designs-for-mach-5-parts) describes what such a
 source states.
 
-`machfitr NAME.pla --fitter-reports DIR` writes the fitter report of the
+With `--fitter-reports DIR` both programs write the fitter report of the
 fit, `NAME.RPT`; see [Simulation and reports](#simulation-and-reports).
 
-Still missing: simulation does not cover these parts, and `machxl` writes
-no fitter report for them.
+Still missing: simulation does not cover these parts.
 
 The PLA names the part by its ordering part number, as in `#AMD DEVICE
 M5-128/68-10YC`. That fixes family, die and package. It can also name the
@@ -252,7 +251,7 @@ file. Options may appear before or after the input filename.
 | `--placement FILE` | Apply pin and node positions from a `.plc` or `.blc` file. Requires `--emit-jedec`. |
 | `--compatibility` | Enable legacy MachXL 2.1 behavior, including known compiler and simulator quirks. |
 | `--simulate` | Run the design's simulation commands and include test vectors in the JEDEC output. Requires `--emit-jedec`. |
-| `--fitter-reports DIR` | Write resource, placement/routing, and timing reports. Requires `--emit-jedec`. |
+| `--fitter-reports DIR` | Write resource, placement/routing, and timing reports; for a MACH 5 part, its fitter report. Requires `--emit-jedec`. |
 | `--save-placement FILE` | Write the complete placement of a MACH 5 fit. Requires `--emit-jedec`. |
 | `--simulation-reports DIR` | Write simulation history and trace reports. Requires `--simulate`. |
 | `--version` | Print the program version. Use on its own. |
@@ -326,8 +325,9 @@ and not by both, therefore goes high on a reset and low on a set.
 [MACH 5 placements](#mach-5-placements), which can state places and any
 other choice of the fit, and `--save-placement FILE` writes the placement
 that was used. `PULL_UP` in the project settings is the `+pu` option of
-`machfitr`. `--simulate` and `--fitter-reports` are refused for a MACH 5
-part before anything is written.
+`machfitr`. `--fitter-reports DIR` writes the fitter report described under
+[Simulation and reports](#simulation-and-reports). `--simulate` is refused
+for a MACH 5 part before anything is written.
 
 ## Placement and routing
 
@@ -479,21 +479,22 @@ Report directories are created automatically. Rerunning a design replaces its
 requested reports. Failed fits can still produce reports to help diagnose
 resource or routing problems.
 
-For a MACH 5 part, `machfitr NAME.pla --fitter-reports DIR` writes one
-report, `DIR/NAME.RPT`. After a summary of the run it has these sections:
+For a MACH 5 part `--fitter-reports DIR` writes one report, `DIR/NAME.RPT`,
+with `machxl --emit-jedec NAME.pds` and with `machfitr NAME.pla` alike.
+After a summary of the run it has these sections:
 
 | Section | Contents |
 | --- | --- |
 | `Design_Summary` | Input, output and bidirectional pins, flip-flops and product terms of the design. |
 | `Device_Resource_Summary` | Clock pins, I/O pins, macrocells, array inputs, product terms, clusters and segment-interconnect lines: available and used. |
 | `Blocks_Resource_Summary` | The same for every segment and every block. |
-| `Optimizer_and_Fitter_Options` | Whether the PLA states pins, whether a placement file was given, and which groups of choices the fitter made itself. |
-| `Pinout_Listing` | Every pin of the package with its type, its block and pad and its signal. `*` marks a pin that the PLA states. |
+| `Optimizer_and_Fitter_Options` | Whether the design states pins, whether a placement file was given, and which groups of choices the fitter made itself. |
+| `Pinout_Listing` | Every pin of the package with its type, its block and pad and its signal. `*` marks a pin that the design states. |
 | `Input_Signal_List`, `Output_Signal_List`, `Bidir_Signal_List`, `Buried_Signal_List` | Every signal with its pin or macrocell, its block, its product terms and clusters, its kind of macrocell, the blocks that read it, and power level and slew rate. |
 | `Signals_Fanout_List` | For every signal the signals whose logic reads it. |
 | `BLOCK_xx_LOGIC_ARRAY_FANIN` | The 32 array inputs of a block with the signal on each. |
 
-The lists follow the order in which the PLA declares its pins and nodes. A
+The lists follow the order in which the design declares its pins and nodes. A
 bidirectional pin is one with an output enable term whose pin logic reads
 back. `Cls` is the number of clusters that the product terms of a signal
 amount to at four terms a cluster; the summaries count the clusters in use,
