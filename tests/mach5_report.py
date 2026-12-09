@@ -20,6 +20,15 @@ An automatic fit, without a placement, writes a report too, and the pin of
 every signal in its pinout is the pin that the saved placement of that fit
 states. A fit without the option writes no report, a fit that is refused
 leaves a report with the refusal, and a part of another family is refused.
+
+`machxl --emit-jedec NAME.pds --fitter-reports DIR` writes the report for a
+source that names a MACH 5 part. The test compiles
+tests/mach5-sources/features.pds, saves the placement of the fit and fits
+the PLA of the source from that placement with `machfitr`. Both runs fit
+the same design to the same places, so their reports agree in the summaries
+of design, device and blocks, in the pinout and in the array inputs line
+for line, and in the rows of the signal lists; the order of the rows
+follows the declarations of each input and is not compared.
 """
 import json
 from pathlib import Path
@@ -33,6 +42,7 @@ sys.path.insert(0, str(ROOT / 'tools'))
 from mach5_report_sections import design_sections, sections
 
 fitter = Path(sys.argv[1]).resolve()
+machxl = Path(sys.argv[2]).resolve()
 corpus = ROOT / 'tests/mach5-reference'
 manifest = json.loads((corpus / 'manifest.json').read_text())
 failures = []
@@ -196,6 +206,30 @@ with tempfile.TemporaryDirectory() as temporary:
     result, report = run(temporary / 'other', 'other', other, options=['--fitter-reports', 'reports'])
     check(result.returncode != 0 and report is None and '--fitter-reports' in result.stderr,
           f'another family: {result.stderr.strip()}')
+
+    # A source: the report of machxl against the report of machfitr for
+    # the PLA of the source and the placement that the first fit saved.
+    work = temporary / 'source'
+    work.mkdir()
+    (work / 'features.pds').write_bytes((ROOT / 'tests/mach5-sources/features.pds').read_bytes())
+    compiled = subprocess.run([str(machxl), '--emit-jedec', 'features.pds', '--fitter-reports', 'reports',
+                               '--save-placement', 'features.plc'], cwd=work, capture_output=True, timeout=300)
+    logic = subprocess.run([str(machxl), '--emit-pla', 'features.pds'], cwd=work, capture_output=True, timeout=300)
+    first = work / 'reports' / 'features.RPT'
+    check(compiled.returncode == 0 and logic.returncode == 0 and first.exists(),
+          f'source: no report: {compiled.stderr.decode().strip()}')
+    if first.exists():
+        result, second = run(work / 'pla', 'features', logic.stdout.decode(), (work / 'features.plc').read_text(),
+                             ['--fitter-reports', 'reports'])
+        check(second is not None, f'source: no report for its PLA: {result.stderr.strip()}')
+        got, again = sections(design_sections(first.read_text())), sections(design_sections(second or ''))
+        check(list(got) == list(again) and 'Pinout_Listing' in got, 'source: other sections')
+        for title in got:
+            if title == 'Signals_Fanout_List':
+                continue
+            rows = sorted if title.endswith('_Signal_List') else list
+            check(rows(got[title]) == rows(again.get(title, [])), f'source: {title} differs')
+        check("Project 'features' was Fitted Successfully" in first.read_text(), 'source: the design is not named')
 
 print(f"{len(manifest['cases'])} reports compared, {len(failures)} failures")
 sys.exit(1 if failures else 0)

@@ -137,6 +137,22 @@ std::filesystem::path find_sibling_file(const std::string& source, const std::st
         path.replace_extension(lower_case(extension));
     return path;
 }
+// The sink for the fitter report of a MACH 5 fit when `directory` asks for
+// one: the report takes the name of the input file.
+void request_mach5_report(machxl::FitterOptions& fitting, const std::string& directory, const std::string& input)
+{
+    if (directory.empty())
+        return;
+    fitting.mach5_report            = std::make_shared<machxl::FitterOptions::Mach5Report>();
+    fitting.mach5_report->name      = std::filesystem::path(input).stem().string();
+    fitting.mach5_report->timestamp = report_timestamp(true);
+}
+// Writes the report that a MACH 5 fit left, of a fit that was refused too.
+void write_mach5_report(const machxl::FitterOptions& fitting, const std::string& directory, const std::string& input)
+{
+    if (fitting.mach5_report && !fitting.mach5_report->text.empty())
+        write_reports(directory, input, {{".RPT", &fitting.mach5_report->text}});
+}
 // MACHFITR mode: fit a PLA that a compiler wrote for MACHFITR and write
 // the JEDEC file beside it, as MACHFITR NAME.PLA [OPTION...] does.
 int run_machfitr(const std::vector<std::string>& args)
@@ -165,16 +181,7 @@ int run_machfitr(const std::vector<std::string>& args)
         fitting.warnings = std::make_shared<std::vector<std::string>>();
         if (!options.placement_output.empty())
             fitting.used_placement = std::make_shared<std::string>();
-        if (!options.fitter_reports.empty()) {
-            fitting.mach5_report            = std::make_shared<machxl::FitterOptions::Mach5Report>();
-            fitting.mach5_report->name      = std::filesystem::path(pla_path).stem().string();
-            fitting.mach5_report->timestamp = report_timestamp(true);
-        }
-        // The report of a MACH 5 fit, of a fit that was refused too.
-        const auto write_report = [&] {
-            if (fitting.mach5_report && !fitting.mach5_report->text.empty())
-                write_reports(options.fitter_reports, pla_path, {{".RPT", &fitting.mach5_report->text}});
-        };
+        request_mach5_report(fitting, options.fitter_reports, pla_path);
         const auto input = machxl::read_machfitr_pla(read_file(pla_path));
         auto jedec_path  = std::filesystem::path(pla_path);
         jedec_path.replace_extension(".jed");
@@ -184,10 +191,10 @@ int run_machfitr(const std::vector<std::string>& args)
         } catch (...) {
             for (const auto& warning : *fitting.warnings)
                 std::cerr << pla_path << ": " << warning << '\n';
-            write_report();
+            write_mach5_report(fitting, options.fitter_reports, pla_path);
             throw;
         }
-        write_report();
+        write_mach5_report(fitting, options.fitter_reports, pla_path);
         for (const auto& warning : *fitting.warnings)
             std::cerr << pla_path << ": " << warning << '\n';
         const auto output = machxl::serialize_jedec(image);
@@ -499,7 +506,15 @@ machxl::FuseImage fit_mach5_source(machxl::Design design, const machxl::Optimize
     fitting.supplied_pla = std::make_shared<machxl::FitterPla>(machxl::synthesize_fitter_pla(design, optimizer));
     if (!run.saved_placement_path.empty())
         fitting.used_placement = std::make_shared<std::string>();
-    auto image = machxl::fit_mach5_placed(design, fitting);
+    request_mach5_report(fitting, run.fitter_reports_path, run.source_path);
+    machxl::FuseImage image;
+    try {
+        image = machxl::fit_mach5_placed(design, fitting);
+    } catch (...) {
+        write_mach5_report(fitting, run.fitter_reports_path, run.source_path);
+        throw;
+    }
+    write_mach5_report(fitting, run.fitter_reports_path, run.source_path);
     if (fitting.used_placement) {
         std::ofstream placement(run.saved_placement_path, std::ios::binary);
         if (!(placement << *fitting.used_placement) || !placement.flush())
@@ -518,12 +533,16 @@ std::string fit_jedec(const Invocation& run, const machxl::CompilerSettings& set
     const auto& fitter_reports_path = run.fitter_reports_path;
     auto fitting                    = fitter_options(settings, run, saved_placement);
     if (machxl::mach_family(design.device) == '5') {
-        // The reports and the simulation know the other families only.
-        if (!fitter_reports_path.empty())
-            throw machxl::LogicError("--fitter-reports does not cover MACH 5 devices");
+        // The simulation knows the other families only, and the fit
+        // writes a report of its own.
         if (run.simulate)
             throw machxl::LogicError("--simulate does not cover MACH 5 devices");
         fitting.report.reset();
+        if (!fitter_reports_path.empty()) {
+            reject_report_input_overwrites(fitter_reports_path, source_path, {".RPT"},
+                                           {source_path, run.settings_path, run.placement_path});
+            clear_previous_reports(fitter_reports_path, source_path, {".RPT"});
+        }
         try {
             auto image = fit_mach5_source(design, options.optimizer, fitting, run);
             print_fitter_warnings(source_path, fitting);

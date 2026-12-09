@@ -254,7 +254,8 @@ if(MACHXL_TESTS AND BUILD_TESTING)
     add_test(NAME mach5_source_fit
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5_source_fit.py $<TARGET_FILE:machxl>)
     add_test(NAME mach5_fitter_report
-      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5_report.py $<TARGET_FILE:machfitr>)
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5_report.py $<TARGET_FILE:machfitr>
+              $<TARGET_FILE:machxl>)
     add_test(NAME mach5_logic_check
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5_logic.py
               --fixtures ${CMAKE_CURRENT_SOURCE_DIR}/tests/mach5-reference)
