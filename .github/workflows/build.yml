@@ -21,7 +21,7 @@ jobs:
           - runner: ubuntu-24.04
             platform: linux-x86_64
             architecture: x86_64
-          - runner: macos-15
+          - runner: macos-latest
             platform: macos-arm64
             architecture: arm64
           - runner: macos-15-intel
