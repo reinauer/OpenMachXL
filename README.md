@@ -489,6 +489,12 @@ JEDEC file again. The script warns of every fuse of an unused resource that
 the file does not hold the way the fitter fills it; `machfitr` writes such a
 fuse the fitter's way.
 
+`tests/mach5_logic.py FIRST SECOND` compares the logic of two MACH 5 designs,
+each a PLA or a JEDEC file: the kind of every signal and its data, clock,
+clock enable, set or reset, latch enable, output enable and polarity. It
+compares functions for every value of their inputs, or for sampled values
+where a function has more than 16 inputs, and names each signal that differs.
+
 ## Regression tests
 
 Build with testing enabled and run CTest:
@@ -510,7 +516,7 @@ List the configured tests with:
 ctest --test-dir build -N
 ```
 
-There are currently 74 tests. If only 22 appear, CMake did not find Python;
+There are currently 75 tests. If only 22 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 
