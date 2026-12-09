@@ -96,15 +96,19 @@ programmer that supports your device.
 
 ### MACH 5
 
-The MACH 5 parts are the M5, M5A and M5LV families on dies of 128, 192,
-256, 320, 384 and 512 macrocells. One step of their fit is in place:
-`machfitr` fits a fitter PLA to a MACH 5 part when a placement file states
-every choice of the fit, and it writes the JEDEC file in the form of Vantis
-DesignDirect. [MACH 5 placements](#mach-5-placements) describes the file.
+The MACH 5 parts are the M5, M5A and M5LV families on dies of 128, 192, 256,
+320, 384 and 512 macrocells. Part of their fit is in place: `machfitr` fits
+a fitter PLA to a MACH 5 part when a placement file states the place of
+every signal, and it writes the JEDEC file in the form of Vantis
+DesignDirect. The file can state every other choice of the fit as well. What
+it leaves out, the fitter chooses: the clusters and rows of the product
+terms, the control terms, the clock lines and the routes.
+[MACH 5 placements](#mach-5-placements) describes the file.
 
-Automatic fitting is not there yet: without a placement, `machfitr` refuses
-a MACH 5 design. MachXL sources cannot name a MACH 5 part in `CHIP`, and
-simulation and the fitter reports do not cover these parts.
+Automatic fitting is not complete: the fitter does not choose the places of
+the signals, and without a placement `machfitr` refuses a MACH 5 design.
+MachXL sources cannot name a MACH 5 part in `CHIP`, and simulation and the
+fitter reports do not cover these parts.
 
 The PLA names the part by its ordering part number, as in `#AMD DEVICE
 M5-128/68-10YC`. That fixes family, die and package. It can also name the
@@ -366,7 +370,7 @@ minimization.
 | `+p FILE` | Use the placement in a `.plc` file. A MACH 5 part needs one; see [MACH 5 placements](#mach-5-placements). |
 | `-log FILE` | Accepted for compatibility; no log is written. |
 | `--compatibility` | Place MACH446 designs and write MACH446's 129 power fuses as MACHFITR does. |
-| `--save-placement FILE` | Write the complete placement of a MACH 5 fit: the given one and the routes the fitter chose. Not a MACHFITR option. |
+| `--save-placement FILE` | Write the complete placement of a MACH 5 fit: the given one and the records the fitter chose. Not a MACHFITR option. |
 
 Without options, partitioning is unbalanced, placement is not spread and no
 iteration takes place, as in MACHFITR; MachXL projects normally select
@@ -427,14 +431,16 @@ use the current fit or a saved placement instead.
 
 ### MACH 5 placements
 
-For a MACH 5 part the file of `+p FILE` is the whole fit. It has one record
-a line: the kind, then its fields. A semicolon starts a comment. Every other
-line must be a record of the kinds below; the letter case of kinds and words
-is ignored. The fitter finds the select codes, the literals and the fields
-of the macrocell and block words in the tables of the device. It refuses a
-placement that leaves a choice open or that the device or the design does
-not allow, such as a line that a mux does not offer, two signals on one
-resource or a product term in a row that holds another.
+For a MACH 5 part the file of `+p FILE` states the fit: the place of every
+signal at least, and every choice at most. It has one record a line: the
+kind, then its fields. A semicolon starts a comment. Every other line must
+be a record of the kinds below; the letter case of kinds and words is
+ignored. The fitter finds the select codes, the literals and the fields of
+the macrocell and block words in the tables of the device. It refuses a
+placement that leaves the place of a signal open, that states a part of a
+group of records which it would otherwise choose itself, or that the device
+or the design does not allow, such as a line that a mux does not offer, two
+signals on one resource or a product term in a row that holds another.
 
 Blocks are named by segment and letter, `0A` to `7D`. Macrocells, clusters,
 array inputs, clock lines and interconnect lines are counted from 0. A row
@@ -457,6 +463,27 @@ term of a cluster as `CLUSTER.TERM`.
 | `Drive LONG SIGNAL SEGMENT LINE` | A block-interconnect line of a segment drives a segment-interconnect line. |
 | `Listen SEGMENT LINE SIGNAL LONG` | A block-interconnect line of a segment takes a segment-interconnect line. |
 
+A placement can leave four groups of records to the fitter: `Cluster` and
+`Term`; `Control`; `PinClock` and `Clock`; and the routes, `Input`, `Feed`,
+`Drive` and `Listen`. It has all records of a group or none. Where it has
+none, the fitter chooses the group, so a placement of `Pin` and `Node`
+records alone is enough. The first three groups are chosen block by block,
+from the macrocells that `Pin` and `Node` give the signals and from the
+records that the placement states; the routes come last, because they depend
+on which clocks are product terms. For a block the fitter chooses the
+clusters of the product terms of each macrocell, its own first and then the
+nearest free ones in its reach, at most four; `OE0` and `OE1` for the output
+enables in the order of the macrocells; `RI0` to `RI2` for sets, resets and
+the latch enable; and the clock lines, a product-term clock in line 3 or 0
+and a clock pin in line 2, 3, 0 or 1. Where the placement does not say, the
+clock of a register is a clock pin when it is one literal of the signal of a
+clock pin, and a product term otherwise. On the dies with fewer than five
+segments a latch rests on a clock line whose enable term is constant 0, the
+first free one of lines 2, 0 and 1 at its macrocell; the registers of its
+block get clock lines that leave it that line and that term. The fitter
+refuses a block that cannot hold its logic and names what ran out: clusters
+within reach of a macrocell, output enables, set/reset terms or clock lines.
+
 A placement can leave the routes to the fitter. When it has no `Input`,
 `Feed`, `Drive` and `Listen` record at all, `machfitr` routes the design
 itself: every block reads the signals of its product terms, and the fitter
@@ -475,10 +502,16 @@ anew. A design that cannot be routed is refused with the block whose array
 inputs, or the segment whose lines, the named signals contest. A block reads
 at most 32 signals. The router can give up on a design whose blocks all read
 31 or 32 signals; its refusal does not prove that there is no routing. A
-placement that states some routes must state all of them. `--save-placement
-FILE` writes the given placement followed by the chosen routes, which fits
-to the same file again, and `tools/mach5_placement.py --unrouted` writes the
-placement of a JEDEC file without its routes.
+placement that states some routes must state all of them.
+
+`--save-placement FILE` writes the complete placement of a fit: the given
+one, followed by the records that the fitter chose, each group under a
+comment line. That file fits to the same JEDEC file again.
+`tools/mach5_placement.py --leave-out GROUP` writes the placement of a JEDEC
+file without the group `clusters`, `controls`, `clocks` or `routes`, and
+`--unrouted` is short for `--leave-out routes`. A placement with a group
+left out fits to the same logic as the complete one, and to the same fuses
+only where the fitter makes the same choice.
 
 Resources that no logic uses are filled the way DesignDirect's fitter fills
 them, so that the file equals DesignDirect's: array inputs without a signal
@@ -540,7 +573,7 @@ List the configured tests with:
 ctest --test-dir build -N
 ```
 
-There are currently 77 tests. If only 23 appear, CMake did not find Python;
+There are currently 79 tests. If only 24 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 

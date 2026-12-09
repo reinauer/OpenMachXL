@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write the logic and the placement that a MACH 5 JEDEC file holds.
 
-usage: mach5_placement.py FILE.JED... [-o DIRECTORY] [--unrouted]
+usage: mach5_placement.py FILE.JED... [-o DIRECTORY] [--leave-out GROUP]... [--unrouted]
 
 For NAME.JED the script writes NAME.pla and NAME.plc, beside the JEDEC file
 or into DIRECTORY. The JEDEC file must name its part in a `NOTE DEVICE AMD`
@@ -25,10 +25,14 @@ fills them by the rules of DesignDirect's fitter. The script applies the same
 rules and warns of every fuse that the file holds otherwise; `machfitr` then
 writes that fuse as the rules give it, not as the file has it.
 
-With --unrouted the placement has no Input, Feed, Drive and Listen records:
-it states where every signal and every product term sits and leaves the
-routes to `machfitr`, which then chooses its own. The JEDEC file of such a
-fit has the logic of the first one, not its fuses.
+With --leave-out GROUP the placement has no record of a group and leaves
+that choice to `machfitr`: `clusters` are the Cluster and Term records,
+`controls` the Control records, `clocks` the PinClock and Clock records and
+`routes` the Input, Feed, Drive and Listen records. The option can be given
+once for each group; --unrouted is short for --leave-out routes. With all
+four left out the placement states only where every signal sits. `machfitr`
+makes its own choice for a group, so the JEDEC file of such a fit has the
+logic of the first one, and its fuses only where the choices agree.
 
 The script refuses a file that holds something the records cannot state.
 """
@@ -58,6 +62,8 @@ POWER = ('Low', 'MedLow', 'MedHigh', 'High')
 EXCHANGED = ('Low', 'MedHigh', 'MedLow', 'High')
 # The records that state the routes of the signals.
 ROUTES = ('Input', 'Feed', 'Drive', 'Listen')
+# The groups of records that a placement can leave to machfitr.
+GROUPS = {'clusters': ('Cluster', 'Term'), 'controls': ('Control',), 'clocks': ('PinClock', 'Clock'), 'routes': ROUTES}
 
 
 class Untranslatable(ValueError):
@@ -855,8 +861,11 @@ class Translation:
             text.append(pattern + ' ' + ''.join('1' if n in outputs else '0' for n in range(len(self.functions))))
         return '\n'.join(text + ['.e', ''])
 
-    def plc(self, source, routes=True):
-        """The placement; without `routes` it leaves out the records of the routes."""
+    def plc(self, source, leave_out=(), routes=True):
+        """The placement, without the records of the groups that `leave_out` names; `routes=False` names 'routes'."""
+        left = [kind for group in GROUPS if group in leave_out or (group == 'routes' and not routes)
+                for kind in GROUPS[group]]
+        assert set(leave_out) <= set(GROUPS), leave_out
         device = self.device
         text = [f'; MACH 5 placement of {self.title}, regenerated from {source}',
                 f'; DEVICE {device.part}']
@@ -867,7 +876,7 @@ class Translation:
         kinds = ('Power', 'Slew', 'PinClock', 'Clock', 'Control', 'Cluster', 'Term', 'Input', 'Feed', 'Drive', 'Listen')
         assert set(self.records) <= set(kinds), self.records
         for kind in kinds:
-            if routes or kind not in ROUTES:
+            if kind not in left:
                 text += self.records.get(kind, [])
         return '\n'.join(text + [''])
 
@@ -877,8 +886,11 @@ def main(argv=None):
     parser.add_argument('jedec', nargs='+', type=Path, metavar='FILE.JED')
     parser.add_argument('-o', '--output', type=Path, metavar='DIRECTORY',
                         help='where to write NAME.pla and NAME.plc; default: beside each JEDEC file')
-    parser.add_argument('--unrouted', action='store_true',
-                        help='leave the Input, Feed, Drive and Listen records out of NAME.plc')
+    parser.add_argument('--leave-out', action='append', default=[], choices=sorted(GROUPS), metavar='GROUP',
+                        help='leave a group of records out of NAME.plc: clusters (Cluster and Term), controls '
+                             '(Control), clocks (PinClock and Clock) or routes (Input, Feed, Drive and Listen); '
+                             'may be given more than once')
+    parser.add_argument('--unrouted', action='store_true', help='the same as --leave-out routes')
     arguments = parser.parse_args(argv)
     status = 0
     for path in arguments.jedec:
@@ -890,7 +902,8 @@ def main(argv=None):
             continue
         directory = arguments.output or path.parent
         (directory / f'{path.stem}.pla').write_text(translation.pla())
-        (directory / f'{path.stem}.plc').write_text(translation.plc(path.name, routes=not arguments.unrouted))
+        placement = translation.plc(path.name, arguments.leave_out, routes=not arguments.unrouted)
+        (directory / f'{path.stem}.plc').write_text(placement)
         for difference in translation.differences:
             print(f'{path}: warning: {difference}', file=sys.stderr)
         if translation.differences:
