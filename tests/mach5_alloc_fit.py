@@ -1,23 +1,35 @@
 #!/usr/bin/env python3
 """Fit the MACH 5 fixtures from placements that leave choices to the fitter.
 
-A MACH 5 placement can leave out three groups of records beside its routes:
-Cluster and Term, Control, PinClock and Clock. The fitter then chooses the
-clusters and rows of the product terms, the control terms and the clock
-lines itself. For every case of tests/mach5-reference/manifest.json the
-script writes the placement of the JEDEC file without these groups, as
+A MACH 5 placement can leave out four groups of records: Cluster and Term,
+Control, PinClock and Clock, and the routes Input, Feed, Drive and Listen.
+The fitter then chooses the clusters and rows of the product terms, the
+control terms, the clock lines and the routes itself. For every case of
+tests/mach5-reference/manifest.json and every choice of groups the script
+writes the placement of the JEDEC file without these groups, as
 `tools/mach5_placement.py --leave-out` does, and runs `machfitr NAME.pla
-OPTION... +p NAME.plc`. The file that the fitter writes need not be the
-JEDEC file of the case. It must hold the logic of the PLA, which
-tests/mach5_logic.py compares, its unused resources must be filled by the
-fitter's rules, and its own complete placement must fit to the same file
-again. The script counts the files that equal the JEDEC file of the case all
-the same.
+OPTION... +p NAME.plc --save-placement FILE`. The file that the fitter
+writes need not be the JEDEC file of the case. The script requires
+
+- that the file holds the logic of the PLA, which tests/mach5_logic.py
+  compares,
+- that its unused resources are filled by the fitter's rules and that the
+  placement which tools/mach5_placement.py reads from it fits to the same
+  file again,
+- that the saved placement is the given one followed by records of the
+  groups that were left out, each group under its comment line, and fits to
+  the same file again,
+- and, where all four groups are left out, that the placement has only Pin,
+  Node, Power and Slew records and that a second run writes the same file.
+
+The script counts the files that equal the JEDEC file of the case all the
+same, with the routes given and the three other groups left out.
 
 A block that cannot hold its logic must be refused with the block and the
 resource that ran out: clusters within reach of a macrocell, output enables,
 set/reset terms, clock lines.
 """
+from itertools import combinations
 import json
 from pathlib import Path
 import subprocess
@@ -28,7 +40,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 sys.path.insert(0, str(ROOT / 'tests'))
 from mach5_logic import compare, parse
-from mach5_placement import Device, Translation
+from mach5_placement import GROUPS, Device, Translation
 
 fitter = Path(sys.argv[1]).resolve()
 corpus = ROOT / 'tests/mach5-reference'
@@ -39,12 +51,29 @@ def records(data):
     return data[data.index(b'NOTE DEVICE'):data.index(b'\x03')]
 
 
+# The comment line above each group of records that the fitter adds to a saved placement.
+TITLES = {'clusters': '; Clusters chosen by the fitter', 'controls': '; Control terms chosen by the fitter',
+          'clocks': '; Clock lines chosen by the fitter', 'routes': '; Routes chosen by the fitter: signals '}
+
+
+def added(text):
+    """The record kinds under each comment line of the fitter's part of a saved placement, by group."""
+    groups, group = {}, None
+    for line in text.splitlines():
+        if line.startswith(';'):
+            group = next((name for name, title in TITLES.items() if line.startswith(title)), line)
+            groups[group] = set()
+        else:
+            groups.setdefault(group, set()).add(line.split(' ')[0])
+    return groups
+
+
 def fit(directory, name, pla, placement, options=()):
     directory.mkdir(parents=True)
     (directory / f'{name}.pla').write_text(pla)
     (directory / f'{name}.plc').write_text(placement)
     result = subprocess.run([str(fitter), f'{name}.pla', *options, '+p', f'{name}.plc'], cwd=directory,
-                            capture_output=True)
+                            capture_output=True, timeout=300)
     written = directory / f'{name}.jed'
     message = result.stderr.decode(errors='replace').strip()
     return (written.read_bytes() if result.returncode == 0 and written.exists() else None), message
@@ -112,7 +141,8 @@ def blocks():
 
 failures = []
 manifest = json.loads((corpus / 'manifest.json').read_text())
-identical = 0
+identical = fits = places = 0
+choices = [choice for size in (4, 3, 2, 1) for choice in combinations(GROUPS, size)]
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     for case in manifest['cases']:
@@ -121,20 +151,46 @@ with tempfile.TemporaryDirectory() as directory:
         name = case['name']
         reference = stem.with_suffix('.JED').read_bytes()
         pla = stem.with_suffix('.pla').read_text()
-        placement = Translation(reference, name).plc(f'{name}.JED', ('clusters', 'controls', 'clocks'))
-        written, message = fit(work / label / 'left', name, pla, placement, case['options'])
-        if written is None:
-            failures.append(f'{label}: not fitted: {message}')
-            continue
-        own = Translation(written, name)
-        differences = compare(parse(pla), parse(own.pla())) + own.differences
-        if differences:
-            failures.append(f'{label}: {"; ".join(differences)}')
-            continue
-        again, message = fit(work / label / 'own', name, own.pla(), own.plc(f'{name}.jed'), case['options'])
-        if again is None or records(again) != records(written):
-            failures.append(f'{label}: the fitter does not fit its own result again: {message}')
-        identical += records(written) == records(reference)
+        translation = Translation(reference, name)
+        for choice in choices:
+            where = f'{label} without {" and ".join(choice)}'
+            placement = translation.plc(f'{name}.JED', choice)
+            saved = work / label / '-'.join(choice) / 'saved.plc'
+            written, message = fit(saved.parent / 'left', name, pla, placement,
+                                   [*case['options'], '--save-placement', str(saved)])
+            if written is None:
+                failures.append(f'{where}: not fitted: {message}')
+                continue
+            fits += 1
+            own = Translation(written, name)
+            differences = compare(parse(pla), parse(own.pla())) + own.differences
+            if differences:
+                failures.append(f'{where}: {"; ".join(differences)}')
+                continue
+            again, message = fit(saved.parent / 'own', name, own.pla(), own.plc(f'{name}.jed'), case['options'])
+            if again is None or records(again) != records(written):
+                failures.append(f'{where}: the fitter does not fit its own result again: {message}')
+            complete = saved.read_text()
+            groups = added(complete[len(placement):])
+            if not complete.startswith(placement) or not set(groups) <= set(choice) or \
+                    any(not kinds or not kinds <= set(GROUPS[group]) for group, kinds in groups.items()):
+                failures.append(f'{where}: the saved placement is not the given one with the left-out groups')
+                continue
+            again, message = fit(saved.parent / 'saved', name, pla, complete, case['options'])
+            if again is None or records(again) != records(written):
+                failures.append(f'{where}: the saved placement does not fit to the same file: {message}')
+            if len(choice) == len(GROUPS):
+                # Nothing but the places of the signals, and the power and slew settings.
+                kinds = {line.split(' ')[0] for line in placement.splitlines() if not line.startswith(';')}
+                again, message = fit(saved.parent / 'again', name, pla, placement, case['options'])
+                if not kinds <= {'Pin', 'Node', 'Power', 'Slew'}:
+                    failures.append(f'{where}: the placement has {", ".join(sorted(kinds))} records')
+                elif again is None or records(again) != records(written):
+                    failures.append(f'{where}: a second run writes another file: {message}')
+                else:
+                    places += 1
+            identical += choice == tuple(group for group in GROUPS if group != 'routes') and \
+                records(written) == records(reference)
     refused = 0
     for index, (what, pla, placement, refusal) in enumerate(blocks()):
         written, message = fit(work / f'block{index}', 'block', pla, placement)
@@ -154,5 +210,7 @@ for failure in failures:
     print(failure, file=sys.stderr)
 if failures:
     sys.exit(1)
-print(f"{len(manifest['cases'])} fixtures fitted with the fitter's own clusters, control terms and clock lines, "
-      f"{identical} of them to the JEDEC file of the case; {refused} blocks without room refused")
+print(f"{len(manifest['cases'])} fixtures fitted with every choice of clusters, control terms, clock lines and "
+      f"routes left to the fitter in {fits} fits; {places} from the places of their signals alone; with the routes "
+      f"given and the others left out, {identical} equal the JEDEC file of the case; "
+      f"{refused} blocks without room refused")
