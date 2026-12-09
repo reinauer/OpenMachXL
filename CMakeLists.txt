@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(machxl_native VERSION 0.2 LANGUAGES C CXX)
+project(machxl_native VERSION 1.0 LANGUAGES C CXX)
 include(GNUInstallDirs)
 
 # Another project can build the programs with add_subdirectory(). It then

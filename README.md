@@ -1,8 +1,8 @@
 # OpenMACHXL
 
 OpenMACHXL is an open-source compiler for AMD MACH programmable logic devices
-on macOS and Linux. It compiles MachXL `.pds` designs into JEDEC programming
-files, with logic minimization, placement, routing, and simulation.
+on macOS, Linux and Windows. It compiles MachXL `.pds` designs into JEDEC
+programming files, with logic minimization, placement, routing, and simulation.
 
 ## Supported devices
 
@@ -150,6 +150,10 @@ cmake --build build --parallel 4
 
 To build only the compiler, add `-DBUILD_TESTING=OFF` to the CMake command.
 Python is not required for compilation or normal use.
+
+The macOS release binaries target macOS 13 or newer, for both Apple Silicon
+and Intel. To use the same target in a local build, add
+`-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0` when configuring CMake.
 
 ### Install
 

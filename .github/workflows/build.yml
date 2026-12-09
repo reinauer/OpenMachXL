@@ -48,7 +48,12 @@ jobs:
         run: test "$(uname -m)" = "$EXPECTED_ARCH"
 
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+        run: |
+          options=(-DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON)
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            options+=(-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0)
+          fi
+          cmake -S . -B build "${options[@]}"
 
       - name: Build
         run: cmake --build build --config Release --parallel 3
@@ -73,6 +78,13 @@ jobs:
           version="${version//\//-}"
           package="machxl-${version}-${PACKAGE_PLATFORM}"
           cmake --install build --config Release --prefix "$PWD/package/$package"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            for tool in machxl machfitr; do
+              minimum=$(otool -l "package/$package/bin/$tool" |
+                awk '$1 == "minos" { print $2 }')
+              test "$minimum" = 13.0
+            done
+          fi
           cp README.md "package/$package/"
           mkdir -p dist
           if [[ "$PACKAGE_PLATFORM" == windows-* ]]; then
