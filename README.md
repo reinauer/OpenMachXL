@@ -105,8 +105,12 @@ any of these choices, the pins of a board for instance, and the fitter keeps
 what the file states. [MACH 5 placements](#mach-5-placements) describes the
 file and how the fitter chooses.
 
-Still missing: MachXL sources cannot name a MACH 5 part in `CHIP`, and
-simulation and the fitter reports do not cover these parts.
+`machxl` compiles a source whose `CHIP` statement names a MACH 5 part and
+fits it the same way.
+[Designs for MACH 5 parts](#designs-for-mach-5-parts) describes what such a
+source states.
+
+Still missing: simulation and the fitter reports do not cover these parts.
 
 The PLA names the part by its ordering part number, as in `#AMD DEVICE
 M5-128/68-10YC`. That fixes family, die and package. It can also name the
@@ -245,6 +249,7 @@ file. Options may appear before or after the input filename.
 | `--compatibility` | Enable legacy MachXL 2.1 behavior, including known compiler and simulator quirks. |
 | `--simulate` | Run the design's simulation commands and include test vectors in the JEDEC output. Requires `--emit-jedec`. |
 | `--fitter-reports DIR` | Write resource, placement/routing, and timing reports. Requires `--emit-jedec`. |
+| `--save-placement FILE` | Write the complete placement of a MACH 5 fit. Requires `--emit-jedec`. |
 | `--simulation-reports DIR` | Write simulation history and trace reports. Requires `--simulate`. |
 | `--version` | Print the program version. Use on its own. |
 
@@ -265,6 +270,60 @@ and simulation, writes MACH446's original power fuses and places MACH446
 designs as MACHFITR does. It also enables known legacy bugs that can change the design's
 logic. Leave it off for new designs to use corrected behavior. When rebuilding
 a legacy project, use its complete `.mxl` file as well as its source.
+
+### Designs for MACH 5 parts
+
+A source names a MACH 5 part in `CHIP` the way a PLA names it: by its
+ordering part number or by its device name.
+
+```text
+CHIP counter M5-128/68-10YC
+
+PIN 13 CLK
+PIN 93 A
+PIN ?  /RES
+PIN 99 Q REGISTERED
+NODE ? N
+
+EQUATIONS
+N = A * /Q
+Q = N + A * Q
+Q.CLKF = CLK
+Q.RSTF = RES
+```
+
+A `PIN` statement gives a pin number, a ball such as `E23` on a ball-grid
+package, or `?` for a pin that the fitter chooses. Supply, ground and test
+pins and pins without a connection carry no signal. A `NODE` statement gives
+a macrocell or `?`: node 2 is the first macrocell of block 0A and each block
+has 16, so the number is 16 times the block plus the macrocell plus 2. There
+is no global node, and `PAIR` has no meaning, because a macrocell is the
+cell of its own pad.
+
+A macrocell is combinatorial, a register or a latch. `.CLKF` of a register
+is one of the four clock pins, complemented for the falling edge, or a
+product term; `.CLKF` of a latch is its enable. A register has `.SETF` or
+`.RSTF`, not both, and a latch has neither. `.TRST` is the output enable.
+JK and SR equations become D registers, and a T register is one whose XOR
+term reads its own output. With gate splitting on, a sum is split above 16
+product terms, the four clusters that a macrocell can take.
+
+The device has no polarity at the pin: a register holds the level of its
+pin. For a signal that is declared active low, such as `/RES` above, the
+compiler rewrites the equations for the signal of the pin. Set and reset
+keep the meaning they have on the other families, where a reset clears the
+register of the equation and an active-low output is its complement. An
+output that is active low at the pin, by its declaration or by its equation
+and not by both, therefore goes high on a reset and low on a set.
+
+`machxl --emit-jedec` passes the design to the MACH 5 fit described under
+[MACH 5](#mach-5), which chooses what the source leaves open.
+`--placement FILE` reads a file as described under
+[MACH 5 placements](#mach-5-placements), which can state places and any
+other choice of the fit, and `--save-placement FILE` writes the placement
+that was used. `PULL_UP` in the project settings is the `+pu` option of
+`machfitr`. `--simulate` and `--fitter-reports` are refused for a MACH 5
+part before anything is written.
 
 ## Placement and routing
 
@@ -610,7 +669,7 @@ List the configured tests with:
 ctest --test-dir build -N
 ```
 
-There are currently 81 tests. If only 25 appear, CMake did not find Python;
+There are currently 82 tests. If only 25 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 

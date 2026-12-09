@@ -1,0 +1,51 @@
+TITLE    The functions of a MACH 5 macrocell
+CHIP features M5-128/68-10YC
+
+; Clock pins, inputs and outputs in block 0A, a register and an output in
+; the other segment, and three buried macrocells in block 0B.
+PIN 13  CLK
+PIN 18  CLK2
+PIN 93  A
+PIN 94  B
+PIN 95  C
+PIN 96  EN
+PIN 97  Y0
+PIN 98  Y1
+PIN 99  Q0 REGISTERED
+PIN 100 Q1 REGISTERED
+PIN 4   L0 LATCHED
+PIN 38  Q2 REGISTERED
+PIN 37  Y2
+NODE 18 N0
+NODE 19 R0 REGISTERED
+NODE 20 R1 REGISTERED
+
+EQUATIONS
+; A combinatorial output with an output enable, and a complemented one.
+Y0 = A * B + C
+Y0.TRST = EN
+/Y1 = A * /C
+; Registers on both edges of a clock pin, with a reset and with a set.
+Q0 = A * B
+Q0.CLKF = CLK
+Q0.RSTF = C
+Q1 = A + N0
+Q1.CLKF = /CLK
+Q1.SETF = C * EN
+; A latch and its enable.
+L0 = A * C
+L0.CLKF = EN
+; A buried sum and a buried register on a product-term clock.
+N0 = B * C
+R0 = A * Q0
+R0.CLKF = A * B
+; A register on a second clock pin, complemented: its reset drives the pin
+; high. The set of a complemented buried register clears the node.
+/Q2 = A :+: B
+Q2.CLKF = CLK2
+Q2.RSTF = EN
+/R1 = B * Q0
+R1.CLKF = CLK
+R1.SETF = EN
+; Logic across segments.
+Y2 = N0 * /Q2 + R0 * R1

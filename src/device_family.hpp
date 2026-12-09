@@ -87,6 +87,10 @@ const MachDeviceLayout& mach_device_layout(const std::string& device);
 // The die of a MACH device and the device with its pinout; other names are
 // returned unchanged.
 std::string mach_die(const std::string& device);
+// The family of a device as the digit of its name: '1' to '4' for MACH1xx
+// to MACH4xx, and '5' for every MACH 5 part, whose names begin with a
+// macrocell count or with M5.
+char mach_family(const std::string& device);
 std::string mach_package(const std::string& device);
 // Highest NODE location number. Macrocell nodes are numbered from 2; MACH4
 // devices follow them with one input-register node per I/O pin.

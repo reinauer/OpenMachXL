@@ -2,6 +2,7 @@
 #include "device_family.hpp"
 #include "fitter.hpp"
 #include "fitter_family.hpp"
+#include "fitter_mach5.hpp"
 #include "fitter_metadata.hpp"
 #include "fitter_modern.hpp"
 #include "fitter_place_report.hpp"
@@ -10,6 +11,7 @@
 #include "logic.hpp"
 #include "machxl_version.hpp"
 #include "pla_input.hpp"
+#include "pla_text.hpp"
 #include "signature.hpp"
 #include "simulation_placement.hpp"
 #include "simulation_reports.hpp"
@@ -204,7 +206,7 @@ enum class Output
 // The command line of a compilation.
 struct Invocation
 {
-    std::string source_path, settings_path, placement_path, reports_path, fitter_reports_path;
+    std::string source_path, settings_path, placement_path, reports_path, fitter_reports_path, saved_placement_path;
     bool compatibility = false, simulate = false;
     Output mode = Output::None;
 };
@@ -220,7 +222,8 @@ void parse_arguments(int argc, char** argv, Invocation& run)
     const std::map<std::string, std::string*> valued{{"--settings", &run.settings_path},
                                                      {"--placement", &run.placement_path},
                                                      {"--simulation-reports", &run.reports_path},
-                                                     {"--fitter-reports", &run.fitter_reports_path}};
+                                                     {"--fitter-reports", &run.fitter_reports_path},
+                                                     {"--save-placement", &run.saved_placement_path}};
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         const auto option     = valued.find(arg);
@@ -256,6 +259,7 @@ void print_usage()
               << "--simulate runs source test commands and adds JEDEC vectors.\n"
               << "--simulation-reports DIR writes DOS-format HST/TRF files; requires --simulate.\n"
               << "--fitter-reports DIR writes RPT/PRD/TAL files; requires --emit-jedec.\n"
+              << "--save-placement FILE writes the placement of a MACH 5 fit; requires --emit-jedec.\n"
               << "--compatibility reproduces confirmed original DOS defects.\n"
               << "JEDEC: unsupported device resources fail explicitly.\n";
 }
@@ -273,6 +277,8 @@ void check_arguments(const Invocation& run, const machxl::CompilerSettings& sett
         throw machxl::LogicError("--simulation-reports requires --simulate");
     if (!fitter_reports_path.empty() && mode != Output::Jedec)
         throw machxl::LogicError("--fitter-reports requires --emit-jedec");
+    if (!run.saved_placement_path.empty() && mode != Output::Jedec)
+        throw machxl::LogicError("--save-placement requires --emit-jedec");
     if (simulate && !compatibility && settings.get("SIM_PLACE") != "Last successful placement" &&
         settings.get("SIM_PLACE") != "Design file" && settings.get("SIM_PLACE") != "Saved placement")
         throw machxl::LogicError("Unknown simulation placement: " + settings.get("SIM_PLACE"));
@@ -471,6 +477,24 @@ void simulate_fitted(const Invocation& run, const machxl::CompilerSettings& sett
     if (result.vectors_disabled_by_preload)
         std::cerr << source_path << ": simulation PRELOAD disabled subsequent JEDEC vectors\n";
 }
+// Fits a design for a MACH 5 part. The fit works on the fitter PLA of the
+// design, which carries the places that the source gives its signals, and
+// on the records of a placement file if there is one. It chooses whatever
+// both leave open.
+machxl::FuseImage fit_mach5_source(machxl::Design design, const machxl::OptimizerOptions& optimizer,
+                                   machxl::FitterOptions fitting, const Invocation& run)
+{
+    fitting.supplied_pla = std::make_shared<machxl::FitterPla>(machxl::synthesize_fitter_pla(design, optimizer));
+    if (!run.saved_placement_path.empty())
+        fitting.used_placement = std::make_shared<std::string>();
+    auto image = machxl::fit_mach5_placed(design, fitting);
+    if (fitting.used_placement) {
+        std::ofstream placement(run.saved_placement_path, std::ios::binary);
+        if (!(placement << *fitting.used_placement) || !placement.flush())
+            throw machxl::LogicError("Cannot write " + run.saved_placement_path);
+    }
+    return image;
+}
 // Fits the synthesized design and returns the JEDEC text. On a failed fit
 // it prints the warnings and writes the reports so far before rethrowing.
 std::string fit_jedec(const Invocation& run, const machxl::CompilerSettings& settings, bool use_auxiliary,
@@ -481,6 +505,24 @@ std::string fit_jedec(const Invocation& run, const machxl::CompilerSettings& set
     const auto& source_path         = run.source_path;
     const auto& fitter_reports_path = run.fitter_reports_path;
     auto fitting                    = fitter_options(settings, run, saved_placement);
+    if (machxl::mach_family(design.device) == '5') {
+        // The reports and the simulation know the other families only.
+        if (!fitter_reports_path.empty())
+            throw machxl::LogicError("--fitter-reports does not cover MACH 5 devices");
+        if (run.simulate)
+            throw machxl::LogicError("--simulate does not cover MACH 5 devices");
+        fitting.report.reset();
+        try {
+            auto image = fit_mach5_source(design, options.optimizer, fitting, run);
+            print_fitter_warnings(source_path, fitting);
+            return machxl::serialize_jedec(image);
+        } catch (...) {
+            print_fitter_warnings(source_path, fitting);
+            throw;
+        }
+    }
+    if (!run.saved_placement_path.empty())
+        throw machxl::LogicError("--save-placement writes the placement of a MACH 5 fit only");
     prepare_report_outputs(run, settings, use_auxiliary);
     const auto start_time  = std::chrono::steady_clock::now();
     const auto start_stamp = fitter_reports_path.empty() ? std::string{} : report_timestamp(true);

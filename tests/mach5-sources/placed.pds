@@ -1,0 +1,13 @@
+TITLE    Places completed by a placement file
+CHIP placed M5-192/120-10YC
+
+PIN 19  CLK
+PIN 147 A
+PIN 148 B
+PIN ?   Y0
+NODE ?  N0 REGISTERED
+
+EQUATIONS
+N0 = A * /B
+N0.CLKF = CLK
+Y0 = N0 + B

@@ -1,0 +1,51 @@
+TITLE    Signals declared active low
+CHIP low M5A-256/68-7YC
+
+PIN 13  CLK
+PIN 93  A
+PIN 94  /B
+PIN 95  /RES
+PIN 100 /OE
+PIN 96  /Y0
+PIN 97  /Q0 REGISTERED
+PIN 98  Q1 REGISTERED
+PIN 99  /L0 LATCHED
+PIN 12  /QJ REGISTERED
+PIN 11  /QS REGISTERED
+PIN 10  /Y1
+PIN 9   /Q3 REGISTERED
+PIN 8   /QT REGISTERED
+PIN 7   Q4 REGISTERED
+
+EQUATIONS
+Y0 = A * B
+Y0.TRST = OE
+Q0 = A * /B + Q0 * Q1
+Q0.CLKF = CLK
+Q0.RSTF = RES
+Q1 = /Q0 * B
+Q1.CLKF = /CLK
+Q1.SETF = RES * A
+L0 = A + Q0
+L0.CLKF = B
+; JK and SR excitation of registers that are active low.
+QJ.J = A
+QJ.K = B
+QJ.CLKF = CLK
+QS.S = A * /B
+QS.R = /A * B
+QS.CLKF = /CLK
+QS.RSTF = RES
+Y1 = QJ * /QS + L0
+; Active low by its declaration and by its equation: active high at the pin.
+/Q3 = A * B
+Q3.CLKF = CLK
+Q3.RSTF = RES
+; A T register that is active low.
+QT.T = A * /B
+QT.CLKF = CLK
+QT.RSTF = RES
+; Active low by its equation alone.
+/Q4 = A * Q3
+Q4.CLKF = CLK
+Q4.RSTF = RES

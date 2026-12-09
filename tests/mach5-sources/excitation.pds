@@ -1,0 +1,19 @@
+TITLE    JK and SR excitation, on a part named by its device
+CHIP excitation MACH128100A
+
+PIN 13 CLK
+PIN 93 J
+PIN 94 K
+PIN 95 S
+PIN 96 R
+PIN 97 QJ REGISTERED
+PIN 98 QS REGISTERED
+
+EQUATIONS
+QJ.J = J
+QJ.K = K
+QJ.CLKF = CLK
+QS.S = S
+QS.R = R
+QS.CLKF = CLK
+QS.RSTF = J * K

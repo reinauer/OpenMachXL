@@ -1,0 +1,50 @@
+TITLE    The design of low.pds written for the levels of the pins
+CHIP low M5A-256/68-7YC
+
+; Every equation is written without a complement, so that a register holds
+; the level of its pin, a set drives the pin high and a reset drives it low.
+PIN 13  CLK
+PIN 93  A
+PIN 94  B
+PIN 95  RES
+PIN 100 OE
+PIN 96  Y0
+PIN 97  Q0 REGISTERED
+PIN 98  Q1 REGISTERED
+PIN 99  L0 LATCHED
+PIN 12  QJ REGISTERED
+PIN 11  QS REGISTERED
+PIN 10  Y1
+PIN 9   Q3 REGISTERED
+PIN 8   QT REGISTERED
+PIN 7   Q4 REGISTERED
+
+EQUATIONS
+Y0 = /A + B
+Y0.TRST = /OE
+Q0 = /A * Q0 + /A * /Q1 + /B * Q0 + /B * /Q1
+Q0.CLKF = CLK
+Q0.SETF = /RES
+Q1 = Q0 * /B
+Q1.CLKF = /CLK
+Q1.SETF = /RES * A
+L0 = /A * Q0
+L0.CLKF = /B
+; QJ falls with A and rises with B low, and toggles with both.
+QJ = /A * /B + /A * QJ + /B * /QJ
+QJ.CLKF = CLK
+; QS falls with A and B high and rises with both low.
+QS = /A * /B + /A * QS + /B * QS
+QS.CLKF = /CLK
+QS.SETF = /RES
+Y1 = QJ * L0 + /QS * L0
+Q3 = A * /B
+Q3.CLKF = CLK
+Q3.RSTF = /RES
+; QT toggles with A and B high.
+QT = QT * /A + QT * /B + /QT * A * B
+QT.CLKF = CLK
+QT.SETF = /RES
+Q4 = /A + Q3
+Q4.CLKF = CLK
+Q4.SETF = /RES

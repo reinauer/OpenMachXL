@@ -1,6 +1,7 @@
 #include "frontend.hpp"
 #include "logic.hpp"
 #include "device_family.hpp"
+#include "device_mach5.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -75,6 +76,40 @@ const std::map<std::string, std::pair<unsigned, std::string>>& frontend_devices(
 #include "frontend_lattice_devices.inc"
     };
     return devices;
+}
+
+// The package of a device: its number of pins and the PLA record of its
+// supply pins. A MACH 5 part has no entry in the tables above: its pins are
+// those of the device model.
+const std::pair<unsigned, std::string>* frontend_device(const std::string& name)
+{
+    const auto found = frontend_devices().find(name);
+    if (found != frontend_devices().end())
+        return &found->second;
+    const auto selection = mach5_select(name);
+    if (!selection.part)
+        return nullptr;
+    static std::map<std::string, std::pair<unsigned, std::string>> packages;
+    auto& package = packages[selection.part->device];
+    if (!package.first) {
+        const auto& layout = mach5_device_layout(selection.part->device);
+        std::map<unsigned, const char*> supplies;
+        for (const unsigned pin : layout.ground_pins)
+            supplies[pin] = "GND";
+        for (const unsigned pin : layout.supply_pins)
+            supplies[pin] = "VCC";
+        for (const auto& supply : supplies)
+            package.second +=
+                (package.second.empty() ? "" : " ") + std::string(supply.second) + ":" + std::to_string(supply.first);
+        package.first = layout.pins;
+    }
+    return &package;
+}
+// The layout of a MACH 5 design's part, or null for the other families.
+const Mach5DeviceLayout* mach5_layout(const Design& design)
+{
+    const auto selection = mach5_select(design.device);
+    return selection.part ? &mach5_device_layout(selection.part->device) : nullptr;
 }
 
 void validate_declared_name(const std::string& name, const std::string& context)
@@ -955,7 +990,7 @@ class SynthesisParser
                     continue;
                 }
                 if (name == "START_UP") {
-                    if (design.device.compare(0, 5, "MACH3") == 0 || design.device.compare(0, 5, "MACH4") == 0)
+                    if (mach_family(design.device) >= '3')
                         fail("START_UP is not supported on this device");
                     if (function == "OUTF") {
                         if (op != ":=" || !startup_outputs.empty())
@@ -1670,12 +1705,13 @@ class PairingResolver
         // device helper compares a relative cell to an absolute node base,
         // and relocation happens before the explicit-pair reservation check.
         // Reproduce both only in compatibility mode (see paired-relocation.md).
-        const bool modern_pairing = design.device == "MACH355" || design.device.compare(0, 5, "MACH4") == 0;
+        const bool modern_pairing = design.device == "MACH355" || mach_family(design.device) == '4';
         if (options.dos_compatibility && options.automatic_output_pairing && modern_pairing)
             relocate_compatibility_pairs();
         // P_N and PAIR are independent. PAIR=N disables output pairing
         // on all device families, including MACH4xx.
-        if (options.automatic_output_pairing)
+        // A MACH 5 macrocell is the cell of its pad: nothing is paired.
+        if (options.automatic_output_pairing && mach_family(design.device) != '5')
             pair_outputs();
         if (options.automatic_input_pairing && mach_die(design.device).compare(0, 5, "MACH4") == 0)
             pair_inputs();
@@ -1764,7 +1800,7 @@ class PairingResolver
                                     [&](const Equation& e) { return e.signal == name && e.function == "C"; });
             };
             const auto pad_clock = has_clock(pad.name);
-            if (design.device.compare(0, 5, "MACH2") == 0 && pad_clock != design.equations.end() &&
+            if (mach_family(design.device) == '2' && pad_clock != design.equations.end() &&
                 has_clock(pad.pair) == design.equations.end()) {
                 auto clock   = *pad_clock;
                 clock.signal = pad.pair;
@@ -1779,7 +1815,8 @@ class PairingResolver
                 auto other = pin_index.find(p.pair);
                 if (other == pin_index.end() || other->second->node == p.node)
                     fail("PAIR must connect a declared pin and node: " + p.name);
-                if (p.node && p.pair_kind != "IPAIR" && (design.device[4] == '1' || design.device[4] == '2') &&
+                if (p.node && p.pair_kind != "IPAIR" &&
+                    (mach_family(design.device) == '1' || mach_family(design.device) == '2') &&
                     !normalize_fixed_output_pair(p, *other->second)) {
                     p.pair.clear();
                     p.pair_kind.clear();
@@ -1805,8 +1842,8 @@ class PairingResolver
     {
         if (!node.number && !pad.number)
             return true;
-        const bool mach1   = design.device.compare(0, 5, "MACH1") == 0;
-        const bool mach2   = design.device.compare(0, 5, "MACH2") == 0;
+        const bool mach1   = mach_family(design.device) == '1';
+        const bool mach2   = mach_family(design.device) == '2';
         const auto& layout = mach_device_layout(design.device);
         if (!mach1 && !mach2) {
             // MACH3/4 automatic pairing never constrains a fixed node.
@@ -1841,7 +1878,7 @@ class PairingResolver
     }
     bool fixed_modern_pair_routes(const Pin& node, const Pin& pad) const
     {
-        const bool modern = design.device == "MACH355" || design.device.compare(0, 5, "MACH4") == 0;
+        const bool modern = design.device == "MACH355" || mach_family(design.device) == '4';
         if (!modern || node.number < 2 || !pad.number)
             return true;
         const auto& layout = mach_device_layout(design.device);
@@ -2287,6 +2324,82 @@ std::string join_declarations(const std::string& filtered)
     return joined;
 }
 
+// `expression` with the complement of every signal in `low` in its place.
+ExprPtr with_pin_levels(const ExprPtr& expression, const std::set<std::string>& low)
+{
+    if (!expression || expression->kind == ExprKind::Constant)
+        return expression;
+    if (expression->kind == ExprKind::Identifier)
+        return low.count(expression->name) ? make_not(expression) : expression;
+    if (expression->kind == ExprKind::Not)
+        return negate(with_pin_levels(expression->left, low));
+    return make_binary(expression->kind, with_pin_levels(expression->left, low),
+                       with_pin_levels(expression->right, low));
+}
+
+// What a MACH 5 part asks of a design beyond its syntax.
+//
+// A macrocell has one set/reset line, so a register has a set or a reset.
+// One that is written as never true, as in Q.SETF = GND, is none.
+//
+// The device has no polarity at the pin: the polarity fuse of a macrocell
+// complements the sum before the register, which holds the level of the
+// pin. The equations of a signal that is declared active low state its
+// logical value, the complement of the pin. They are rewritten for the
+// signal of the pin: every equation reads the complement and the signal's
+// own equation changes its polarity.
+//
+// Set and reset keep the meaning they have on the other families, where
+// the register holds the value of its equation and an active-low output
+// is its complement: a reset clears that register. For a signal that is
+// active low at the pin, by its declaration or by its equation and not by
+// both, the reset is therefore a set of the macrocell and the set a reset.
+// A T function toggles the pin as it toggles that register and has no
+// polarity of its own.
+void prepare_mach5_design(Design& design)
+{
+    design.equations.erase(std::remove_if(design.equations.begin(), design.equations.end(),
+                                          [](const Equation& equation) {
+                                              return (equation.function == "PR" || equation.function == "RE") &&
+                                                     equation.expression &&
+                                                     equation.expression->kind == ExprKind::Constant &&
+                                                     !equation.expression->value;
+                                          }),
+                           design.equations.end());
+    for (const auto& equation : design.equations)
+        if (equation.function == "PR" &&
+            std::any_of(design.equations.begin(), design.equations.end(), [&](const Equation& other) {
+                return other.function == "RE" && other.signal == equation.signal;
+            }))
+            fail(equation.signal + ": a MACH 5 macrocell has a set or a reset, not both");
+    std::set<std::string> low;
+    for (auto& pin : design.pins)
+        if (pin.inverted) {
+            low.insert(pin.name);
+            pin.inverted = false;
+        }
+    std::set<std::string> active_low;
+    for (auto& equation : design.equations) {
+        if (!low.empty()) {
+            for (auto* expression : {&equation.expression, &equation.care, &equation.opposite_expression,
+                                     &equation.opposite_care, &equation.pairing_opposite_expression})
+                *expression = with_pin_levels(*expression, low);
+            for (auto& clause : equation.source_clauses)
+                clause = with_pin_levels(clause, low);
+        }
+        const bool toggle = equation.function == "T";
+        if (!toggle && equation.function != "COM" && equation.function != "REG" && equation.function != "G")
+            continue;
+        const bool complemented = equation.inverted != (low.count(equation.signal) != 0);
+        if (complemented)
+            active_low.insert(equation.signal);
+        equation.inverted = complemented && !toggle;
+    }
+    for (auto& equation : design.equations)
+        if ((equation.function == "RE" || equation.function == "PR") && active_low.count(equation.signal))
+            equation.function = equation.function == "RE" ? "PR" : "RE";
+}
+
 // The location numbers of a PIN or NODE declaration, each checked against
 // the device: P90 for a numeral MACHPAR cannot read, P127/P128 for a
 // location the device does not have. Node 1 is its global node.
@@ -2294,10 +2407,19 @@ std::vector<std::string> declared_locations(const Design& design, const std::str
                                             const std::string& location)
 {
     std::vector<std::string> numbers;
+    // A ball-grid package names its pins by ball. The design keeps the
+    // number that the device model gives the ball.
+    const auto* mach5 = mach5_layout(design);
+    if (mach5 && mach5->ball_grid && key == "PIN" && location != "?") {
+        const unsigned number = mach5->pin_number(location);
+        if (!number)
+            fail("P127: invalid pin number for this device or macro: " + location);
+        return {"P[" + std::to_string(number) + "]"};
+    }
     if (location != "?") {
         const bool reserved =
             name == "NC" || name == "GND" || name == "VCC" || name == "VCC1" || name == "VCC2" || name == "VCC3";
-        const auto device = frontend_devices().find(design.device);
+        const auto* device = frontend_device(design.device);
         for (std::size_t at = 0; at < location.size();) {
             if (!std::isdigit(static_cast<unsigned char>(location[at]))) {
                 ++at;
@@ -2312,11 +2434,16 @@ std::vector<std::string> declared_locations(const Design& design, const std::str
                 fail("P90: Unexpected number symbol in malformed statement: " + location);
             const auto number = end - at > 9 ? ~0UL : std::stoul(location.substr(at, end - at));
             at                = end;
-            if (reserved || device == frontend_devices().end())
+            if (reserved || !device)
                 continue;  // Checked with the reserved name or the device below.
-            if (key == "PIN" && (!number || number > device->second.first))
+            if (key == "PIN" && (!number || number > device->first))
                 fail("P127: invalid pin number for this device or macro: " + location);
-            if (key == "NODE" && (!number || number > mach_node_limit(mach_device_layout(design.device))))
+            // A MACH 5 node is a macrocell: 16 * block + macrocell + 2. The
+            // device has no global node 1.
+            if (key == "NODE" &&
+                (!number ||
+                 number > (mach5 ? mach5->macrocells + 1 : mach_node_limit(mach_device_layout(design.device))) ||
+                 (mach5 && number < 2)))
                 fail("P128: invalid node number for this device or macro: " + location);
         }
         numbers = expand_signal_names("P[" + location + "]");
@@ -2328,20 +2455,23 @@ std::vector<std::string> declared_locations(const Design& design, const std::str
 void check_reserved_declaration(const Design& design, const std::string& key, const std::string& name,
                                 const std::vector<std::string>& numbers)
 {
-    const auto device = frontend_devices().find(design.device);
-    if (device == frontend_devices().end())
+    const auto* device = frontend_device(design.device);
+    if (!device)
         fail("Unsupported device: " + design.device);
-    const auto& layout = mach_device_layout(design.device);
-    const auto maximum = key == "PIN" ? device->second.first
-                                      : layout.blocks * layout.cells + 1 +
-                                            (mach_die(design.device)[4] == '4' ? layout.io_pins.size() : 0);
+    const auto node_limit = [&]() -> std::size_t {
+        if (const auto* mach5 = mach5_layout(design))
+            return mach5->macrocells + 1;
+        const auto& layout = mach_device_layout(design.device);
+        return layout.blocks * layout.cells + 1 + (mach_die(design.device)[4] == '4' ? layout.io_pins.size() : 0);
+    };
+    const auto maximum = key == "PIN" ? device->first : node_limit();
     for (const auto& item : numbers) {
         const auto number = std::stoul(item.substr(2));
         if (!number || number > maximum)
             fail("Invalid " + key + " position for " + name);
         if (name != "NC") {
             const auto power = name == "GND" ? "GND" : "VCC";
-            std::istringstream list(device->second.second);
+            std::istringstream list(device->second);
             std::string entry;
             bool matching = false;
             while (list >> entry)
@@ -2393,6 +2523,9 @@ void parse_pin_declaration(Design& design, const std::string& key, const std::st
             pair_kind = mode;
             if (!(f >> pair))
                 fail("Missing pairing signal");
+            // A MACH 5 macrocell is the cell of its pad.
+            if (mach_family(design.device) == '5')
+                fail(mode + " is not supported on this device: " + name);
         } else
             fail("Unknown declaration mode: " + mode);
     }
@@ -2448,7 +2581,7 @@ void parse_declaration(Design& design, std::string line, std::set<std::string>& 
             fail("Expected CHIP <name> <device>");
         validate_declared_name(design.chip, "CHIP");
         // Everything after this line may rely on a known device.
-        if (!frontend_devices().count(design.device))
+        if (!frontend_device(design.device))
             fail("Unsupported device: " + design.device);
     } else if (key == "PIN" || key == "NODE") {
         parse_pin_declaration(design, key, value, declared);
@@ -2575,6 +2708,8 @@ Design parse_design(const std::string& source, FrontendOptions options, const st
     SynthesisParser(design, options, groups).run(expand_aliases(body, aliases));
     resolve_pairing(design, options);
     check_group_members(design);
+    if (mach_family(design.device) == '5')
+        prepare_mach5_design(design);
     return design;
 }
 
@@ -2734,7 +2869,7 @@ class PlaEmitter
     PlaEmitter(const Design& input_design, OptimizerOptions emit_options)
         : design(input_design),
           options(emit_options),
-          hardware_xor(design.device.compare(0, 5, "MACH3") == 0 || design.device.compare(0, 5, "MACH4") == 0)
+          hardware_xor(mach_family(design.device) == '3' || mach_family(design.device) == '4')
     {
         options.dos_compatibility = design.dos_compatibility;
         apply_requested_power_up(design);
@@ -2776,7 +2911,7 @@ class PlaEmitter
     std::set<std::string> optimized_inversions;
     std::set<std::string> best_register_signals;
     std::map<std::string, std::size_t> candidate_minimum;
-    std::map<std::string, std::pair<unsigned, std::string>>::const_iterator dev;
+    const std::pair<unsigned, std::string>* dev = nullptr;
     std::map<unsigned, std::string> supply;
     std::vector<Pin> pins;
     std::map<std::string, std::string> symbol_aliases;
@@ -2860,11 +2995,10 @@ class PlaEmitter
     // PLA order: fixed pins, fixed nodes, floating pins, floating nodes.
     void check_pins()
     {
-        const auto& devices = frontend_devices();
-        dev                 = devices.find(design.device);
-        if (dev == devices.end())
+        dev = frontend_device(design.device);
+        if (!dev)
             fail("Unsupported device: " + design.device);
-        std::stringstream supplies(dev->second.second);
+        std::stringstream supplies(dev->second);
         std::string label;
         while (supplies >> label) {
             auto c                                            = label.find(':');
@@ -2879,9 +3013,18 @@ class PlaEmitter
         });
         symbol_aliases = pla_signal_aliases(design);
         std::set<unsigned> placed;
+        const auto* mach5 = mach5_layout(design);
         for (const auto& pin : pins)
             if (pin.number && !pin.node) {
-                if (pin.number > dev->second.first || supply.count(pin.number))
+                // A MACH 5 package also has test pins and pins without a
+                // connection, and a ball-grid package names a pin by its
+                // ball.
+                if (mach5 && pin.number <= dev->first) {
+                    const auto kind = mach5->pin(pin.number).kind;
+                    if (kind != Mach5PinKind::Io && kind != Mach5PinKind::Clock)
+                        fail("Invalid signal pin for " + design.device + ": " + mach5->pin_name(pin.number));
+                }
+                if (pin.number > dev->first || supply.count(pin.number))
                     fail("Invalid signal pin for " + design.device + ": " + std::to_string(pin.number));
                 if (!placed.insert(pin.number).second)
                     fail("Duplicate physical pin assignment");
@@ -3147,8 +3290,10 @@ class PlaEmitter
     // _N_O_D_E_ equations.
     void split_gates(const std::string& current_signal)
     {
-        const bool mach1       = design.device.compare(0, 5, "MACH1") == 0;
-        const bool mach2       = design.device.compare(0, 5, "MACH2") == 0;
+        // A MACH 5 macrocell takes four clusters of four product terms:
+        // the capacity of the larger MACH 2 macrocells.
+        const bool mach1       = mach_family(design.device) == '1';
+        const bool mach2       = mach_family(design.device) == '2' || mach_family(design.device) == '5';
         const unsigned maximum = mach1 || design.device == "MACH231" ? 12 : mach2 ? 16 : 20;
         unsigned threshold     = mach1   ? options.gate_threshold_mach1
                                  : mach2 ? options.gate_threshold_mach2
@@ -3390,7 +3535,7 @@ class PlaEmitter
         out << "#AMD CHIP " << design.chip << "\n#AMD DEVICE " << design.device << "\n#AMD JED_FILE "
             << source_name.substr(0, source_name.find_last_of('.')) << ".jed\n#AMD SIGNATURE " << design.signature
             << "\n";
-        out << "#AMD PIN " << supply.size() << ' ' << dev->second.second << " \n";
+        out << "#AMD PIN " << supply.size() << ' ' << dev->second << " \n";
         for (const auto& p : pins) {
             out << "#AMD " << (p.node ? "NODE" : "PIN") << " 1 " << emitted(p.name) << (p.inverted ? "-" : "") << ':'
                 << p.number << (p.pair.empty() ? "" : "/" + emitted(p.pair)) << " \n";

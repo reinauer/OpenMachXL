@@ -1,0 +1,20 @@
+TITLE    A ball-grid package: pins named by ball
+CHIP balls M5LV-512/256-10AC
+
+; Blocks 0A, 0D, 1A and 7A, and a buried macrocell of block 7A.
+PIN N24  CLK
+PIN E23  A
+PIN C25  B
+PIN D24  C
+PIN N25  Y0
+PIN AB23 Q0 REGISTERED
+PIN A20  Y1
+NODE 451 N0
+
+EQUATIONS
+Y0 = A * B + /C
+Q0 = A :+: C
+Q0.CLKF = CLK
+N0 = Q0 * B
+Y1 = N0 + A * /B
+Y1.TRST = C
