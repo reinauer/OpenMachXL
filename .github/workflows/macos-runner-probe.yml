@@ -1,0 +1,28 @@
+name: macOS runner probe
+
+# Measures how long each free macOS runner label waits before a job starts.
+# The wait is the time between a job's creation and its start, read later
+# from the job records; the jobs themselves only report the machine.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 */3 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-26, macos-15, macos-26-intel, macos-15-intel]
+    steps:
+      - name: Report the machine
+        run: |
+          sw_vers
+          uname -m
+          sysctl -n machdep.cpu.brand_string
