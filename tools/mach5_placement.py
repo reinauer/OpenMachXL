@@ -3,6 +3,8 @@
 
 usage: mach5_placement.py FILE.JED... [-o DIRECTORY] [--leave-out GROUP]... [--unrouted]
 
+GROUP is clusters, controls, clocks, routes or places.
+
 For NAME.JED the script writes NAME.pla and NAME.plc, beside the JEDEC file
 or into DIRECTORY. The JEDEC file must name its part in a `NOTE DEVICE AMD`
 note and its signals in `NOTE PINS` and `NOTE NODES` notes, as the files of
@@ -34,6 +36,13 @@ four left out the placement states only where every signal sits. `machfitr`
 makes its own choice for a group, so the JEDEC file of such a fit has the
 logic of the first one, and its fuses only where the choices agree.
 
+The fifth group, `places`, is the Pin and Node records: `machfitr` then
+chooses the pin and the macrocell of every signal. The records of the other
+four groups and the Power records name blocks, which follow from the
+places, and `machfitr` refuses them in a placement that leaves a place
+open. --leave-out places therefore leaves out all five groups and the Power
+records; the placement keeps the Slew records, which name signals.
+
 The script refuses a file that holds something the records cannot state.
 """
 import argparse
@@ -62,8 +71,10 @@ POWER = ('Low', 'MedLow', 'MedHigh', 'High')
 EXCHANGED = ('Low', 'MedHigh', 'MedLow', 'High')
 # The records that state the routes of the signals.
 ROUTES = ('Input', 'Feed', 'Drive', 'Listen')
-# The groups of records that a placement can leave to machfitr.
-GROUPS = {'clusters': ('Cluster', 'Term'), 'controls': ('Control',), 'clocks': ('PinClock', 'Clock'), 'routes': ROUTES}
+# The groups of records that a placement can leave to machfitr. Without the places the placement
+# leaves out every group, and the Power records with them.
+GROUPS = {'clusters': ('Cluster', 'Term'), 'controls': ('Control',), 'clocks': ('PinClock', 'Clock'), 'routes': ROUTES,
+          'places': ('Pin', 'Node')}
 
 
 class Untranslatable(ValueError):
@@ -863,15 +874,16 @@ class Translation:
 
     def plc(self, source, leave_out=(), routes=True):
         """The placement, without the records of the groups that `leave_out` names; `routes=False` names 'routes'."""
-        left = [kind for group in GROUPS if group in leave_out or (group == 'routes' and not routes)
-                for kind in GROUPS[group]]
         assert set(leave_out) <= set(GROUPS), leave_out
+        placed = 'places' not in leave_out
+        left = [kind for group in GROUPS if not placed or group in leave_out or (group == 'routes' and not routes)
+                for kind in GROUPS[group]] + ([] if placed else ['Power'])
         device = self.device
         text = [f'; MACH 5 placement of {self.title}, regenerated from {source}',
                 f'; DEVICE {device.part}']
-        for name, where in self.pins:
+        for name, where in self.pins if placed else ():
             text.append(f'Pin {where} {name}')
-        for (b, m), name in sorted(self.nodes.items()):
+        for (b, m), name in sorted(self.nodes.items()) if placed else ():
             text.append(f'Node {16 * b + m + 2} {name}')
         kinds = ('Power', 'Slew', 'PinClock', 'Clock', 'Control', 'Cluster', 'Term', 'Input', 'Feed', 'Drive', 'Listen')
         assert set(self.records) <= set(kinds), self.records
@@ -888,7 +900,8 @@ def main(argv=None):
                         help='where to write NAME.pla and NAME.plc; default: beside each JEDEC file')
     parser.add_argument('--leave-out', action='append', default=[], choices=sorted(GROUPS), metavar='GROUP',
                         help='leave a group of records out of NAME.plc: clusters (Cluster and Term), controls '
-                             '(Control), clocks (PinClock and Clock) or routes (Input, Feed, Drive and Listen); '
+                             '(Control), clocks (PinClock and Clock), routes (Input, Feed, Drive and Listen) or '
+                             'places (Pin and Node, and with them every other group and the Power records); '
                              'may be given more than once')
     parser.add_argument('--unrouted', action='store_true', help='the same as --leave-out routes')
     arguments = parser.parse_args(argv)

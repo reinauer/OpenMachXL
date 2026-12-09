@@ -21,12 +21,16 @@ both runs the test requires
 and for the run with fixed pins that every signal is on the pin that the
 placement names.
 
-Further designs: a pin number in the PLA is a fixed pin; a T register fits
-and is found equal to its PLA by the logic check, which a changed T function
-is not; a placement that leaves a place open and states a cluster is
-refused; a register with a clock enable whose clock is a product term is
-refused with the reason, with and without a placement; and designs that
-cannot fit are refused with what did not fit.
+Further designs: a pin number in the PLA is a fixed pin; a buried function
+with a Node record keeps its macrocell while the other nodes and the pins
+are placed, in a small design and in a fixture with half of its nodes
+fixed; Power and Slew records in a placement that leaves places open are
+written to the file, and the Power record of a block without logic is
+refused; a T register fits and is found equal to its PLA by the logic
+check, which a changed T function is not; a placement that leaves a place
+open and states a cluster is refused; a register with a clock enable whose
+clock is a product term is refused with the reason, with and without a
+placement; and designs that cannot fit are refused with what did not fit.
 """
 import json
 from pathlib import Path
@@ -150,6 +154,64 @@ with tempfile.TemporaryDirectory() as directory:
         failures.append(f'pin numbers in the PLA: {message(result) or "other logic"}')
     elif not {f'Pin {pins[20]} y', f'Pin {pins[40]} z'} <= set(places(Translation(written, 'made').plc('made.jed'))):
         failures.append('pin numbers in the PLA: y and z are not on their pins')
+
+    # Fixed nodes. A buried function with a Node record keeps its macrocell; the other node and
+    # the pins are placed around it.
+    buried = pla_text(PART, ['a', 'b', 'y', 'z'], ['n', 'm'], ['a', 'b', 'n', 'm'], ['y', 'z', 'n', 'm'],
+                      [({'a': '1', 'n': '1'}, 'y'), ({'m': '0', 'n': '1'}, 'z'), ({'a': '1', 'b': '1'}, 'n'),
+                       ({'a': '0', 'b': '1'}, 'm')])
+    given = 'Node 39 n\n'
+    result, written = fit(directory / 'node', 'made', buried, given, ['--save-placement', 'saved.plc'])
+    if written is None or compare(parse(buried), load(directory / 'node/made.jed')):
+        failures.append(f'a fixed node: {message(result) or "other logic"}')
+    else:
+        read_back = places(Translation(written, 'made').plc('made.jed'))
+        used = (directory / 'node/saved.plc').read_text()
+        if 'Node 39 n' not in read_back or sorted(places(used)) != sorted(read_back) or \
+                not used.startswith(given + '; Places chosen by the fitter: ') or \
+                sum(place.startswith('Node ') for place in read_back) != 2:
+            failures.append(f'a fixed node: n is not in its macrocell, or the saved placement differs: {read_back}')
+    # Every second buried node of a fixture stays where its Node record puts it; the fitter places
+    # the other nodes and every pin, and the logic is that of the fixture.
+    stem = corpus / 'MACH192208' / 'rd01'
+    fixture = stem.with_suffix('.pla').read_text()
+    nodes = [line for line in stem.with_suffix('.plc').read_text().splitlines() if line.startswith('Node ')]
+    given = '\n'.join(nodes[::2]) + '\n'
+    result, written = fit(directory / 'nodes', 'rd01', fixture, given, ['--save-placement', 'saved.plc'])
+    if written is None or compare(parse(fixture), load(directory / 'nodes/rd01.jed')):
+        failures.append(f'rd01 with {len(nodes[::2])} nodes fixed: {message(result) or "other logic"}')
+    else:
+        read_back = places(Translation(written, 'rd01').plc('rd01.jed'))
+        used = (directory / 'nodes/saved.plc').read_text()
+        again = fit(directory / 'nodes2', 'rd01', fixture, used)[1]
+        if len(nodes) < 4 or not set(places(given)) <= set(read_back) or \
+                sorted(places(used)) != sorted(read_back) or not used.startswith(given):
+            failures.append(f'rd01 with {len(nodes[::2])} nodes fixed: a node is not in the macrocell of its record')
+        elif again is None or records(again) != records(written):
+            failures.append('rd01 with nodes fixed: the saved placement does not fit to the same file')
+
+    # Power and slew rate in a placement that leaves places open. The outputs of a fixture keep
+    # their pins, so the blocks of its Power records have logic; the inputs are placed. The file
+    # holds the power of every block and the slew rates as the records state them.
+    stem = corpus / 'MACH128100' / 'pwr5'
+    fixture, complete = stem.with_suffix('.pla').read_text(), stem.with_suffix('.plc').read_text().splitlines()
+    outputs = [line for line in complete if line.startswith('Pin ') and line.split()[2][0] in 'yq']
+    settings = [line for line in complete if line.startswith('Power ')] + ['Slew y1 Slow', 'Slew q0 Slow']
+    given = '\n'.join(outputs + settings) + '\n'
+    result, written = fit(directory / 'power', 'pwr5', fixture, given, ['--save-placement', 'saved.plc'])
+    if written is None or compare(parse(fixture), load(directory / 'power/pwr5.jed')):
+        failures.append(f'pwr5 with power and slew rate and its inputs open: {message(result) or "other logic"}')
+    else:
+        read_back = [line for line in Translation(written, 'pwr5').plc('pwr5.jed').splitlines()
+                     if line.split(' ')[0] in ('Power', 'Slew')]
+        used = (directory / 'power/saved.plc').read_text()
+        if len(outputs) != 5 or len(settings) != 6 or sorted(read_back) != sorted(settings) or \
+                not used.startswith(given + '; Places chosen by the fitter: '):
+            failures.append(f'pwr5 with its inputs open: the file has {read_back}, the placement {settings}')
+    # The power record of a block that gets no logic is refused, with or without places.
+    result, written = fit(directory / 'power2', 'pwr5', fixture, '\n'.join(outputs) + '\nPower 1D Low\n')
+    if written is not None or 'block 1D' not in message(result):
+        failures.append(f'pwr5 with the power of an empty block: {message(result) or "a JEDEC file"}')
 
     # T registers: a counter of three bits that counts when `en` is 1, and a register that
     # toggles when the complement of its function is 0. The registers become D registers with

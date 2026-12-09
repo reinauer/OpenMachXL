@@ -730,7 +730,10 @@ comment line. That file fits to the same JEDEC file again.
 file without the group `clusters`, `controls`, `clocks` or `routes`, and
 `--unrouted` is short for `--leave-out routes`. A placement with a group
 left out fits to the same logic as the complete one, and to the same fuses
-only where the fitter makes the same choice.
+only where the fitter makes the same choice. `--leave-out places` leaves out
+the `Pin` and `Node` records, and with them the four other groups and the
+`Power` records, which name blocks: the placement keeps its `Slew` records
+and the fitter chooses everything else.
 
 Resources that no logic uses are filled by fixed rules: array inputs without
 a signal are parked on free lines, clusters without terms are steered to

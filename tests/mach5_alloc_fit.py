@@ -4,7 +4,9 @@
 A MACH 5 placement can leave out four groups of records: Cluster and Term,
 Control, PinClock and Clock, and the routes Input, Feed, Drive and Listen.
 The fitter then chooses the clusters and rows of the product terms, the
-control terms, the clock lines and the routes itself. For every case of
+control terms, the clock lines and the routes itself. A fifth group is the
+places, Pin and Node: a placement without them leaves out the other four
+and the Power records too, and the fitter chooses everything. For every case of
 tests/mach5-reference/manifest.json and every choice of groups the script
 writes the placement of the JEDEC file without these groups, as
 `tools/mach5_placement.py --leave-out` does, and runs `machfitr NAME.pla
@@ -20,7 +22,8 @@ writes need not be the JEDEC file of the case. The script requires
   groups that were left out, each group under its comment line, and fits to
   the same file again,
 - and, where all four groups are left out, that the placement has only Pin,
-  Node, Power and Slew records and that a second run writes the same file.
+  Node, Power and Slew records and that a second run writes the same file;
+  where the places are left out as well, that it has only Slew records.
 
 The script counts the files that equal the JEDEC file of the case all the
 same, with the routes given and the three other groups left out.
@@ -53,7 +56,10 @@ def records(data):
 
 # The comment line above each group of records that the fitter adds to a saved placement.
 TITLES = {'clusters': '; Clusters chosen by the fitter', 'controls': '; Control terms chosen by the fitter',
-          'clocks': '; Clock lines chosen by the fitter', 'routes': '; Routes chosen by the fitter: signals '}
+          'clocks': '; Clock lines chosen by the fitter', 'routes': '; Routes chosen by the fitter: signals ',
+          'places': '; Places chosen by the fitter: '}
+# The four groups that a placement with places can leave out one by one.
+OTHERS = tuple(group for group in GROUPS if group != 'places')
 
 
 def added(text):
@@ -141,8 +147,8 @@ def blocks():
 
 failures = []
 manifest = json.loads((corpus / 'manifest.json').read_text())
-identical = fits = places = 0
-choices = [choice for size in (4, 3, 2, 1) for choice in combinations(GROUPS, size)]
+identical = fits = places = free = 0
+choices = [tuple(GROUPS)] + [choice for size in (4, 3, 2, 1) for choice in combinations(OTHERS, size)]
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
     for case in manifest['cases']:
@@ -179,17 +185,20 @@ with tempfile.TemporaryDirectory() as directory:
             again, message = fit(saved.parent / 'saved', name, pla, complete, case['options'])
             if again is None or records(again) != records(written):
                 failures.append(f'{where}: the saved placement does not fit to the same file: {message}')
-            if len(choice) == len(GROUPS):
-                # Nothing but the places of the signals, and the power and slew settings.
+            if len(choice) >= len(OTHERS):
+                # Nothing but the places of the signals, and the power and slew settings; without
+                # the places nothing but the slew settings.
                 kinds = {line.split(' ')[0] for line in placement.splitlines() if not line.startswith(';')}
                 again, message = fit(saved.parent / 'again', name, pla, placement, case['options'])
-                if not kinds <= {'Pin', 'Node', 'Power', 'Slew'}:
+                if not kinds <= ({'Slew'} if 'places' in choice else {'Pin', 'Node', 'Power', 'Slew'}):
                     failures.append(f'{where}: the placement has {", ".join(sorted(kinds))} records')
                 elif again is None or records(again) != records(written):
                     failures.append(f'{where}: a second run writes another file: {message}')
+                elif 'places' in choice:
+                    free += 1
                 else:
                     places += 1
-            identical += choice == tuple(group for group in GROUPS if group != 'routes') and \
+            identical += choice == tuple(group for group in OTHERS if group != 'routes') and \
                 records(written) == records(reference)
     refused = 0
     for index, (what, pla, placement, refusal) in enumerate(blocks()):
@@ -211,6 +220,7 @@ for failure in failures:
 if failures:
     sys.exit(1)
 print(f"{len(manifest['cases'])} fixtures fitted with every choice of clusters, control terms, clock lines and "
-      f"routes left to the fitter in {fits} fits; {places} from the places of their signals alone; with the routes "
+      f"routes left to the fitter in {fits} fits; {places} from the places of their signals alone and {free} "
+      f"without them; with the routes "
       f"given and the others left out, {identical} equal the JEDEC file of the case; "
       f"{refused} blocks without room refused")
