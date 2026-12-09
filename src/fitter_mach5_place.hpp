@@ -103,7 +103,7 @@ struct Mach5PlaceLimits
     // Passes over the functions that lower the signals between segments.
     unsigned sweeps = 6;
     // Functions that relieve() may move in one placement.
-    unsigned reliefs = 7;
+    unsigned reliefs = 8;
 };
 
 // The placements of a design, best first.

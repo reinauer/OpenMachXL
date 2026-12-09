@@ -97,18 +97,16 @@ programmer that supports your device.
 ### MACH 5
 
 The MACH 5 parts are the M5, M5A and M5LV families on dies of 128, 192, 256,
-320, 384 and 512 macrocells. Part of their fit is in place: `machfitr` fits
-a fitter PLA to a MACH 5 part when a placement file states the place of
-every signal, and it writes the JEDEC file in the form of Vantis
-DesignDirect. The file can state every other choice of the fit as well. What
-it leaves out, the fitter chooses: the clusters and rows of the product
-terms, the control terms, the clock lines and the routes.
-[MACH 5 placements](#mach-5-placements) describes the file.
+320, 384 and 512 macrocells. `machfitr NAME.pla` fits a fitter PLA to a
+MACH 5 part and writes its JEDEC file. The fitter chooses the pins and the
+macrocells of the signals, the clusters and rows of the product terms, the
+control terms, the clock lines and the routes. A placement file can state
+any of these choices, the pins of a board for instance, and the fitter keeps
+what the file states. [MACH 5 placements](#mach-5-placements) describes the
+file and how the fitter chooses.
 
-Automatic fitting is not complete: the fitter does not choose the places of
-the signals, and without a placement `machfitr` refuses a MACH 5 design.
-MachXL sources cannot name a MACH 5 part in `CHIP`, and simulation and the
-fitter reports do not cover these parts.
+Still missing: MachXL sources cannot name a MACH 5 part in `CHIP`, and
+simulation and the fitter reports do not cover these parts.
 
 The PLA names the part by its ordering part number, as in `#AMD DEVICE
 M5-128/68-10YC`. That fixes family, die and package. It can also name the
@@ -367,7 +365,7 @@ minimization.
 | `+pu` / `-pu` | Pull-up resistors / bus hold (the default) on MACH 4A I/O pins. Not a MACHFITR option. |
 | `j=N` | Reduce the number of unforced global clocks by 1 or 2. |
 | `l=N` | Run-time limit in 15-minute units; 0 means no limit. |
-| `+p FILE` | Use the placement in a `.plc` file. A MACH 5 part needs one; see [MACH 5 placements](#mach-5-placements). |
+| `+p FILE` | Use the placement in a `.plc` file. For a MACH 5 part it states the choices that the fitter has to keep; see [MACH 5 placements](#mach-5-placements). |
 | `-log FILE` | Accepted for compatibility; no log is written. |
 | `--compatibility` | Place MACH446 designs and write MACH446's 129 power fuses as MACHFITR does. |
 | `--save-placement FILE` | Write the complete placement of a MACH 5 fit: the given one and the records the fitter chose. Not a MACHFITR option. |
@@ -431,16 +429,19 @@ use the current fit or a saved placement instead.
 
 ### MACH 5 placements
 
-For a MACH 5 part the file of `+p FILE` states the fit: the place of every
-signal at least, and every choice at most. It has one record a line: the
-kind, then its fields. A semicolon starts a comment. Every other line must
-be a record of the kinds below; the letter case of kinds and words is
-ignored. The fitter finds the select codes, the literals and the fields of
-the macrocell and block words in the tables of the device. It refuses a
-placement that leaves the place of a signal open, that states a part of a
-group of records which it would otherwise choose itself, or that the device
-or the design does not allow, such as a line that a mux does not offer, two
-signals on one resource or a product term in a row that holds another.
+For a MACH 5 part the file of `+p FILE` states the choices of the fit that
+the fitter has to keep: the pins of some signals, the place of every signal,
+or every choice down to the routes. Without the file the fitter chooses
+everything. The file has one record a line: the kind, then its fields. A
+semicolon starts a comment. Every other line must be a record of the kinds
+below; the letter case of kinds and words is ignored. The fitter finds the
+select codes, the literals and the fields of the macrocell and block words
+in the tables of the device. It refuses a placement that states a part of a
+group of records which it would otherwise choose itself, that states
+clusters, control terms, clock lines or routes while it leaves the place of
+a signal open, or that the device or the design does not allow, such as a
+line that a mux does not offer, two signals on one resource or a product
+term in a row that holds another.
 
 Blocks are named by segment and letter, `0A` to `7D`. Macrocells, clusters,
 array inputs, clock lines and interconnect lines are counted from 0. A row
@@ -463,11 +464,43 @@ term of a cluster as `CLUSTER.TERM`.
 | `Drive LONG SIGNAL SEGMENT LINE` | A block-interconnect line of a segment drives a segment-interconnect line. |
 | `Listen SEGMENT LINE SIGNAL LONG` | A block-interconnect line of a segment takes a segment-interconnect line. |
 
-A placement can leave four groups of records to the fitter: `Cluster` and
-`Term`; `Control`; `PinClock` and `Clock`; and the routes, `Input`, `Feed`,
-`Drive` and `Listen`. It has all records of a group or none. Where it has
-none, the fitter chooses the group, so a placement of `Pin` and `Node`
-records alone is enough. The first three groups are chosen block by block,
+A placement can leave five groups of records to the fitter: the places,
+`Pin` and `Node`; `Cluster` and `Term`; `Control`; `PinClock` and `Clock`;
+and the routes, `Input`, `Feed`, `Drive` and `Listen`. Of the places it can
+state any number: the place of every signal is a record of its own, and the
+fitter places the signals without one around those that have one. A pin or
+node number in the `#AMD PIN` or `#AMD NODE` line of the PLA is such a
+record too. Of each other group a placement has all records or none, and
+none of them as long as a place is open, because their records name the
+blocks that the places decide. Where it has none, the fitter chooses the
+group.
+
+The fitter chooses places when a signal with logic, or a signal that logic
+reads, has none. Every pin signal then gets a pin and every signal with
+logic a macrocell. The inputs that clock the most registers through a single
+literal take the clock pins. The functions are divided among the blocks: a
+block takes, one at a time, the function that adds the fewest signals to
+those that the block reads already, until it reads 30, and for every
+function the fitter asks whether the clusters, control terms and clock lines
+of the block can still serve its macrocells. A function that is left over
+goes into any block that stays within 32 signals, or takes the place of a
+function that fits elsewhere. Single functions then move to another segment
+where that lowers the number of signals read outside their segment. In a
+block the outputs are spread over the pads and the buried functions take the
+macrocells without a pin first; every input gets a pad in the block that
+reads it most. Four orders of growth are tried, and the placement with the
+fewest signals between segments is routed first. When the router refuses a
+placement, a function moves out of a block that the router names and the
+design is routed again; when that does not help, the next placement
+follows, and then blocks that read up to 32, 26 and 22 signals. The same
+PLA and placement give the same file on every platform. A design that cannot
+be placed is refused with what did not fit: the functions that found no
+block and how often the blocks ran out of block inputs, macrocells, pins,
+clusters, control terms or clock lines; the signals between segments against
+the segment-interconnect lines of the device; the input that found no pin;
+or the last refusal of the router.
+
+The groups after the places are chosen block by block,
 from the macrocells that `Pin` and `Node` give the signals and from the
 records that the placement states; the routes come last, because they depend
 on which clocks are product terms. For a block the fitter chooses the
@@ -532,9 +565,11 @@ differences:
   the term where the device can: the product-term clock in `CK0`, the latch
   enable, and set or reset in `RI1` and `RI2`.
 - `XORL` is the term of the macrocell's XOR input, `XORR` the sum beside it.
-- There is no T flip-flop; write its XOR form. A macrocell has a set or a
-  reset, not both. `RE` or `PR` without a product term and without `-` is no
-  set or reset and takes no `Control` record.
+- A macrocell has no T flip-flop. The fitter makes a `T` function the sum
+  of a register whose XOR term reads the register's own output, so such a
+  register cannot have an XOR term of its own (`XORL_T`, `XORR_T`).
+- A macrocell has a set or a reset, not both. `RE` or `PR` without a product
+  term and without `-` is no set or reset and takes no `Control` record.
 
 `+pu` sets the pull-up fuse of an M5A part. `SIGNATURE` and `GROUP` records
 have no effect and give a warning.
@@ -551,6 +586,8 @@ each a PLA or a JEDEC file: the kind of every signal and its data, clock,
 clock enable, set or reset, latch enable, output enable and polarity. It
 compares functions for every value of their inputs, or for sampled values
 where a function has more than 16 inputs, and names each signal that differs.
+A `T` register of a PLA is compared as the register with the XOR term that
+the fitter makes of it.
 
 ## Regression tests
 
@@ -573,7 +610,7 @@ List the configured tests with:
 ctest --test-dir build -N
 ```
 
-There are currently 79 tests. If only 24 appear, CMake did not find Python;
+There are currently 81 tests. If only 25 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 

@@ -6,7 +6,9 @@ logic tools/mach5_placement.py reads from the fuses. Two designs are equal if
 every signal with logic has the same kind (combinatorial, register or latch)
 and the same functions in both: its data, the clock of a register with its
 edge and its clock enable, set or reset, the enable of a latch, the output
-enable, and the polarity of a register or latch.
+enable, and the polarity of a register or latch. A T register of a PLA is a
+register whose data is the XOR of its function with its own output, which is
+how a MACH 5 macrocell holds it.
 
 Functions are compared as functions, not as text. The inputs of a function
 are the pins, the registers, the latches and the combinatorial signals that
@@ -116,6 +118,13 @@ def parse(text):
                 signal.exclusive = function
             else:
                 signal.data = function
+        elif kind == 'T':
+            # A T register is a register fed by the XOR of its function with its own output.
+            if signal.storage is not None or signal.data:
+                raise ValueError(f'output written twice: {label}')
+            signal.storage = 'register'
+            signal.data = function
+            signal.exclusive = Function([{name: True}])
         elif kind in CONTROLS:
             signal.controls[kind] = function
         else:

@@ -20,9 +20,9 @@ A placement that does not fit the device or the design must be refused. The
 script changes single records of one fixture and requires the message of
 each refusal. A record that states another choice must give another file,
 and one that states what the fitter does without it the same file. Without a
-placement the fit must say that automatic fitting is missing. A PLA that
-names the device by its library name instead of the ordering part number
-must fit to the same fuses.
+placement the fit chooses the places itself, which tests/mach5_auto_fit.py
+checks; here it only has to write a file. A PLA that names the device by its
+library name instead of the ordering part number must fit to the same fuses.
 """
 import hashlib
 import json
@@ -151,8 +151,8 @@ with tempfile.TemporaryDirectory() as directory:
                             f'{"the same" if same else "another"} file, got '
                             f'{result.stderr.decode(errors="replace").strip() or "a JEDEC file"}')
     result, written = fit(work / 'unplaced', 'pwr5', pla, None)
-    if written is not None or b'automatic fitting of MACH 5 devices is not implemented yet' not in result.stderr:
-        failures.append(f'no placement: {result.stderr.decode(errors="replace").strip() or "a JEDEC file"}')
+    if written is None:
+        failures.append(f'no placement: {result.stderr.decode(errors="replace").strip()}')
     # The library name of the device selects the M5 part; a name ending in A or LV selects M5A or
     # M5LV. The part number of the file then has no speed. A Pin record can carry the kind of its
     # macrocell, as in the placements of the other families.
