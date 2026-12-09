@@ -93,7 +93,7 @@ class Device:
     """The tables of an ordering part number such as M5-128/68-10YC."""
 
     def __init__(self, part):
-        match = re.fullmatch(r'(M5(?:A|LV)?-\d+/\d+)-\d+([A-Z])[CI]', part)
+        match = re.fullmatch(r'(M5(?:A|LV)?-\d+/\d+)-\d*([A-Z])[CI]', part)
         row = match and next((row for row in table('device_mach5_parts.inc')
                               if row[1] == match[1] and row[2] == match[2]), None)
         if not row:
