@@ -35,11 +35,6 @@ Feed 1 115 a5 Pad
 Feed 1 112 a2 Pad
 Feed 1 26 a4 Pad
 ; What the fitter left in resources that no logic uses
-FillCluster 1B 5 6
-FillCluster 1B 6 6
-FillCluster 1B 8 6
-FillCluster 1B 9 13
-FillCluster 1B 10 14
 FillRow 1B 3.2 0 1
 FillRow 1B 3.3 0 1
 FillRow 1B 4.2 0 1

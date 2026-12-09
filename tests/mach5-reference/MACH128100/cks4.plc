@@ -43,13 +43,5 @@ Listen 1 67 g3 102
 Listen 1 106 b 39
 Listen 1 11 g0 12
 ; What the fitter left in resources that no logic uses
-FillCluster 1D 3 3
-FillCluster 1D 4 3
-FillCluster 1D 5 3
-FillCluster 1D 6 3
-FillCluster 1D 7 3
-FillCluster 1D 8 6
-FillCluster 1D 9 13
-FillCluster 1D 10 14
 FillRow 1B 11.2 0 1
 FillRow 1B 11.3 0 1

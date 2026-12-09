@@ -46,6 +46,8 @@ CONTROLS = ('OE0', 'OE1', 'RI0', 'RI1', 'RI2', 'CK0', 'CK1', 'CK2', 'CK3')
 FIRST_CONTROL_ROW, FIRST_CLUSTER_ROW = 3, 12
 LOCAL, NONE = 7, 3      # level-1 select of the local feedback; select of no line
 UNSTEERED = 7           # steering field of a cluster that nothing steered
+# The order in which the fitter offers the clusters without terms to the macrocells of a block.
+STEERING_ORDER = (15, 7, 3, 14, 13, 6, 5, 11, 12, 4, 10, 9, 2, 1, 8, 0)
 # Power level of each code of the two power fuses of a block. M5 parts on the dies with fewer than
 # five segments exchange the two middle codes.
 POWER = ('Low', 'MedLow', 'MedHigh', 'High')
@@ -186,9 +188,11 @@ class Translation:
         self.functions = []             # (output label, [{signal: '0' or '1'}])
         self.read_names(data)
 
-        # The macrocells in use: a word that is not blank or a term in a cluster.
+        # The macrocells in use: one that a note names, with a word that is not blank or a term in a
+        # cluster. A macrocell without a name holds no logic; the fitter leaves its word erased.
         self.clusters = {}              # (block, cell) -> its clusters
-        owner = {}                      # (block, cluster) -> cell
+        self.allocated = {}             # (block, cluster with a term) -> cell
+        self.cell_signal = {}
         for b, block in enumerate(image.blocks):
             for m in range(16):
                 first, last = steering_clusters(m)
@@ -196,16 +200,11 @@ class Translation:
                 cell = block.cells[m]
                 blank = (cell.xor_term, cell.polarity, cell.clock, cell.output_enable, cell.set_reset,
                          cell.preset) == (1, 1, 3, 3, 3, 1)
-                if not blank or any(not block.rows[FIRST_CLUSTER_ROW + 4 * c + k].blank
-                                    for c in mine for k in range(4) if k or block.cells[c].xor_term):
+                name = self.nodes.get((b, m)) or self.pad_signal.get((b, m))
+                if name and (not blank or any(not block.rows[FIRST_CLUSTER_ROW + 4 * c + k].blank
+                                              for c in mine for k in range(4) if k or block.cells[c].xor_term)):
                     self.clusters[b, m] = mine
-                    owner.update(((b, c), m) for c in mine)
-        self.cell_signal = {}
-        for b, m in self.clusters:
-            name = self.nodes.get((b, m)) or self.pad_signal.get((b, m))
-            if not name:
-                raise Untranslatable(f'macrocell {m} of block {block_name(b)} is in use, but no note names it')
-            self.cell_signal[b, m] = name
+                    self.cell_signal[b, m] = name
         for (b, m), name in self.nodes.items():
             if (b, m) not in self.clusters:
                 raise Untranslatable(f'node {name} is on a macrocell that the fuses do not use')
@@ -229,11 +228,13 @@ class Translation:
                 rows = [FIRST_CLUSTER_ROW + 4 * c + k for k in range(4) if k or block.cells[c].xor_term]
                 claimed.update((b, row) for row in rows)
                 if all(block.rows[row].zero for row in rows):
-                    # No term: the cluster adds nothing to the sum. Steering it here is fill.
-                    if block.cells[c].steer != UNSTEERED:
-                        self.add('FillCluster', block_name(b), c, m)
+                    # No term: the cluster adds nothing to the sum. The fitter steered it here.
                     continue
+                if len(rows) == 3 and (b, c) not in self.clusters:
+                    raise Untranslatable(f'block {block_name(b)}: term 0 of cluster {c} is kept from the sum of '
+                                         f'{signal}, but macrocell {c} holds no logic')
                 self.add('Cluster', block_name(b), c, signal)
+                self.allocated[b, c] = m
                 for row in rows:
                     if not block.rows[row].zero:
                         self.add('Term', block_name(b), f'{c}.{(row - FIRST_CLUSTER_ROW) % 4}', signal, len(terms))
@@ -282,7 +283,7 @@ class Translation:
                 if getattr(cell, field) != value:
                     raise Untranslatable(f'{self.cell_signal[b, m]}: {field} is {getattr(cell, field)}, '
                                          f'the records give {value}')
-        self.fill_blocks(owner, block_words)
+        self.fill_blocks(block_words)
         self.electrical()
 
     # ---- names ----------------------------------------------------------
@@ -611,7 +612,42 @@ class Translation:
                                 device.level3_fuses(segment, g), (1, 1, 1))
 
     # ---- what remains of the blocks ---------------------------------------
-    def fill_blocks(self, owner, block_words):
+    def steering(self, b):
+        """The steering fields that the fitter gives the clusters of block b that carry no term.
+
+        The fitter goes through the macrocells without logic in a fixed order and gives each one every
+        cluster in its reach that is still free; clusters 0 to 2 keep the erased field, which reaches
+        no macrocell. What is left then can go to macrocells with logic only. Macrocells 15, 7 and 3
+        take it, in that order: clusters 3 to 15 with the erased field, which names macrocell 7 or 15
+        there, and clusters 0 to 2 with the field of macrocell 3."""
+        free = [[first <= c <= last for c in range(16)] for first, last in map(steering_clusters, range(16))]
+
+        def take(cell, c):
+            for other in range(16):
+                free[other][c] &= other == cell
+
+        def is_open(cell, c):
+            # The fitter takes a cluster as free for a macrocell when it is free for a neighbour too.
+            return free[cell][c] and any(free[near][c] for near in (cell - 1, cell + 1) if 0 <= near < 16)
+
+        for c in range(16):
+            if (b, c) in self.allocated:
+                take(self.allocated[b, c], c)
+        steer = [UNSTEERED] * 16
+        for cell in STEERING_ORDER:
+            for c in () if (b, cell) in self.clusters else range(16):
+                if is_open(cell, c):
+                    take(cell, c)
+                    steer[c] = UNSTEERED if c < 3 else cell % 8
+        for cell in STEERING_ORDER[:3]:
+            for c in range(16):
+                if is_open(cell, c):
+                    take(cell, c)
+                    if c < 3:
+                        steer[c] = cell % 8
+        return steer
+
+    def fill_blocks(self, block_words):
         image = self.image
         # The clock lines of the latches, and the clock pin of every pin-clock selector that no clock
         # line uses: the first clock pin that is neither the clock of a block nor read as a signal.
@@ -647,14 +683,15 @@ class Translation:
         for b, block in enumerate(image.blocks):
             name = block_name(b)
             words = block_words.get(b, self.no_users())
+            steer = self.steering(b)
             for c in range(16):
-                if (b, c) not in owner and block.cells[c].steer != UNSTEERED:
-                    # A cluster that is steered to a macrocell without logic.
-                    target = [m for m in range(block.cells[c].steer, 16, 8)
-                              if steering_clusters(m)[0] <= c <= steering_clusters(m)[1]]
-                    if not target:
-                        raise Untranslatable(f'block {name}: cluster {c} is steered to no macrocell')
-                    self.add('FillCluster', name, c, target[0])
+                first = b * BLOCK_FUSES + MACROCELL_WORDS + 12 * c
+                if (b, c) not in self.allocated:
+                    self.expect(f'steering of cluster {c} of block {name}, which holds no term',
+                                (first + 2, first + 3, first + 4), (steer[c] & 1, steer[c] >> 1 & 1, steer[c] >> 2))
+                if (b, c) not in self.clusters:
+                    self.expect(f'macrocell {c} of block {name}, which holds no logic',
+                                (first, first + 1, *range(first + 5, first + 12)), (1,) * 9)
             for row in range(FIRST_CONTROL_ROW, 76):
                 content = block.rows[row]
                 where = CONTROLS[row - FIRST_CONTROL_ROW] if row < FIRST_CLUSTER_ROW else \
@@ -760,7 +797,7 @@ class Translation:
                      'Listen'):
             text += self.records.pop(kind, [])
         text.append('; What the fitter left in resources that no logic uses')
-        for kind in ('FillCluster', 'FillRow', 'FillSetReset'):
+        for kind in ('FillRow', 'FillSetReset'):
             text += self.records.pop(kind, [])
         assert not self.records, self.records
         return '\n'.join(text + [''])
