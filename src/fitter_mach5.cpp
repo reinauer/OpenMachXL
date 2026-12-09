@@ -299,8 +299,8 @@ class PlacedFit
             lay_routes(route(records));
         // The product terms last: they read their inputs through the routes.
         apply_kinds(records, {"TERM"});
-        // The logic of every macrocell, then what DesignDirect's fitter
-        // writes into the resources that no logic uses.
+        // The logic of every macrocell, then the fill of the resources
+        // that no logic uses.
         build_logic();
         park();
         fill_clusters();
@@ -1845,9 +1845,9 @@ class PlacedFit
                     claim(b, row_ri0 + line, function_content(b, *function));
                     set_reset_polarity(line, function->inverted, function->label);
                 } else {
-                    // DesignDirect's fitter gives a register without set
-                    // and reset a reset that is constant 0, in the first of
-                    // RI0 to RI2 that holds no other term.
+                    // A register without set and reset gets a reset that
+                    // is constant 0, in the first of RI0 to RI2 that holds
+                    // no other term.
                     const auto free = std::find(occupied[b].begin(), occupied[b].end(), false);
                     if (free == occupied[b].end())
                         throw LogicError("block " + block_name(b) + " has no set/reset term left for the register " +
@@ -1983,8 +1983,8 @@ class PlacedFit
     }
 
     // ---- fill ------------------------------------------------------------
-    // What DesignDirect's fitter does after routing with the array inputs
-    // that no term reads and the source elements that nothing reads.
+    // What the fit does after routing with the array inputs that no term
+    // reads and the source elements that nothing reads.
     //
     // A source element is busy when it drives a line, when an array input
     // reads it locally, or when it is the feedback of a macrocell that
@@ -2061,9 +2061,9 @@ class PlacedFit
         }
     }
 
-    // What DesignDirect's fitter writes into a row of a cluster that holds
-    // no term: nothing, or constant 0 because the cluster belongs to a
-    // function or because a macrocell with logic had to take it.
+    // What the fit writes into a row of a cluster that holds no term: nothing,
+    // or constant 0 because the cluster belongs to a function or because a
+    // macrocell with logic had to take it.
     enum class Idle : std::uint8_t
     {
         Blank,
@@ -2076,8 +2076,8 @@ class PlacedFit
         Idle rest  = Idle::Blank;  // terms 1 to 3
     };
 
-    // Where DesignDirect's fitter steers the clusters that carry no term,
-    // and what it writes into the rows of every cluster that hold none.
+    // Where the clusters that carry no term are steered, and what goes
+    // into the rows of every cluster that hold none.
     //
     // Term 0 of a cluster is the XOR input of the cluster's own macrocell
     // if that macrocell uses it, else it goes with terms 1 to 3. A cluster
@@ -2213,15 +2213,14 @@ class PlacedFit
     }
 
     // A latch has no clock: its enable is RI2. On the dies with fewer than
-    // five segments DesignDirect's fitter gives it a clock line all the
-    // same, as if it were a register on the rising edge of the first clock
-    // pin whose clock enable is constant 0. The fitter gives out the clock
-    // lines of a block to the registers on product-term clocks first, then
-    // to the registers on clock pins and to the latches in the order of
-    // their macrocells. A latch therefore sees the lines of the registers
-    // below it. It shares a line that rests on the first clock pin with
-    // its enable at constant 0; else it takes a free line: 2 unless line 3
-    // is the term CK3, then 0, then 1.
+    // five segments it gets a clock line all the same, as if it were a
+    // register on the rising edge of the first clock pin whose clock enable is
+    // constant 0. The fitter gives out the clock lines of a block to the
+    // registers on product-term clocks first, then to the registers on clock
+    // pins and to the latches in the order of their macrocells. A latch
+    // therefore sees the lines of the registers below it. It shares a line
+    // that rests on the first clock pin with its enable at constant 0; else it
+    // takes a free line: 2 unless line 3 is the term CK3, then 0, then 1.
     void rest_latches(unsigned b, const std::array<std::optional<ClockUse>, 4>& clocks)
     {
         if (layout_.segments >= 5)
@@ -2300,12 +2299,11 @@ class PlacedFit
         }
     }
 
-    // A pin-clock selector that no clock line uses names a clock pin all
-    // the same. DesignDirect's fitter gives all of them the first clock pin
-    // that is neither the clock of a block nor read as a signal. If there
-    // is none, they take in turn the clock pins that are read as signals
-    // but are no clock of a block, or all four in turn if there is none of
-    // those either.
+    // A pin-clock selector that no clock line uses names a clock pin all the
+    // same. All of them get the first clock pin that is neither the clock of a
+    // block nor read as a signal. If there is none, they take in turn the
+    // clock pins that are read as signals but are no clock of a block, or all
+    // four in turn if there is none of those either.
     void fill_pin_clocks()
     {
         for (unsigned b = 0; b < layout_.blocks(); ++b)
@@ -2341,11 +2339,10 @@ class PlacedFit
                         spare >= 0 ? std::uint8_t(spare) : ring[next++ % ring.size()];
     }
 
-    // The electrical fuses, as DesignDirect's fitter sets them. A block
-    // with logic runs at High and its macrocells with logic have the fast
-    // slew rate, unless a record says otherwise; a block without logic is
-    // at Low and its macrocells are slow. The turbo fuse is set unless
-    // every block is at Low.
+    // The electrical fuses. A block with logic runs at High and its macrocells
+    // with logic have the fast slew rate, unless a record says otherwise; a
+    // block without logic is at Low and its macrocells are slow. The turbo
+    // fuse is set unless every block is at Low.
     void electrical()
     {
         for (unsigned b = 0; b < layout_.blocks(); ++b) {
@@ -2372,8 +2369,8 @@ class PlacedFit
     // The terms of the rows. A row that is constant 0 holds both literals of
     // two array inputs: the two lowest ones of its block that are read,
     // kept on their own element or parked. Should a block have fewer than
-    // two of those, DesignDirect's fitter takes the next array input of a
-    // count that runs over all such rows of the device.
+    // two of those, the next array input of a count that runs over all
+    // such rows of the device is taken.
     void write_rows()
     {
         unsigned count = 0;

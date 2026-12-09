@@ -43,8 +43,8 @@ struct FuseImage
     // in case: MACHFITR copies the PLA's spelling. A MACH 5 file names the
     // ordering part number, such as M5-256/160-7YC.
     std::string device_label;
-    // MACH 5: the user signature, a UA record. DesignDirect writes `--` for
-    // a design without one.
+    // MACH 5: the user signature, a UA record; `--` for a design without
+    // one.
     std::string user_text;
 };
 

@@ -195,11 +195,11 @@ void write_mach111_records(std::ostream& out, const FuseImage& image)
            "NOTE    and by macrocell within blocks.*\r\n";
 }
 
-// DesignDirect's form of a MACH 5 file, after the first field: the part
-// and the placement as notes, the fuse counts, each block by its rows, its
-// macrocell words and its block word, then the clock selects and the level-3
-// fuses in lines of 64. The E field has two rows for each block, power and
-// slew, and a last row for the fuses of the whole device.
+// The form of a MACH 5 file, after the first field: the part and the placement
+// as notes, the fuse counts, each block by its rows, its macrocell words and
+// its block word, then the clock selects and the level-3 fuses in lines of 64.
+// The E field has two rows for each block, power and slew, and a last row for
+// the fuses of the whole device.
 void write_mach5_records(std::ostream& out, const FuseImage& image, std::uint16_t checksum)
 {
     const auto* part = mach5_find_part(image.device_label);

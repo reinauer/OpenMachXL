@@ -7,8 +7,8 @@ GROUP is clusters, controls, clocks, routes or places.
 
 For NAME.JED the script writes NAME.pla and NAME.plc, beside the JEDEC file
 or into DIRECTORY. The JEDEC file must name its part in a `NOTE DEVICE AMD`
-note and its signals in `NOTE PINS` and `NOTE NODES` notes, as the files of
-DesignDirect's fitter do. The device tables are the ones the native code is
+note and its signals in `NOTE PINS` and `NOTE NODES` notes, as the files
+that `machfitr` writes do. The device tables are the ones the native code is
 built from (src/device_mach5_*.inc).
 
 NAME.pla is the logic as the fuses hold it, in the PLA form that `machfitr`
@@ -23,7 +23,7 @@ NAME.pla +p NAME.plc` writes the JEDEC file again from the two files. The
 README describes the records.
 
 The placement says nothing about resources that no logic uses: `machfitr`
-fills them by the rules of DesignDirect's fitter. The script applies the same
+fills them by fixed rules. The script applies the same
 rules and warns of every fuse that the file holds otherwise; `machfitr` then
 writes that fuse as the rules give it, not as the file has it.
 
@@ -348,7 +348,7 @@ class Translation:
             lines.append(line)
 
     def expect(self, what, addresses, wanted, electrical=False):
-        """Fuses of a resource that no logic uses: what DesignDirect's fitter writes there."""
+        """Fuses of a resource that no logic uses: what the fill rules write there."""
         held = self.electrical_fuses if electrical else self.fuses
         for address, bit in zip(addresses, wanted):
             if held[address] != bit:
