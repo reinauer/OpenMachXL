@@ -104,6 +104,12 @@ class Device:
         self.fuses = self.blocks * BLOCK_FUSES + 8 + 3 * self.segments * self.lines
         self.electrical = 18 * self.blocks + (2 if self.family == 'M5A' else 1)
 
+    def level3_fuses(self, segment, g):
+        """The two select fuses and the direction fuse of a segment-interconnect line in a segment."""
+        base, unit = self.blocks * BLOCK_FUSES + 8, self.lines // 4
+        low = base + 2 * self.lines * segment + 2 * unit * (g // unit) + g % unit
+        return low, low + unit, base + 2 * self.lines * self.segments + self.lines * segment + g
+
 
 class Row:
     """One row of the AND array: the literals of the 32 array inputs."""
@@ -131,8 +137,6 @@ class Image:
             f = fuses[b * BLOCK_FUSES:(b + 1) * BLOCK_FUSES]
             block = type('Block', (), {})()
             block.level1 = [f[2 * i] | f[2 * i + 1] << 1 | f[64 + 2 * i] << 2 for i in range(32)]
-            if not all(f[64 + 2 * i + 1] for i in range(32)):
-                raise Untranslatable(f'block {block_name(b)}: a fuse beside the level-1 selects is programmed')
             block.level2 = [number(f[128 + 2 * e:130 + 2 * e]) for e in range(32)]
             block.rows = [Row(f[64 * r:64 * r + 64]) for r in range(76)]
             block.cells = []
@@ -151,13 +155,11 @@ class Image:
             self.blocks.append(block)
         base = device.blocks * BLOCK_FUSES
         self.clock_selects = [number(fuses[base + 2 * k:base + 2 * k + 2]) for k in range(4)]
-        lines, unit = device.lines, device.lines // 4
         self.level3, self.listens = [], []
         for s in range(device.segments):
-            at = lambda g: base + 8 + 2 * lines * s + 2 * unit * (g // unit) + g % unit
-            self.level3.append([fuses[at(g)] | fuses[at(g) + unit] << 1 for g in range(lines)])
-            start = base + 8 + 2 * lines * device.segments + lines * s
-            self.listens.append(list(fuses[start:start + lines]))
+            at = [device.level3_fuses(s, g) for g in range(device.lines)]
+            self.level3.append([fuses[low] | fuses[high] << 1 for low, high, _ in at])
+            self.listens.append([fuses[listen] for _, _, listen in at])
         self.power, self.fast = [], []
         levels = EXCHANGED if device.family == 'M5' and device.segments < 5 else POWER
         for b in range(device.blocks):
@@ -266,7 +268,7 @@ class Translation:
             derived[b, m] = word
 
         # Routing fuses outside the routes that logic reads.
-        self.fill_routing()
+        self.park()
         # The output enable of a macrocell without an enable term: a pin's macrocell drives the pin, a
         # node drives nothing unless logic reads its pad.
         for (b, m), word in derived.items():
@@ -544,24 +546,69 @@ class Translation:
         self.line_signal[segment, line] = signal
         return signal
 
-    def fill_routing(self):
+    def park(self):
+        """What the fitter does after routing with the array inputs that no term reads and the source
+        elements that nothing reads.
+
+        A source element is busy when it drives a line, when an array input reads it locally, or when
+        it is the feedback of a macrocell that drives its pin. At this point of the fitter's order a
+        node drives nothing, also one that logic reads through its pad. An array input whose own
+        element is idle and has no pin behind it stays on that element: a macrocell feedback, or a pad
+        that the package does not bond out. Every other input is parked on the first of its seven
+        lines that carries no signal and that an idle element without a pin can drive. The first such
+        element of the segment drives the line, and every input of the segment that is not settled
+        yet and can read the line is parked on it too. An input that finds no line stays on its own
+        element. Clock pins and segment-interconnect lines outside the routes stay unconnected."""
         device, image = self.device, self.image
-        for b, block in enumerate(image.blocks):
-            for i, select in enumerate(block.level1):
-                if (b, i) not in self.sources and select != LOCAL:
-                    self.add('FillInput', block_name(b), i, device.level1[b % 4][i][select])
-            for e, select in enumerate(block.level2):
-                if select != NONE and ('element', b, e) not in self.used_feeds:
-                    self.add('FillSource', block_name(b), 'Cell' if e < 16 else 'Pad', e % 16,
-                             device.level2[b % 4][e][select])
-        for k, select in enumerate(image.clock_selects):
-            if select != NONE and ('clock', k) not in self.used_feeds:
-                raise Untranslatable(f'clock pin {k} drives a line that no logic reads')
-        for s in range(device.segments):
+        busy = {driver[1:] for driver in self.used_feeds if driver[0] == 'element'}
+        busy |= {place for place in self.sources if image.blocks[place[0]].level1[place[1]] == LOCAL}
+        busy |= {(b, m) for b, m in self.cell_signal
+                 if (b, m) not in self.nodes or image.blocks[b].cells[m].output_enable in (1, 2)}
+        places = [(b, i) for b in range(device.blocks) for i in range(32)]
+        pin_behind = lambda b, e: e >= 16 and device.pad_pins[16 * b + e - 16] is not None
+        settled = set(self.sources) | {place for place in places if place not in busy and not pin_behind(*place)}
+        taken = set(self.line_signal)
+        level1, level2 = {}, {}         # the selects of the parked inputs and of their drivers
+        for b, i in places:
+            segment = b // 4
+            near = [place for place in places if place[0] // 4 == segment]
+            for line in () if (b, i) in settled else device.level1[b % 4][i]:
+                if (segment, line) in taken:
+                    continue
+                driver = next((place for place in near if place not in busy and not pin_behind(*place)
+                               and line in device.level2[place[0] % 4][place[1]]), None)
+                if not driver:
+                    continue
+                busy.add(driver)
+                taken.add((segment, line))
+                level2[driver] = device.level2[driver[0] % 4][driver[1]].index(line)
+                for place in near:
+                    if place not in settled and line in device.level1[place[0] % 4][place[1]]:
+                        settled.add(place)
+                        level1[place] = device.level1[place[0] % 4][place[1]].index(line)
+                break
+        self.settled = settled
+        for b, i in places:
+            first = b * BLOCK_FUSES + 2 * i
+            where = f'array input {i} of block {block_name(b)}'
+            self.expect(f'spare fuse of {where}', (first + 65,), (1,))
+            if (b, i) not in self.sources:
+                select = level1.get((b, i), LOCAL)
+                self.expect(f'line of {where}, which no term reads', (first, first + 1, first + 64),
+                            (select & 1, select >> 1 & 1, select >> 2))
+            if ('element', b, i) not in self.used_feeds:
+                select = level2.get((b, i), NONE)
+                self.expect(f'line of {"macrocell" if i < 16 else "pad"} {i % 16} of block {block_name(b)}, '
+                            'which nothing reads there', (first + 128, first + 129), (select & 1, select >> 1))
+        base = device.blocks * BLOCK_FUSES
+        for k in range(4):
+            if ('clock', k) not in self.used_feeds:
+                self.expect(f'line of clock pin {k}, which no logic reads', (base + 2 * k, base + 2 * k + 1), (1, 1))
+        for segment in range(device.segments):
             for g in range(device.lines):
-                if (image.level3[s][g] != NONE or not image.listens[s][g]) and (s, g) not in self.used_long:
-                    raise Untranslatable(f'segment-interconnect line {g} is connected in segment {s}, '
-                                         'but no logic reads it there')
+                if (segment, g) not in self.used_long:
+                    self.expect(f'segment-interconnect line {g} in segment {segment}, which no logic reads there',
+                                device.level3_fuses(segment, g), (1, 1, 1))
 
     # ---- what remains of the blocks ---------------------------------------
     def fill_blocks(self, owner, block_words):
@@ -713,7 +760,7 @@ class Translation:
                      'Listen'):
             text += self.records.pop(kind, [])
         text.append('; What the fitter left in resources that no logic uses')
-        for kind in ('FillInput', 'FillSource', 'FillCluster', 'FillRow', 'FillSetReset'):
+        for kind in ('FillCluster', 'FillRow', 'FillSetReset'):
             text += self.records.pop(kind, [])
         assert not self.records, self.records
         return '\n'.join(text + [''])

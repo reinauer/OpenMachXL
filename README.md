@@ -459,14 +459,13 @@ term of a cluster as `CLUSTER.TERM`.
 Resources that no logic uses are filled the way DesignDirect's fitter fills
 them, so that the file equals DesignDirect's. The fit derives the electrical
 fuses of blocks and macrocells without logic, the turbo fuse, the clock pin
-of every pin-clock selector that no clock line uses and the clock line that
-a latch names. The kinds below state the rest of that fill. They do not
-change the logic of the device.
+of every pin-clock selector that no clock line uses, the clock line that a
+latch names, and the lines that array inputs without a signal are parked on
+with the macrocells and pads that drive those lines. The kinds below state
+the rest of that fill. They do not change the logic of the device.
 
 | Record | Fill |
 | --- | --- |
-| `FillInput BLOCK INPUT LINE` | The line that an array input without a signal is parked on. |
-| `FillSource BLOCK Cell` or `Pad NUMBER LINE` | The line that a macrocell or pad drives where nothing reads it. |
 | `FillCluster BLOCK CLUSTER MACROCELL` | The macrocell that a cluster without terms is steered to. |
 | `FillRow BLOCK ROW INPUT...` | A row that is constant 0, by both literals of the array inputs listed. Where the logic needs such a row, the record is required. |
 | `FillSetReset SIGNAL TERM Reset` or `Preset` | The set/reset term, constant 0, that a register without set and reset names. |
