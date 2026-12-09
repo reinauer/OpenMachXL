@@ -626,7 +626,10 @@ differences:
 - `XORL` is the term of the macrocell's XOR input, `XORR` the sum beside it.
 - A macrocell has no T flip-flop. The fitter makes a `T` function the sum
   of a register whose XOR term reads the register's own output, so such a
-  register cannot have an XOR term of its own (`XORL_T`, `XORR_T`).
+  register cannot have an XOR term of its own (`XORL_T`, `XORR_T`). A `-`
+  behind `T` complements the function as it does behind any other: the
+  register toggles while none of its rows is true. `machxl` writes no such
+  function for a MACH 5 part.
 - A macrocell has a set or a reset, not both. `RE` or `PR` without a product
   term and without `-` is no set or reset and takes no `Control` record.
 
