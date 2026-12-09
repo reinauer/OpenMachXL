@@ -1,0 +1,27 @@
+OpenMachXL v0.2 MACHSIMU (12-8-26)
+ Copyright (C) 2026 by the OpenMachXL team
+
+MACHXL SIMULATION SELECTIVE TRACE LISTING
+
+Title     : Simulation of logic that Author   :                  
+Pattern   :                          Company  :                  
+Revision  :                          Date     :                  
+
+M5-256/68-7YC  
+Page : 1 
+
+      ggc  gc  c  gc  c  gg                                       
+ CLK  LLHHLLHHLHHLLHHLHHLLL                                       
+ A    LHHHHHHHHHHHLLLLLLLLL                                       
+ B    LLLLLHHHHHHHHHHHHHHHH                                       
+ RES  HLLLLLLLLLLLLLLLLLLLH                                       
+ EN   LHHHHHHHHHHHHHHHHHHLL                                       
+ Y0   ZLLLLHHHHHHHHHHHHHHZZ                                       
+ Y1   LHHLLLLLLLLLLLLLLLLLL                                       
+ Y2   LLLLLLLLLLLLLLLLLHHHL                                       
+ Q0   LLLHHHHHHHHHHHHHHHHHL                                       
+ Q1   LLLHHHHLLLLLLLHHHHHHL                                       
+ QT   LLLLLLLHHHLLLLLLLLLLL                                       
+ N0   LLLLLLLLLLLLHHHHHHHHH                                       
+ R0   LLLLLLLHHHLLLLLLLHHHL                                       
+

@@ -446,17 +446,20 @@ void simulate_fitted(const Invocation& run, const machxl::CompilerSettings& sett
     const auto& source_path  = run.source_path;
     const auto& reports_path = run.reports_path;
     const bool compatibility = run.compatibility;
+    // A MACH 5 design is simulated as the source declares its signals and
+    // as it was fitted. The JEDEC file of these parts has no test vectors.
+    const bool mach5 = machxl::mach_family(source_design.device) == '5';
     machxl::SimulationOptions simulation_options;
     simulation_options.collect_reports = !reports_path.empty();
     machxl::SimulationPinMap pin_map{image.pin_signals, image.pin_inverted};
     pin_map.nodes          = image.node_signals;
-    auto simulation_design = source_design;
+    auto simulation_design = mach5 && source_design.declared ? *source_design.declared : source_design;
     machxl::SimulationFitModel saved_simulation_model;
-    bool generate_vectors                       = true;
+    bool generate_vectors                       = !mach5;
     simulation_options.placement                = &pin_map;
     simulation_options.fitted_model             = &image.simulation_model;
     simulation_options.require_fitted_registers = true;
-    if (settings.get("SIM_PLACE") != "Last successful placement") {
+    if (!mach5 && settings.get("SIM_PLACE") != "Last successful placement") {
         simulation_options.fitted_model             = nullptr;
         simulation_options.require_fitted_registers = false;
         const bool source_as_placement              = compatibility && settings.get("SIM_PLACE") != "Saved placement" &&
@@ -493,7 +496,7 @@ void simulate_fitted(const Invocation& run, const machxl::CompilerSettings& sett
     for (const auto& mismatch : result.mismatches)
         std::cerr << source_path << ": warning: simulation CHECK mismatch at vector " << mismatch.vector << " for "
                   << mismatch.signal << '\n';
-    if (result.vectors_disabled_by_preload)
+    if (result.vectors_disabled_by_preload && !mach5)
         std::cerr << source_path << ": simulation PRELOAD disabled subsequent JEDEC vectors\n";
 }
 // Fits a design for a MACH 5 part. The fit works on the fitter PLA of the
@@ -533,19 +536,27 @@ std::string fit_jedec(const Invocation& run, const machxl::CompilerSettings& set
     const auto& fitter_reports_path = run.fitter_reports_path;
     auto fitting                    = fitter_options(settings, run, saved_placement);
     if (machxl::mach_family(design.device) == '5') {
-        // The simulation knows the other families only, and the fit
-        // writes a report of its own.
-        if (run.simulate)
-            throw machxl::LogicError("--simulate does not cover MACH 5 devices");
+        // The fit writes a report of its own.
         fitting.report.reset();
         if (!fitter_reports_path.empty()) {
             reject_report_input_overwrites(fitter_reports_path, source_path, {".RPT"},
                                            {source_path, run.settings_path, run.placement_path});
             clear_previous_reports(fitter_reports_path, source_path, {".RPT"});
         }
+        if (!run.reports_path.empty()) {
+            std::vector<std::filesystem::path> inputs{source_path, run.settings_path, run.placement_path};
+            if (use_auxiliary) {
+                inputs.push_back(find_sibling_file(source_path, ".SIM"));
+                inputs.push_back(find_sibling_file(source_path, ".TBL"));
+            }
+            reject_report_input_overwrites(run.reports_path, source_path, {".HST", ".TRF"}, inputs);
+            clear_previous_reports(run.reports_path, source_path, {".HST", ".TRF"});
+        }
         try {
             auto image = fit_mach5_source(design, options.optimizer, fitting, run);
             print_fitter_warnings(source_path, fitting);
+            if (run.simulate)
+                simulate_fitted(run, settings, source_design, modern, image, history_report, trace_report);
             return machxl::serialize_jedec(image);
         } catch (...) {
             print_fitter_warnings(source_path, fitting);

@@ -3,6 +3,7 @@
 #include "logic.hpp"
 #include "optimizer.hpp"
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -65,6 +66,10 @@ struct Design
     std::map<std::string, bool> output_pair_phases;
     std::vector<std::string> diagnostics;
     bool dos_compatibility = false;
+    // A design for a MACH 5 part is rewritten to pin levels once it is
+    // parsed. This is the design before that, with the signals as the
+    // source declares them: what the simulation works with.
+    std::shared_ptr<const Design> declared;
 };
 
 struct FrontendOptions

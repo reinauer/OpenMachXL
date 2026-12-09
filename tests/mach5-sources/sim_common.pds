@@ -1,0 +1,72 @@
+TITLE    Simulation of logic that every family has
+CHIP sim_common M5-256/68-7YC
+
+PIN ? CLK
+PIN ? A
+PIN ? /B
+PIN ? /RES
+PIN ? EN
+PIN ? Y0
+PIN ? /Y1
+PIN ? Q0 REGISTERED
+PIN ? /Q1 REGISTERED
+PIN ? QT REGISTERED
+PIN ? Y2
+NODE ? N0
+NODE ? R0 REGISTERED
+
+EQUATIONS
+Y0 = A * B + N0
+Y0.TRST = EN
+Y1 = A * /Q0
+N0 = /A * B
+Q0 = A * /B + Q0 * B
+Q0.CLKF = CLK
+Q0.RSTF = RES
+Q1 = Q0 :+: A
+Q1.CLKF = CLK
+Q1.RSTF = RES
+QT.T = A * B
+QT.CLKF = CLK
+QT.RSTF = RES
+R0 = Q1 * /QT
+R0.CLKF = CLK
+R0.RSTF = RES
+Y2 = R0 * /A
+
+SIMULATION
+TRACE_ON CLK A B RES EN Y0 Y1 Y2 Q0 Q1 QT N0 R0
+; Reset: every register is false. EN is false: Y0 does not drive its pin.
+SETF /CLK /A /B RES /EN
+CHECK /Q0 /Q1 /QT /R0 /N0 ^Y0 /Y1
+; A = 1, B = 0, EN = 1: Y0 = A*B + N0 = 0, Y1 = A * /Q0 = 1.
+SETF /RES A EN
+CHECK /Y0 Y1
+; Q0 = A*/B + Q0*B = 1, Q1 = Q0 xor A = 0 xor 1 = 1, QT holds (A*B = 0),
+; R0 = Q1 * /QT = 0 with the Q1 before the edge. Then Y1 = A * /Q0 = 0.
+CLOCKF CLK
+CHECK Q0 Q1 /QT /R0 /Y1
+; B = 1: Y0 = A*B = 1.
+SETF B
+CHECK Y0
+; Q0 = Q0*B = 1, Q1 = 1 xor 1 = 0, QT toggles to 1, R0 = Q1 * /QT = 1.
+; Y2 = R0 * /A = 0.
+CLOCKF CLK
+CHECK Q0 /Q1 QT R0 /Y2
+; Q0 = 1, Q1 = 0, QT toggles to 0, R0 = Q1 * /QT = 0.
+CLOCKF CLK
+CHECK Q0 /Q1 /QT /R0
+; A = 0: N0 = /A * B = 1, Y0 = N0 = 1, Y1 = 0.
+SETF /A
+CHECK N0 Y0 /Y1
+; Q0 = Q0*B = 1, Q1 = 1 xor 0 = 1, QT holds 0, R0 = 0 (Q1 was 0).
+CLOCKF CLK
+CHECK Q0 Q1 /QT /R0
+; R0 = Q1 * /QT = 1, Y2 = R0 * /A = 1.
+CLOCKF CLK
+CHECK R0 Y2
+SETF /EN
+CHECK ^Y0
+SETF RES
+CHECK /Q0 /Q1 /QT /R0
+TRACE_OFF

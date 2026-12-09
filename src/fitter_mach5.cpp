@@ -5,6 +5,7 @@
 #include "fitter_mach5_place.hpp"
 #include "fitter_mach5_report.hpp"
 #include "fitter_mach5_route.hpp"
+#include "fitter_mach5_simulation.hpp"
 #include "logic.hpp"
 
 #include <algorithm>
@@ -590,6 +591,28 @@ class PlacedFit
             if (signal.node)
                 image.node_signals[std::size_t(signal.cell)] = signal.name;
         }
+    }
+
+    // The simulation model of the fit: the logic of every macrocell, and
+    // which of its two source elements the logic that reads it takes.
+    void simulation(FuseImage& image) const
+    {
+        constexpr unsigned elements = Mach5DeviceLayout::elements_per_block;
+        const auto function         = [&](const Function& f) {
+            return Mach5SimulationSignal::Function{f.present(), f.inverted, terms(f)};
+        };
+        const auto taken = [&](std::size_t element) { return element_used_[element] || element_read_[element]; };
+        std::vector<Mach5SimulationSignal> list;
+        for (const auto& signal : signals_) {
+            if (!signal.data.present() || signal.cell < 0)
+                continue;
+            const auto cell = std::size_t(signal.cell) / cells * elements + std::size_t(signal.cell) % cells;
+            list.push_back({signal.name, signal.storage != Storage::Combinatorial, function(signal.data),
+                            function(signal.exclusive), function(signal.clock), function(signal.enable),
+                            function(signal.reset), function(signal.preset), function(signal.output_enable),
+                            taken(cell), taken(cell + cells)});
+        }
+        build_mach5_simulation_model(image, design_, pla_.inputs, list);
     }
 
    private:
@@ -2413,6 +2436,7 @@ FuseImage fit_design(const Design& design, const FitterOptions& fitting)
     auto image         = encode_mach5(layout, selection.part->family, physical, design.chip);
     image.device_label = selection.number;
     fit.notes(image);
+    fit.simulation(image);
     if (fitting.mach5_report) {
         auto data                  = fit.report();
         data.name                  = fitting.mach5_report->name;

@@ -1,0 +1,54 @@
+TITLE    Simulation of a counter that every family has
+CHIP sim_count M5LV-256/68-10YC
+
+PIN ? CLK
+PIN ? /CLR
+PIN ? UP
+PIN ? /OE
+PIN ? /C0 REGISTERED
+PIN ? C1 REGISTERED
+PIN ? /ZERO
+PIN ? CARRY
+
+EQUATIONS
+C0.T = UP
+C0.CLKF = CLK
+C0.RSTF = CLR
+C1.T = UP * C0
+C1.CLKF = CLK
+C1.RSTF = CLR
+ZERO = /C0 * /C1
+CARRY = C0 * C1 * UP
+CARRY.TRST = OE
+
+SIMULATION
+TRACE_ON CLK CLR UP OE C0 C1 ZERO CARRY
+; Cleared: the counter is 0, ZERO is true, CARRY drives 0.
+SETF /CLK CLR /UP OE
+CHECK /C0 /C1 ZERO /CARRY
+; Count to 1: C0 toggles, C1 holds (UP * C0 was 0).
+SETF /CLR UP
+CLOCKF CLK
+CHECK C0 /C1 /ZERO
+; 2: both toggle. CARRY = C0 * C1 * UP = 0.
+CLOCKF CLK
+CHECK /C0 C1 /CARRY
+; 3: C0 toggles, C1 holds. CARRY = 1.
+CLOCKF CLK
+CHECK C0 C1 CARRY
+SETF /OE
+CHECK ^CARRY
+; UP = 0: the counter holds 3, CARRY = 0.
+SETF OE /UP
+CLOCKF CLK
+CHECK C0 C1 /CARRY
+; 0 again: both toggle.
+SETF UP
+CLOCKF CLK
+CHECK /C0 /C1 ZERO
+; 1, then cleared.
+CLOCKF CLK
+CHECK C0 /ZERO
+SETF CLR
+CHECK /C0 ZERO
+TRACE_OFF

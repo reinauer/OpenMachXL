@@ -1,0 +1,128 @@
+TITLE    Simulation of the functions of a MACH 5 macrocell
+CHIP sim_cells M5-128/68-10YC
+
+PIN 13  CLK
+PIN 93  A
+PIN 94  B
+PIN 95  /C
+PIN 96  EN
+PIN 97  Y0
+PIN 98  /Y1
+PIN 99  Q0 REGISTERED
+PIN 100 Q1 REGISTERED
+PIN 4   L0 LATCHED
+PIN 7   L1 LATCHED
+PIN 38  /Q2 REGISTERED
+PIN 37  Q3 REGISTERED
+PIN 8   Y2
+PIN 9   /QT REGISTERED
+PIN 10  Y3
+NODE 18 N0
+NODE 19 R0 REGISTERED
+NODE 20 R1 REGISTERED
+
+EQUATIONS
+; Combinatorial: an output with an enable, an output that is active low and
+; a buried sum.
+Y0 = A * B + C
+Y0.TRST = EN
+Y1 = A * /C
+N0 = B * C
+; Registers on the two edges of the clock pin: one with a reset, one with a
+; set, one with a reset on a complemented term.
+Q0 = A
+Q0.CLKF = CLK
+Q0.RSTF = EN * B
+Q1 = Q0 + N0
+Q1.CLKF = /CLK
+Q1.SETF = /A * /B
+Q2 = A :+: B
+Q2.CLKF = CLK
+/Q2.RSTF = EN * B
+; Buried registers on a product-term clock and on a complemented one: R0
+; takes its data when B * EN rises, R1 when it falls.
+R0 = A
+R0.CLKF = B * EN
+R1 = /A
+/R1.CLKF = B * EN
+; Latches: L0 is open while EN is true, L1 while EN * B is false.
+L0 = A
+L0.CLKF = EN
+L1 = A
+/L1.CLKF = EN * B
+; A T register that is active low.
+QT.T = A
+QT.CLKF = CLK
+; A registered output with an enable. Y2 reads its pin.
+Q3 = A
+Q3.CLKF = CLK
+Q3.TRST = EN
+Y2 = Q3 * B
+Y3 = N0 * R0 + R1
+
+SIMULATION
+TRACE_ON CLK A B C EN Q0 Q1 Q2 Q3 QT R0 R1 L0 L1 Y2
+; Power-up, every pin low: A, B, EN and CLK are false, C is true. Registers
+; and latches hold a low pin level, so QT, which is active low, is true.
+; /A * /B sets Q1; EN * B is false, which resets Q2 and opens L1 (L1 = A).
+; EN is false: Y0 and Q3 do not drive their pins.
+CHECK /Q0 Q1 /Q2 QT /R0 /R1 /L0 /L1 ^Q3 ^Y0 /Y1 /N0 /Y3
+; A = 1, B = 0, C = 0, EN = 1. Y0 = A*B + C = 0 and drives; Y1 = A*/C = 1.
+; The set of Q1 ends, Q1 holds 1. Both latches are open: L0 = L1 = A = 1.
+SETF A /C EN
+CHECK /Y0 Y1 /Q0 Q1 /Q2 L0 L1 /Q3 QT /Y2
+; Rising edge: Q0 = A = 1, Q3 = A = 1, QT toggles to 0, Q2 stays reset.
+; Falling edge: Q1 = Q0 + N0 = 1. Y2 = Q3 * B = 0.
+CLOCKF CLK
+CHECK Q0 Q1 /Q2 /QT Q3 /Y2
+; B = 1: EN * B rises. It resets Q0, releases Q2, clocks R0 = A = 1 and
+; closes L1. Y0 = A*B = 1, Y2 = Q3 * B = 1, Y3 = N0*R0 + R1 = 0.
+SETF B
+CHECK /Q0 /Q2 R0 /R1 L0 L1 Y0 Y2 /Y3 Q1
+; A = 0, C = 1: L0 follows A, L1 holds 1. Y0 = C = 1, Y1 = 0, N0 = B*C = 1,
+; Y3 = N0 * R0 = 1.
+SETF /A C
+CHECK /L0 L1 Y0 /Y1 N0 Y3
+; Rising edge: Q0 stays reset, Q2 = A xor B = 1, QT holds 0 (A = 0),
+; Q3 = 0. Falling edge: Q1 = Q0 + N0 = 1.
+CLOCKF CLK
+CHECK /Q0 Q2 /QT /Q3 /Y2 Q1
+; EN = 0: Y0 and Q3 leave their pins. EN * B falls: R1 = /A = 1, R0 holds 1,
+; Q2 is reset, L1 opens (L1 = A = 0), L0 holds 0. Y3 = N0*R0 + R1 = 1.
+; Y2 = Q3 * B reads a pin that nothing drives while B = 1: unknown.
+SETF /EN
+CHECK ^Y0 ^Q3 /Q2 R0 R1 /L0 /L1 Y3 %Y2
+; The pin of Q3 driven from outside: Y2 = Q3 * B reads the pin, 1, while
+; the register still holds 0.
+SETF Q3
+CHECK Q3 Y2
+CHECKQ /Q3
+; EN = 1: Q3 drives its pin again with 0, so Y2 = 0. EN * B rises:
+; R0 = A = 0, R1 holds 1.
+SETF EN
+CHECK /Q3 /Y2 /R0 R1
+; C = 0: N0 = 0, Y0 = A*B + C = 0. Q0 is reset, so the next falling edge
+; clears Q1; the rising edge before it leaves Q1 alone and loads
+; Q2 = A xor B = 1.
+SETF /C
+CHECK /Y0 /N0 Q1
+SETF CLK
+CHECK Q1 Q2
+SETF /CLK
+CHECK /Q1
+; B = 0: /A * /B sets Q1. EN * B falls: Q2 is reset, R1 = /A = 1.
+SETF /B
+CHECK Q1 /Q2 R1
+; A = 1, then B = 1: R0 = A = 1 at the rise of EN * B. B = 0: R1 = /A = 0 at
+; its fall. Y3 = N0*R0 + R1 = 0.
+SETF A
+SETF B
+CHECK R0 R1
+SETF /B
+CHECK R0 /R1 /Y3
+; A = 1: QT toggles at every rising edge; Q0 = A = 1 as EN * B is false.
+CLOCKF CLK
+CHECK QT Q0
+CLOCKF CLK
+CHECK /QT Q0
+TRACE_OFF

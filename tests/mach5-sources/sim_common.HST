@@ -1,0 +1,26 @@
+OpenMachXL v0.2 MACHSIMU (12-8-26)
+ Copyright (C) 2026 by the OpenMachXL team
+
+MACHXL SIMULATION HISTORY LISTING
+
+Title     : Simulation of logic that Author   :                  
+Pattern   :                          Company  :                  
+Revision  :                          Date     :                  
+
+M5-256/68-7YC  
+Page : 1 
+       ggc  gc  c  gc  c  gg                                       
+/RES   LHHHHHHHHHHHHHHHHHHHL                                       
+ EN    LHHHHHHHHHHHHHHHHHHLL                                       
+ CLK   LLHHLLHHLHHLLHHLHHLLL                                       
+ Q0    LLLHHHHHHHHHHHHHHHHHL                                       
+/Q1    HHHLLLLHHHHHHHLLLLLLH                                       
+ A     LHHHHHHHHHHHLLLLLLLLL                                       
+/Y1    HLLHHHHHHHHHHHHHHHHHH                                       
+ QT    LLLLLLLHHHLLLLLLLLLLL                                       
+/B     HHHHHLLLLLLLLLLLLLLLL                                       
+ Y2    LLLLLLLLLLLLLLLLLHHHL                                       
+ Y0    ZLLLLHHHHHHHHHHHHHHZZ                                       
+ N0    LLLLLLLLLLLLHHHHHHHHH                                       
+ R0    LLLLLLLHHHLLLLLLLHHHL                                       
+
