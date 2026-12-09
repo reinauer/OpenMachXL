@@ -654,13 +654,13 @@ file without the group `clusters`, `controls`, `clocks` or `routes`, and
 left out fits to the same logic as the complete one, and to the same fuses
 only where the fitter makes the same choice.
 
-Resources that no logic uses are filled the way DesignDirect's fitter fills
-them, so that the file equals DesignDirect's: array inputs without a signal
-are parked on free lines, clusters without terms are steered to macrocells
-without logic or made constant 0, a register without set and reset gets a
-reset term that is constant 0, unused pin-clock selectors name a clock pin,
-and the turbo fuse is set unless every block runs at `Low`. The placement
-states none of this, and none of it changes the logic of the device.
+Resources that no logic uses are filled by fixed rules: array inputs without
+a signal are parked on free lines, clusters without terms are steered to
+macrocells without logic or made constant 0, a register without set and
+reset gets a reset term that is constant 0, unused pin-clock selectors name
+a clock pin, and the turbo fuse is set unless every block runs at `Low`. The
+placement states none of this, and none of it changes the logic of the
+device.
 
 The PLA of a MACH 5 design uses the output functions above with these
 differences:
@@ -685,7 +685,7 @@ differences:
 `+pu` sets the pull-up fuse of an M5A part. `SIGNATURE` and `GROUP` records
 have no effect and give a warning.
 
-`tools/mach5_placement.py FILE.JED` reads a JEDEC file of DesignDirect and
+`tools/mach5_placement.py FILE.JED` reads the JEDEC file of a MACH 5 part and
 writes `FILE.pla` and `FILE.plc`: the logic as the fuses hold it, and the
 placement in these records. `machfitr FILE.pla +p FILE.plc` writes the
 JEDEC file again. The script warns of every fuse of an unused resource that
