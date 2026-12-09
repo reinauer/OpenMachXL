@@ -27,6 +27,18 @@ time every signal must have the same history.
 for a part of another family, each must give the same history for every
 signal of the design.
 
+`sim_enable.pds` gives registers clock enables: on both edges of a clock
+pin, three enables in one block, an enable that is active low at its pin, a
+complemented one and a product. A register with an enable takes its data at
+a clock edge only if the enable was true. The script writes the same design
+with every enable as a feedback term, `Q = EN * D + /EN * Q`, and requires
+the same history from it on the MACH 5 part and on a MACH 4 part. QC, which
+is active low, is compared there from its first load on: a MACH 5 register
+holds a low pin level at power-up, which is the true value of QC. The
+fitter report of the source must agree with the report that `machfitr`
+writes for the PLA of the source at the saved places. For a part of another
+family the `.CE` equation is refused.
+
 With its clock declared active low, `sim_count.pds` must pass its CHECK
 statements as before and agree with the MACH 4 part: CLOCKF pulses the pin
 low.
@@ -47,9 +59,23 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
 from report_banner import without_banner
 
+sys.path.insert(0, str(ROOT / 'tools'))
+from mach5_report_sections import design_sections, sections
+
 machxl = Path(sys.argv[1]).resolve()
+machfitr = Path(sys.argv[2]).resolve()
 SOURCES = ROOT / 'tests/mach5-sources'
-PLACED = ['sim_cells']
+PLACED = ['sim_cells', 'sim_enable']
+# The equations of a source with clock enables, and the same with feedback terms.
+FEEDBACK = {'sim_enable': [('QA = D\n', 'QA = EN0 * D + /EN0 * QA\n'), ('QA.CE = EN0\n', ''),
+                           ('QB = D\n', 'QB = EN0 * D + /EN0 * QB\n'), ('QB.CE = EN0\n', ''),
+                           ('QC = D * X\n', 'QC = EN1 * D * X + /EN1 * QC\n'), ('QC.CE = EN1\n', ''),
+                           ('QD = /QD\n', 'QD = /EN1 * /QD + EN1 * QD\n'), ('/QD.CE = EN1\n', ''),
+                           ('RT.T = D\n', 'RT.T = D * EN0 * X\n'), ('RT.CE = EN0 * X\n', '')]}
+# Registers that are active low and not loaded before this column of the history: until then
+# their value on a part of another family is the other one. The CHECK statements before that
+# do not name them there.
+POWER_UP = {'sim_enable': {'QC': 9}}
 OPEN = ['sim_common', 'sim_count']
 OTHER_PARTS = ['MACH435', 'MACH210']
 ROW = re.compile(r'^[ /]([A-Za-z_]\w*) +([HLZX?]+) *$')
@@ -74,7 +100,7 @@ def history(report):
 
 
 failures = []
-simulated = fixed_open = compared = vectors = 0
+simulated = fixed_open = compared = vectors = feedback = 0
 with tempfile.TemporaryDirectory() as work:
     work = Path(work)
     for name in PLACED + OPEN:
@@ -114,6 +140,64 @@ with tempfile.TemporaryDirectory() as work:
             failures.append(f'{name}: other places give another history: {again.stderr.decode().strip()}')
         else:
             fixed_open += 1
+
+        # Clock enables: the same design with feedback terms, on this part and on a MACH 4 part;
+        # the fitter report; and the refusal for another family.
+        if name in FEEDBACK:
+            twin = source
+            for old, new in FEEDBACK[name]:
+                assert twin.count(old) == 1, old
+                twin = twin.replace(old, new)
+            assert '.CE' not in twin
+            for part in (None, 'MACH435'):
+                other = work / f'{name}-feedback-{part}'
+                other.mkdir()
+                text = re.sub(r'^(PIN|NODE) +\S+', r'\1 ?', twin, flags=re.M)
+                if part:
+                    text = re.sub(r'^(CHIP +\S+) +\S+', rf'\1 {part}', text, flags=re.M)
+                    head, loaded = text.split('\nSETF CLK\n')
+                    for signal in POWER_UP[name]:
+                        head = re.sub(rf'^(CHECK.*?) /?{signal}\b', r'\1', head, flags=re.M)
+                    text = head + '\nSETF CLK\n' + loaded
+                (other / f'{name}.pds').write_text(text)
+                written, twin_hst, _ = run(other, name)
+                theirs = history(twin_hst)
+                late = POWER_UP[name] if part else {}
+                clashes = set(re.findall(r'CHECK mismatch at vector \d+ for (\w+)', written.stderr.decode()))
+                if written.returncode or clashes - set(late) or set(theirs) != set(rows) or any(
+                        theirs[signal][late.get(signal, 0):] != rows[signal][late.get(signal, 0):]
+                        for signal in rows):
+                    failures.append(f'{name} with feedback terms, {part or "MACH 5"}: '
+                                    f'{written.stderr.decode().strip() or "another history"}')
+                else:
+                    feedback += 1
+            other = work / f'{name}-report'
+            other.mkdir()
+            (other / f'{name}.pds').write_text(source)
+            written = subprocess.run([machxl, '--emit-jedec', f'{name}.pds', '--fitter-reports', 'reports',
+                                      '--save-placement', f'{name}.plc'], cwd=other, capture_output=True)
+            logic = subprocess.run([machxl, '--emit-pla', f'{name}.pds'], cwd=other, capture_output=True)
+            (other / 'pla').mkdir()
+            (other / 'pla' / f'{name}.pla').write_bytes(logic.stdout)
+            again = subprocess.run([machfitr, f'{name}.pla', '+p', f'../{name}.plc', '--fitter-reports', 'reports'],
+                                   cwd=other / 'pla', capture_output=True)
+            reports = [other / 'reports' / f'{name}.RPT', other / 'pla' / 'reports' / f'{name}.RPT']
+            if written.returncode or again.returncode or not all(report.exists() for report in reports):
+                failures.append(f'{name}: no fitter report: {(written.stderr + again.stderr).decode().strip()}')
+            else:
+                got, same = [sections(design_sections(report.read_text())) for report in reports]
+                differing = [title for title in got if title != 'Signals_Fanout_List' and
+                             (sorted if title.endswith('_Signal_List') else list)(got[title]) !=
+                             (sorted if title.endswith('_Signal_List') else list)(same.get(title, []))]
+                if list(got) != list(same) or 'Pinout_Listing' not in got or differing:
+                    failures.append(f'{name}: the fitter reports of the source and of its PLA differ: {differing}')
+            other = work / f'{name}-family'
+            other.mkdir()
+            (other / f'{name}.pds').write_text(re.sub(r'^(PIN|NODE) +\S+', r'\1 ?', re.sub(
+                r'^(CHIP +\S+) +\S+', r'\1 MACH435', source, flags=re.M), flags=re.M))
+            refused = subprocess.run([machxl, '--emit-jedec', f'{name}.pds'], cwd=other, capture_output=True)
+            if not refused.returncode or refused.stdout or b'Unsupported sequential function: CE' not in refused.stderr:
+                failures.append(f'{name} for MACH435: {refused.stderr.decode().strip() or "taken"}')
 
         # Another family, the same history.
         if name not in OPEN:
@@ -192,7 +276,8 @@ with tempfile.TemporaryDirectory() as work:
 
 print(f'sources simulated with every CHECK true {simulated}/{len(PLACED + OPEN)}, other places with the same '
       f'history {fixed_open}/{len(PLACED + OPEN)}, other families with the same history '
-      f'{compared}/{len(OPEN) * len(OTHER_PARTS)} ({vectors} history columns), sources without a simulation taken '
+      f'{compared}/{len(OPEN) * len(OTHER_PARTS)} ({vectors} history columns), clock enables as feedback terms '
+      f'with the same history {feedback}/{2 * len(FEEDBACK)}, sources without a simulation taken '
       f'{modelled}/{len(others)}')
 for failure in failures:
     print(failure)

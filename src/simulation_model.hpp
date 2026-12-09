@@ -27,6 +27,9 @@ struct SimulationRegisterModel
     ExprPtr clock;
     ExprPtr reset;
     ExprPtr preset;
+    // The clock enable of a register: at a clock edge it takes its data
+    // only if this was true before the edge. Null: at every edge.
+    ExprPtr enable;
 };
 struct SimulationFitModel
 {

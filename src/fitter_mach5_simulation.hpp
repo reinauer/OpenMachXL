@@ -25,7 +25,8 @@ struct Mach5SimulationSignal
     bool storage = false;  // a register or a latch
     // `data` XOR `exclusive` is what the macrocell stores or drives; `clock`
     // is the clock of a register (it takes the data at the rising edge of
-    // the function) or the enable of a latch (open while it is true).
+    // the function, and with a clock enable only if `enable` was true) or
+    // the enable of a latch (open while it is true).
     Function data, exclusive, clock, enable, reset, preset, output_enable;
     // The logic that reads the signal reads its macrocell, its pad, or both.
     bool cell_read = false, pad_read = false;

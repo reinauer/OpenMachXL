@@ -313,6 +313,13 @@ JK and SR equations become D registers, and a T register is one whose XOR
 term reads its own output. With gate splitting on, a sum is split above 16
 product terms, the four clusters that a macrocell can take.
 
+`.CE` is the clock enable of a register on a clock pin: with `Q.CE = EN` the
+register takes its data at a clock edge only while `EN` is true, and holds
+it otherwise. The enable is one product term. It has no polarity of its
+own: `/Q.CE = EN` is the enable `/EN`, and an enable that is always true is
+none. A register on a product-term clock has no clock enable, and neither
+has a latch. The equation exists for MACH 5 parts only.
+
 The device has no polarity at the pin: a register holds the level of its
 pin. For a signal that is declared active low, such as `/RES` above, the
 compiler rewrites the equations for the signal of the pin. Set and reset
@@ -525,15 +532,16 @@ macrocell with its sum, XOR term and polarity, the clock of its register
 with its edge or the enable of its latch, its set or reset and its output
 enable. `SETF`, `CHECK` and the reports use the signals as the source
 declares them, also those that are active low. A register and a latch hold a
-low pin level at power-up. Logic that reads an output with an output enable
-reads its pin, also when the output is registered: while the output is
-disabled, it sees what `SETF` drives onto the pin, and an unknown value when
-nothing drives it. `CLOCKF` pulses a clock that is declared active low to
-its true level and back. The history lists the signals by pin and then the
-buried ones, without the supply pins. The result does not depend on where
-the signals are placed, and `SIM_PLACE` has no effect. The JEDEC file of a
-MACH 5 part carries no test vectors, so `--simulate` leaves the file as it
-is.
+low pin level at power-up. A register with a clock enable takes its data at
+a clock edge only if the enable was true before the edge. Logic that reads
+an output with an output enable reads its pin, also when the output is
+registered: while the output is disabled, it sees what `SETF` drives onto
+the pin, and an unknown value when nothing drives it. `CLOCKF` pulses a
+clock that is declared active low to its true level and back. The history
+lists the signals by pin and then the buried ones, without the supply pins.
+The result does not depend on where the signals are placed, and `SIM_PLACE`
+has no effect. The JEDEC file of a MACH 5 part carries no test vectors, so
+`--simulate` leaves the file as it is.
 
 ### MACH 5 placements
 

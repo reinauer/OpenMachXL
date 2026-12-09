@@ -736,7 +736,7 @@ class PlacedFit
             const bool set_reset = signal.reset.present() || signal.preset.present();
             if (signal.storage == Storage::Combinatorial &&
                 (signal.clock.present() || signal.enable.present() || set_reset))
-                throw LogicError(signal.name + ": clock, set or reset without a register");
+                throw LogicError(signal.name + ": clock, clock enable, set or reset without a register");
             if (signal.storage == Storage::Latch && (signal.enable.present() || set_reset))
                 throw LogicError(signal.name + ": a MACH 5 latch has no clock enable, set or reset");
             if ((signal.storage == Storage::Register || signal.storage == Storage::Latch) && !signal.clock.present())

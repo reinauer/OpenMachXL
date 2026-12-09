@@ -365,10 +365,13 @@ class Simulator
     }
     void propagate(bool freeze_registers = false)
     {
-        std::map<std::string, Value> previous_data;
+        std::map<std::string, Value> previous_data, previous_enable;
         for (const auto& entry : primary)
-            if (entry.second->function != "COM")
+            if (entry.second->function != "COM") {
                 previous_data[entry.first] = equation(*entry.second);
+                if (const auto model = fitted_register(entry.first); model && model->enable)
+                    previous_enable[entry.first] = evaluate(model->enable);
+            }
         for (std::size_t step = 0; step < options.max_propagation_steps; ++step) {
             auto next = values;
             for (const auto& input : inputs)
@@ -408,11 +411,20 @@ class Simulator
                         value = Value::Unknown;
                     else if (e.function != "G" && clock == Value::High && clocks[name] == Value::Low) {
                         auto data = previous_data[name];
-                        value     = e.function == "T" && !(model && model->next_state)
+                        data      = e.function == "T" && !(model && model->next_state)
                                         ? evaluate_binary_value(ExprKind::Xor, value, data)
                                         : data;
+                        // A clock enable that is not known leaves the
+                        // register unknown, unless the data is what it holds.
+                        const auto enabled = previous_enable.find(name);
+                        if (enabled == previous_enable.end() || enabled->second == Value::High)
+                            value = data;
+                        else if (enabled->second != Value::Low && data != value)
+                            value = Value::Unknown;
                     }
                     previous_data[name] = equation(e);
+                    if (model && model->enable)
+                        previous_enable[name] = evaluate(model->enable);
                     registers[name]     = value;
                     next[name]          = value;
                     clocks[name]        = clock;

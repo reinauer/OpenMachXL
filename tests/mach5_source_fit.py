@@ -92,15 +92,32 @@ MISTAKES = [
     ('features', 'NODE 18 N0', 'NODE 18 N0 PAIR Y0', 'PAIR is not supported on this device: N0'),
     ('features', 'PIN 97  Y0', 'PIN 97  Y0 PAIR N0', 'PAIR is not supported on this device: Y0'),
     ('features', 'L0.CLKF = EN', 'L0.CLKF = EN\nL0.RSTF = A', 'L0: a MACH 5 latch has no clock enable, set or reset'),
+    # A clock enable belongs to a register on a clock pin, and it is one product term.
+    ('features', 'L0.CLKF = EN', 'L0.CLKF = EN\nL0.CE = A', 'L0: a MACH 5 latch has no clock enable, set or reset'),
+    ('features', 'N0 = B * C', 'N0 = B * C\nN0.CE = A', 'N0: clock, clock enable, set or reset without a register'),
+    ('features', 'R0.CLKF = A * B', 'R0.CLKF = A * B\nR0.CE = C',
+     'R0: a register on a product-term clock has no clock enable; its clock is not one signal without a '
+     'complement mark'),
+    ('features', 'Q0.CLKF = CLK', 'Q0.CLKF = A\nQ0.CE = B',
+     'Q0: a register on a product-term clock has no clock enable; its clock A is on pin 93, which is not a clock '
+     'pin'),
+    ('features', 'Q0.CLKF = CLK', 'Q0.CLKF = N0\nQ0.CE = B',
+     'Q0: a register on a product-term clock has no clock enable; its clock N0 is not an input'),
+    ('features', 'Q0.CLKF = CLK', 'Q0.CLKF = CLK\n/Q0.CE = A * B', 'Q0.CE has more than one product term'),
     # Places that the fit refuses: two signals on a macrocell, logic on a clock pin.
     ('features', 'NODE 19 R0', 'NODE 18 R0', 'N0 and R0 are placed on one macrocell'),
     ('features', 'NODE 18 N0', 'NODE 10 N0', 'Y0 and N0 are placed on one macrocell'),
     ('features', 'PIN 97  Y0', 'PIN 63  Y0', 'Y0 has logic and cannot be on a clock pin'),
 ]
 # Changes that a source takes: the last node of the die, a ball in small letters, an input on a clock pin,
-# the supply, ground and unconnected pins declared for what they are, and a set that is never true.
+# the supply, ground and unconnected pins declared for what they are, a set that is never true, and
+# clock enables: one signal, the complement of one, always true and never true.
 ACCEPTED = [
     ('features', 'Q0.RSTF = C', 'Q0.RSTF = C\nQ0.SETF = GND'),
+    ('features', 'Q0.CLKF = CLK', 'Q0.CLKF = CLK\nQ0.CE = EN'),
+    ('features', 'Q0.CLKF = CLK', 'Q0.CLKF = CLK\n/Q0.CE = EN'),
+    ('features', 'Q0.CLKF = CLK', 'Q0.CLKF = CLK\nQ0.CE = VCC'),
+    ('features', 'Q0.CLKF = CLK', 'Q0.CLKF = CLK\nQ0.CE = GND'),
     ('balls', 'NODE 451 N0', 'NODE 513 N0'),
     ('balls', 'PIN E23  A', 'PIN e23  A'),
     ('features', 'PIN 93  A', 'PIN 63  A'),

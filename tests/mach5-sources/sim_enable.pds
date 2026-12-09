@@ -1,0 +1,78 @@
+TITLE    Simulation of clock enables
+CHIP sim_enable M5-128/68-10YC
+
+PIN 13  CLK
+PIN 93  D
+PIN 94  EN0
+PIN 95  /EN1
+PIN 96  X
+PIN 97  QA REGISTERED
+PIN 98  QB REGISTERED
+PIN 99  /QC REGISTERED
+PIN 100 QD REGISTERED
+PIN 4   Y
+NODE 18 RT REGISTERED
+
+EQUATIONS
+; Four registers of one block: the two edges of the clock pin, each with
+; two enables.
+QA = D
+QA.CLKF = CLK
+QA.CE = EN0
+QB = D
+QB.CLKF = /CLK
+QB.CE = EN0
+; An enable that is active low at its pin, for a register that is active
+; low.
+QC = D * X
+QC.CLKF = CLK
+QC.CE = EN1
+; A complemented enable: QD takes its data while EN1 is false.
+QD = /QD
+QD.CLKF = /CLK
+/QD.CE = EN1
+; A buried T register whose enable is a product, and an output that reads
+; it.
+RT.T = D
+RT.CLKF = CLK
+RT.CE = EN0 * X
+Y = RT * /D
+
+SIMULATION
+TRACE_ON CLK D EN0 EN1 X QA QB QC QD RT Y
+; Power-up, every pin low: D, EN0 and X are false, EN1 is true. The
+; registers hold a low pin level: QC, which is active low, is true.
+CHECK /QA /QB QC /QD /RT
+; D = 1 and no enable but the one of QD, which is true while EN1 is false:
+; at the falling edge QD = /QD = 1. The others hold.
+SETF D /EN1
+CLOCKF CLK
+CHECK /QA /QB QC QD /RT
+; EN0 = 1: QA = D = 1 at the rising edge, QB = D = 1 at the falling edge,
+; where QD = /QD = 0. QC holds (EN1 = 0), RT holds (EN0 * X = 0).
+SETF EN0
+CLOCKF CLK
+CHECK QA QB QC /QD /RT
+; D = 0, EN1 = 1, X = 1. Rising edge: QA = D = 0, QC = D * X = 0, RT is
+; enabled and holds, since D = 0. QB waits for the falling edge.
+SETF /D EN1 X
+SETF CLK
+CHECK /QA /QC /RT QB
+; Falling edge: QB = D = 0. QD holds, since EN1 is true.
+SETF /CLK
+CHECK /QB /QD
+; D = 1: QA = QB = 1, QC = D * X = 1, RT toggles to 1, QD holds.
+; Y = RT * /D = 0.
+SETF D
+CLOCKF CLK
+CHECK QA QB QC /QD RT /Y
+; EN0 = 0, D = 0: QA and QB hold 1, RT holds 1 (EN0 * X = 0). QC is enabled
+; and takes D * X = 0. Y = RT * /D = 1.
+SETF /EN0 /D
+CLOCKF CLK
+CHECK QA QB /QC /QD RT Y
+; EN1 = 0: QC holds 0, QD = /QD = 1 at the falling edge.
+SETF /EN1
+CLOCKF CLK
+CHECK QA /QC QD
+TRACE_OFF
