@@ -1,7 +1,8 @@
 // The MACH 5 placer on made-up designs: small ones with a known answer,
 // designs that no placement can hold, whose refusal must name what ran out,
-// fixed pins and nodes, the same result from a second run, and a larger
-// design within a time bound.
+// fixed pins and nodes, the same result from a second run, a larger design
+// within a time bound, and the moves of a fit whose router refuses
+// placements.
 //
 // The placer asks a test whether a block can hold functions in given
 // macrocells. Here a stand-in answers: a block holds a bounded number of
@@ -294,6 +295,47 @@ bool same(const Mach5Placement& a, const Mach5Placement& b)
            a.variant == b.variant && a.crossing == b.crossing && a.blocks == b.blocks;
 }
 
+// How a fit uses the placer. Every placement that the placer offers is
+// routed. One that the router refuses is relieved in the blocks that the
+// router names and routed again; when the router names none, or nothing can
+// leave the blocks, the next placement follows. The routings of one design
+// are bounded. `route` stands in for the router: it says whether it routes
+// a placement, and names the blocks that it is short in when it does not.
+struct Attempt
+{
+    bool fitted         = false;
+    unsigned placements = 0, routings = 0, moves = 0;
+    unsigned most = 0;  // the most moves of one placement
+    Mach5Placement placement;
+};
+
+template <typename Route, typename Check>
+Attempt fit(Mach5Placer& placer, unsigned routing_limit, const Route& route, const Check& check)
+{
+    Attempt attempt;
+    for (auto placement = placer.next(); placement && !attempt.fitted && attempt.routings < routing_limit;) {
+        ++attempt.placements;
+        unsigned moves = 0;
+        while (placement && !attempt.fitted && attempt.routings < routing_limit) {
+            check(*placement);
+            ++attempt.routings;
+            std::vector<unsigned> short_blocks;
+            if (route(*placement, short_blocks)) {
+                attempt.fitted    = true;
+                attempt.placement = *placement;
+                break;
+            }
+            placement = short_blocks.empty() ? std::nullopt : placer.relieve(short_blocks);
+            ++moves;
+            ++attempt.moves;
+        }
+        attempt.most = std::max(attempt.most, moves);
+        if (!attempt.fitted)
+            placement = placer.next();
+    }
+    return attempt;
+}
+
 // The places of a placement in one number.
 std::uint32_t digest(const Mach5Placement& placement)
 {
@@ -421,6 +463,69 @@ int main(int argc, char** argv)
         }
         require(moves > 1, "a block can be relieved more than once");
         require(!placer.relieve({medium.blocks() + 3}), "a block that the device does not have relieves nothing");
+
+        // A whole fit with a router that is short in every block of more
+        // than ten functions. The first placement has two blocks of twelve:
+        // the router names them, two functions leave each, and the fifth
+        // routing is accepted. No second placement is asked for.
+        const auto count = [&](const Mach5Placement& placement) {
+            std::vector<unsigned> functions(medium.blocks(), 0);
+            for (unsigned s = 0; s < eight.signals.size(); ++s)
+                if (eight.signals[s].logic)
+                    ++functions[block_of(placement, s)];
+            return functions;
+        };
+        const auto whole  = [&](const Mach5Placement& placement) { verify(medium, eight, rules, placement); };
+        const auto crowds = [&](unsigned limit) {
+            return [&, limit](const Mach5Placement& placement, std::vector<unsigned>& short_blocks) {
+                const auto functions = count(placement);
+                for (unsigned b = 0; b < medium.blocks(); ++b)
+                    if (functions[b] > limit)
+                        short_blocks.push_back(b);
+                return short_blocks.empty();
+            };
+        };
+        {
+            Mach5Placer fitter(medium, eight.signals, rules.test(eight));
+            const auto attempt = fit(fitter, 64, crowds(10), whole);
+            require(attempt.fitted && attempt.placements == 1 && attempt.routings == 5 && attempt.moves == 4,
+                    "four moves content a router that is short in two blocks");
+            const auto functions = count(attempt.placement);
+            require(*std::max_element(functions.begin(), functions.end()) == 10,
+                    "the placement that the router accepts has no block of more than ten functions");
+            unsigned changed = 0;
+            for (unsigned s = 0; s < eight.signals.size(); ++s)
+                changed += eight.signals[s].logic && block_of(attempt.placement, s) != block_of(placements.front(), s);
+            require(changed == 4, "the accepted placement is the first one with four functions moved");
+            Mach5Placer second(medium, eight.signals, rules.test(eight));
+            const auto again = fit(second, 64, crowds(10), whole);
+            require(again.fitted == attempt.fitted && same(again.placement, attempt.placement),
+                    "a second fit moves the same functions");
+        }
+        // A router that is short wherever a block has functions is never
+        // content: every placement is relieved as often as the placer
+        // allows, then the next one follows, until the routings of the
+        // design are spent.
+        {
+            Mach5Placer fitter(medium, eight.signals, rules.test(eight));
+            const auto attempt = fit(fitter, 64, crowds(0), whole);
+            require(!attempt.fitted && attempt.routings == 64 && attempt.moves == 64,
+                    "a router that is never content spends the routings of the design");
+            require(attempt.most == 9 && attempt.placements == 8,
+                    "a placement is given up after eight moves, and the next one follows");
+        }
+        // A router that names no block leaves nothing to relieve: the next
+        // placement follows at once. Here it refuses the first two.
+        {
+            Mach5Placer fitter(medium, eight.signals, rules.test(eight));
+            unsigned seen = 0;
+            const auto attempt =
+                fit(fitter, 64, [&](const Mach5Placement&, std::vector<unsigned>&) { return ++seen > 2; }, whole);
+            require(attempt.fitted && attempt.placements == 3 && attempt.routings == 3 && attempt.most == 1,
+                    "a refusal that names no block takes the next placement");
+            require(placements.size() >= 3 && same(attempt.placement, placements[2]),
+                    "the third placement is fitted as the placer offers it");
+        }
     }
 
     // The macrocells of a block are tried in four arrangements. A test that
