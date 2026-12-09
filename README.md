@@ -110,7 +110,11 @@ fits it the same way.
 [Designs for MACH 5 parts](#designs-for-mach-5-parts) describes what such a
 source states.
 
-Still missing: simulation and the fitter reports do not cover these parts.
+`machfitr NAME.pla --fitter-reports DIR` writes the fitter report of the
+fit, `NAME.RPT`; see [Simulation and reports](#simulation-and-reports).
+
+Still missing: simulation does not cover these parts, and `machxl` writes
+no fitter report for them.
 
 The PLA names the part by its ordering part number, as in `#AMD DEVICE
 M5-128/68-10YC`. That fixes family, die and package. It can also name the
@@ -428,6 +432,7 @@ minimization.
 | `-log FILE` | Accepted for compatibility; no log is written. |
 | `--compatibility` | Place MACH446 designs and write MACH446's 129 power fuses as MACHFITR does. |
 | `--save-placement FILE` | Write the complete placement of a MACH 5 fit: the given one and the records the fitter chose. Not a MACHFITR option. |
+| `--fitter-reports DIR` | Write the fitter report of a MACH 5 fit, `DIR/NAME.RPT`. Not a MACHFITR option. |
 
 Without options, partitioning is unbalanced, placement is not spread and no
 iteration takes place, as in MACHFITR; MachXL projects normally select
@@ -473,6 +478,32 @@ Reports use the source filename's stem. For `design.pds`, the files are:
 Report directories are created automatically. Rerunning a design replaces its
 requested reports. Failed fits can still produce reports to help diagnose
 resource or routing problems.
+
+For a MACH 5 part, `machfitr NAME.pla --fitter-reports DIR` writes one
+report, `DIR/NAME.RPT`. After a summary of the run it has these sections:
+
+| Section | Contents |
+| --- | --- |
+| `Design_Summary` | Input, output and bidirectional pins, flip-flops and product terms of the design. |
+| `Device_Resource_Summary` | Clock pins, I/O pins, macrocells, array inputs, product terms, clusters and segment-interconnect lines: available and used. |
+| `Blocks_Resource_Summary` | The same for every segment and every block. |
+| `Optimizer_and_Fitter_Options` | Whether the PLA states pins, whether a placement file was given, and which groups of choices the fitter made itself. |
+| `Pinout_Listing` | Every pin of the package with its type, its block and pad and its signal. `*` marks a pin that the PLA states. |
+| `Input_Signal_List`, `Output_Signal_List`, `Bidir_Signal_List`, `Buried_Signal_List` | Every signal with its pin or macrocell, its block, its product terms and clusters, its kind of macrocell, the blocks that read it, and power level and slew rate. |
+| `Signals_Fanout_List` | For every signal the signals whose logic reads it. |
+| `BLOCK_xx_LOGIC_ARRAY_FANIN` | The 32 array inputs of a block with the signal on each. |
+
+The lists follow the order in which the PLA declares its pins and nodes. A
+bidirectional pin is one with an output enable term whose pin logic reads
+back. `Cls` is the number of clusters that the product terms of a signal
+amount to at four terms a cluster; the summaries count the clusters in use,
+where a macrocell whose logic needs no cluster counts with its own. `TFF`
+is a register fed by the XOR of its sum with its own output. The three
+columns `Pre`, `Res` and `OE` of the lists stay empty. The report has no
+section with times and none with equations. Apart from the date in its
+summary the report follows from the fit alone. A fit that is refused leaves
+a report with the refusal. Parts of the other families have no report when
+the input is a PLA.
 
 Simulation is enabled only by `--simulate`; the MXL `SIM_OPT` preference does
 not start it automatically. `SIM_PLACE` accepts `Last successful placement`
@@ -672,7 +703,7 @@ List the configured tests with:
 ctest --test-dir build -N
 ```
 
-There are currently 82 tests. If only 25 appear, CMake did not find Python;
+There are currently 83 tests. If only 25 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 

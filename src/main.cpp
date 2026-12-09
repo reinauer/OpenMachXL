@@ -143,7 +143,7 @@ int run_machfitr(const std::vector<std::string>& args)
 {
     const std::string usage =
         "Usage: machfitr input.pla [+r] [+s] [+sh] [+pu] [+e] [+g|-g] [-t] [j=N] [l=N] [x=N] "
-        "[-log file] [+p file] [--save-placement file]\n";
+        "[-log file] [+p file] [--save-placement file] [--fitter-reports dir]\n";
     if (args.empty() || args[0].empty() || args[0][0] == '-' || args[0][0] == '+') {
         std::cerr << usage;
         return 2;
@@ -165,6 +165,16 @@ int run_machfitr(const std::vector<std::string>& args)
         fitting.warnings = std::make_shared<std::vector<std::string>>();
         if (!options.placement_output.empty())
             fitting.used_placement = std::make_shared<std::string>();
+        if (!options.fitter_reports.empty()) {
+            fitting.mach5_report            = std::make_shared<machxl::FitterOptions::Mach5Report>();
+            fitting.mach5_report->name      = std::filesystem::path(pla_path).stem().string();
+            fitting.mach5_report->timestamp = report_timestamp(true);
+        }
+        // The report of a MACH 5 fit, of a fit that was refused too.
+        const auto write_report = [&] {
+            if (fitting.mach5_report && !fitting.mach5_report->text.empty())
+                write_reports(options.fitter_reports, pla_path, {{".RPT", &fitting.mach5_report->text}});
+        };
         const auto input = machxl::read_machfitr_pla(read_file(pla_path));
         auto jedec_path  = std::filesystem::path(pla_path);
         jedec_path.replace_extension(".jed");
@@ -174,8 +184,10 @@ int run_machfitr(const std::vector<std::string>& args)
         } catch (...) {
             for (const auto& warning : *fitting.warnings)
                 std::cerr << pla_path << ": " << warning << '\n';
+            write_report();
             throw;
         }
+        write_report();
         for (const auto& warning : *fitting.warnings)
             std::cerr << pla_path << ": " << warning << '\n';
         const auto output = machxl::serialize_jedec(image);

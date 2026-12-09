@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+"""The fitter report of MACH 5 fits.
+
+`machfitr NAME.pla OPTION... --fitter-reports DIR` writes DIR/NAME.RPT. The
+test checks three things.
+
+The sections of the report that describe the design and its fit are
+compared with a stored text for every case of
+tests/mach5-reference/manifest.json. The fixture fits from its complete
+placement; tools/mach5_report_sections.py cuts the sections out of the
+report, and tests/mach5-reference/DEVICE/NAME.rpt holds what they have to
+be, line for line. A report lists the signals in the order in which the
+design declares them, and it marks the pins that the design states. The
+stored text gives both, so the test declares the pins and nodes of the
+fixture's PLA in the order of the stored lists and gives a pin its number
+where the stored pinout marks it as assigned. Pins that have a name and no
+number cannot be stated in a PLA; for those parts the mark is not compared.
+
+An automatic fit, without a placement, writes a report too, and the pin of
+every signal in its pinout is the pin that the saved placement of that fit
+states. A fit without the option writes no report, a fit that is refused
+leaves a report with the refusal, and a part of another family is refused.
+"""
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+from mach5_report_sections import design_sections, sections
+
+fitter = Path(sys.argv[1]).resolve()
+corpus = ROOT / 'tests/mach5-reference'
+manifest = json.loads((corpus / 'manifest.json').read_text())
+failures = []
+
+
+def check(condition, message):
+    if not condition:
+        failures.append(message)
+        print('FAIL', message)
+
+
+def listed(body):
+    """The signals of a signal list, in its order."""
+    return [line.split()[-1] for line in body if re.match(r'\s*\S+\s+\d[A-D.]\s', line)]
+
+
+def declaration_order(expected):
+    """The pins and the nodes in the order in which the design of a report declares them.
+
+    The input list and the buried list are in that order. The pins with
+    logic are spread over the output and the bidirectional list; the rows
+    of the fan-out list show how the two interleave.
+    """
+    outputs, bidirs = listed(expected['Output_Signal_List']), listed(expected['Bidir_Signal_List'])
+    logic = set(outputs) | set(bidirs)
+    sequences, sources, row = [outputs, bidirs], [], []
+    for line in expected['Signals_Fanout_List']:
+        if ':' not in line or line.startswith(('Signal Source', '<Note>')):
+            continue
+        source, users = line.split(':', 1)
+        if source.strip():
+            sources.append(source.strip().split('{')[0])
+            row = []
+            sequences.append(row)
+        row += [user.split('{')[0] for user in users.split()]
+    sequences.append(sources)
+    first, after = {}, {name: set() for name in logic}
+    for sequence in sequences:
+        sequence = [name for name in sequence if name in logic]
+        for name in sequence:
+            first.setdefault(name, len(first))
+        for a, b in zip(sequence, sequence[1:]):
+            after[a].add(b)
+    waiting = {name: sum(name in users for users in after.values()) for name in logic}
+    order = []
+    while len(order) < len(logic):
+        name = min((name for name in logic if not waiting[name] and name not in order), key=first.get)
+        order.append(name)
+        for user in after[name]:
+            waiting[user] -= 1
+    return listed(expected['Input_Signal_List']) + order, listed(expected['Buried_Signal_List'])
+
+
+def declared(pla, expected):
+    """The PLA with its pins and nodes declared as the report `expected` has them; whether pins have numbers."""
+    pins, nodes = declaration_order(expected)
+    rank = {name: n for n, name in enumerate(pins + nodes)}
+    assigned = {}
+    for line in expected['Pinout_Listing']:
+        fields = line.split('|')
+        if len(fields) == 5 and '*' in fields[3]:
+            assigned[fields[4].strip()] = fields[0].strip()
+    numbers = all(number.isdigit() for number in assigned.values())
+    lines = pla.split('\n')
+    for n, line in enumerate(lines):
+        if line.startswith(('#AMD PIN', '#AMD NODE')):
+            words = line.split()
+            names = sorted((word.split(':')[0] for word in words[3:]), key=rank.__getitem__)
+            lines[n] = ' '.join(words[:3] + [f'{name}:{assigned.get(name, 0) if numbers else 0}' for name in names])
+    return '\n'.join(lines), numbers
+
+
+def run(work, name, pla, placement=None, options=()):
+    """Runs the fitter in a new directory with --fitter-reports; returns its result and the report or None."""
+    work.mkdir()
+    (work / f'{name}.pla').write_text(pla)
+    if placement is not None:
+        (work / f'{name}.plc').write_text(placement)
+    result = subprocess.run([str(fitter), f'{name}.pla', *options, *(['+p', f'{name}.plc'] if placement else [])],
+                            cwd=work, capture_output=True, text=True, timeout=300)
+    report = work / 'reports' / f'{name}.RPT'
+    return result, report.read_text() if report.exists() else None
+
+
+def differences(got, expected, numbers):
+    """The lines of the design sections that differ."""
+    found = []
+    for title, body in expected.items():
+        mine = got.get(title, [])
+        if len(mine) != len(body):
+            found.append(f'{title}: {len(mine)} lines for {len(body)}')
+            continue
+        for a, b in zip(mine, body):
+            if title == 'Pinout_Listing' and not numbers:
+                a, b = a.replace('|    *   |', '|        |'), b.replace('|    *   |', '|        |')
+            if a != b:
+                found.append(f'{title}: {a!r} for {b!r}')
+    return found
+
+
+with tempfile.TemporaryDirectory() as temporary:
+    temporary = Path(temporary)
+    for case in manifest['cases']:
+        name, where = case['name'], f"{case['device']}/{case['name']}"
+        base = corpus / case['device'] / name
+        expected = sections(base.with_suffix('.rpt').read_text())
+        pla, numbers = declared(base.with_suffix('.pla').read_text(), expected)
+        result, report = run(temporary / where.replace('/', '-'), name, pla, base.with_suffix('.plc').read_text(),
+                             [*case['options'], '--fitter-reports', 'reports'])
+        check(result.returncode == 0 and report is not None, f'{where}: no report: {result.stderr.strip()}')
+        if report is None:
+            continue
+        check(design_sections(report) == design_sections(design_sections(report)), f'{where}: sections not stable')
+        found = differences(sections(design_sections(report)), expected, numbers)
+        check(not found, f'{where}: {len(found)} lines differ, the first: {found[:1]}')
+        check(list(sections(design_sections(report))) == list(expected), f'{where}: other sections')
+        check(f"Project Name :          {name}\n" in report and case['part'] in report and 'Fitted Successfully' in report,
+              f'{where}: the summary does not name the design and the part')
+
+    # An automatic fit: the pinout is that of the placement the fit saves.
+    for case in manifest['cases'][:6]:
+        name = case['name']
+        pla = (corpus / case['device'] / f'{name}.pla').read_text()
+        work = temporary / f'auto-{case["device"]}-{name}'
+        result, report = run(work, name, pla,
+                             options=[*case['options'], '--fitter-reports', 'reports', '--save-placement', 'saved.plc'])
+        check(result.returncode == 0 and report is not None, f'automatic {name}: no report: {result.stderr.strip()}')
+        if report is None:
+            continue
+        pins = {}
+        for line in sections(report)['Pinout_Listing']:
+            fields = line.split('|')
+            if len(fields) == 5 and fields[4].strip() and fields[0].strip() != 'Pin No':
+                pins[fields[4].strip()] = fields[0].strip()
+        saved = {}
+        for line in (work / 'saved.plc').read_text().split('\n'):
+            words = line.split(';')[0].split()
+            if words and words[0] == 'Pin':
+                saved[words[2]] = words[1]
+        check(pins == saved and pins, f'automatic {name}: the pinout differs from the saved placement')
+        check('  Places :                             Yes' in report, f'automatic {name}: places not named as chosen')
+        # No option, no report.
+        plain = temporary / f'plain-{case["device"]}-{name}'
+        plain.mkdir()
+        (plain / f'{name}.pla').write_text(pla)
+        subprocess.run([str(fitter), f'{name}.pla', *case['options']], cwd=plain, capture_output=True, timeout=300)
+        check(sorted(path.name for path in plain.iterdir()) == [f'{name}.jed', f'{name}.pla'],
+              f'{name}: a fit without --fitter-reports wrote {sorted(path.name for path in plain.iterdir())}')
+
+    # A fit that is refused leaves a report with the refusal.
+    wide = ('#AMD TITLE  wide\n#AMD DEVICE  M5-128/68-10YC\n#AMD PIN  34 ' +
+            ' '.join(f'i{n}:0' for n in range(33)) + ' y:0\n.i 33\n.o 1\n.type f\n.ilb ' +
+            ' '.join(f'i{n}' for n in range(33)) + '\n.ob y\n.p 1\n' + '1' * 33 + ' 1\n.e\n')
+    result, report = run(temporary / 'wide', 'wide', wide, options=['--fitter-reports', 'reports'])
+    check(result.returncode != 0 and report is not None and 'was NOT Fitted' in report and
+          result.stderr.strip().split(': ', 1)[-1] in report, f'refused fit: no report with the refusal: {report}')
+
+    # A part of another family has no such report on this path.
+    other = ('#AMD TITLE  other\n#AMD DEVICE  MACH110\n#AMD PIN  2 a:0 y:0\n.i 1\n.o 1\n.type f\n.ilb a\n.ob y\n'
+             '.p 1\n1 1\n.e\n')
+    result, report = run(temporary / 'other', 'other', other, options=['--fitter-reports', 'reports'])
+    check(result.returncode != 0 and report is None and '--fitter-reports' in result.stderr,
+          f'another family: {result.stderr.strip()}')
+
+print(f"{len(manifest['cases'])} reports compared, {len(failures)} failures")
+sys.exit(1 if failures else 0)

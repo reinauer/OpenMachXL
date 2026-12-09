@@ -43,6 +43,14 @@ struct FitterOptions
     // placement that was given, followed by the records of every choice
     // that the fitter made itself.
     std::shared_ptr<std::string> used_placement;
+    // Optional sink for the fitter report of a MACH 5 fit. The caller gives
+    // the name of the design and the date line; the fit leaves the report
+    // in `text`, for a fit that it refuses too.
+    struct Mach5Report
+    {
+        std::string name, timestamp, text;
+    };
+    std::shared_ptr<Mach5Report> mach5_report;
     // Pins chosen by the placement on a logical device, not by the design:
     // they do not constrain the routing order of their inputs.
     std::vector<std::string> logical_pins;
