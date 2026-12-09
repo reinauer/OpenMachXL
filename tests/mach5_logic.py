@@ -24,8 +24,8 @@ FIRST and SECOND are PLA files or JEDEC files (.jed). The script prints each
 signal that differs with one set of input values that shows it, and ends with
 status 1 if there is one. With --fixtures it checks itself on the cases of
 DIRECTORY/manifest.json: the JEDEC file of every case must equal the PLA
-beside it, and single faults put into the PLA must be found in the signal
-that has them.
+beside it, also after a literal of the PLA has moved into a node of its own,
+and single faults put into the PLA must be found in the signal that has them.
 """
 import argparse
 import copy
@@ -335,9 +335,27 @@ def faults(design, chooser):
                 yield f'a {NAMES["PR" if kind == "RE" else "RE"]} for a {NAMES[kind]}', name, other
 
 
+def with_node(design, chooser, wrong):
+    """A copy of a design in which one literal of a term is a combinatorial node of its own, as a fitter
+    makes nodes; with `wrong` the node is the complement of the literal. Also the signal of the term."""
+    literals = [(name, n, literal) for name in sorted(design.signals) if design.signals[name].storage
+                for n, term in enumerate(design.signals[name].data.terms) for literal in sorted(term)]
+    if not literals:
+        return None, None
+    name, n, literal = chooser.choice(literals)
+    other = copy.deepcopy(design)
+    term = other.signals[name].data.terms[n]
+    node = other.signal('made$node')
+    other.nodes.add(node.name)
+    node.storage = 'combinatorial'
+    node.data = Function([{literal: term.pop(literal) != wrong}])
+    term[node.name] = True
+    return name, other
+
+
 def check_fixtures(directory):
     manifest = json.loads((directory / 'manifest.json').read_text())
-    failures, tried, caught = [], 0, 0
+    failures, tried, caught, nodes = [], 0, 0, 0
     for case in manifest['cases']:
         stem = directory / case['device'] / case['name']
         label = f"{case['device']}/{case['name']}"
@@ -347,6 +365,17 @@ def check_fixtures(directory):
         # The same comparison by sampling must agree.
         for difference in compare(source, fitted, bound=0, samples=256):
             failures.append(f'{label}: sampled: {difference}')
+        # A node that only one design has stands for its function.
+        for options in ({}, {'bound': 0, 'samples': 256}):
+            name, split = with_node(source, random.Random(f'{label}'), False)
+            if split is None:
+                continue
+            nodes += not options
+            for difference in compare(split, fitted, **options) + compare(fitted, split, **options):
+                failures.append(f'{label}: with a node in {name}: {difference}')
+            name, split = with_node(source, random.Random(f'{label}'), True)
+            if not any(difference.startswith(name + ':') for difference in compare(split, fitted, **options)):
+                failures.append(f'{label}: a wrong node in {name} was not found')
         for what, name, faulty in faults(source, random.Random(f'{label}')):
             tried += 1
             for options in ({}, {'bound': 0, 'samples': 256}):
@@ -360,7 +389,8 @@ def check_fixtures(directory):
                 caught += 1
     for failure in failures:
         print(failure, file=sys.stderr)
-    print(f"{len(manifest['cases'])} fixtures compared with their logic, {caught} of {tried} faults found")
+    print(f"{len(manifest['cases'])} fixtures compared with their logic, {nodes} of them also through a node, "
+          f"{caught} of {tried} faults found")
     return 1 if failures else 0
 
 
