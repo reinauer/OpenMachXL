@@ -145,7 +145,7 @@ jobs:
               codesign --force --sign "$MACHXL_CODESIGN_IDENTITY" --options runtime --timestamp \
                 "package/$package/bin/$tool"
               codesign --verify --strict "package/$package/bin/$tool"
-              codesign -dvv "package/$package/bin/$tool" 2>&1 | grep -q '^Authority=Developer ID Application'
+              codesign -dvv "package/$package/bin/$tool" 2>&1 | grep '^Authority=Developer ID Application' >/dev/null
             done
             if [[ -n "${MACHXL_NOTARY_KEY:-}" ]]; then
               submission="$RUNNER_TEMP/$package-notary.zip"
