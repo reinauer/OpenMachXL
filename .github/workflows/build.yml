@@ -33,6 +33,10 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      # Developer ID signing and notarization of the macOS programs run when
+      # the signing secrets are configured, and never for pull requests.
+      SIGN_MACOS: ${{ startsWith(matrix.platform, 'macos') && secrets.MACOS_CERTIFICATE_P12_BASE64 != '' && github.event_name != 'pull_request' }}
 
     steps:
       # Fixtures are compared byte for byte: keep their line endings.
@@ -64,6 +68,55 @@ jobs:
           ctest --test-dir build --build-config Release --output-on-failure --parallel 3 \
             --exclude-regex '^(original_pla_equivalence|original_corpus_functions|native_automatic_fitter|complete_archive_compatibility)$'
 
+      - name: Import signing identity
+        if: env.SIGN_MACOS == 'true'
+        env:
+          MACOS_CERTIFICATE_P12_BASE64: ${{ secrets.MACOS_CERTIFICATE_P12_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_NOTARY_KEY_P8_BASE64: ${{ secrets.MACOS_NOTARY_KEY_P8_BASE64 }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/machxl-signing.keychain-db"
+          keychain_password="$(openssl rand -base64 32)"
+          certificate="$RUNNER_TEMP/machxl-signing.p12"
+          printf '%s' "$MACOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$certificate"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$certificate" -k "$keychain" -f pkcs12 \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          rm -f "$certificate"
+          # The export holds only the leaf certificate; add its issuer.
+          curl -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" \
+            https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$keychain" || true
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity="$(security find-identity -v -p codesigning "$keychain" \
+            | awk '/Developer ID Application/ { print $2; exit }')"
+          if [[ -z "$identity" ]]; then
+            echo "::error::MACOS_CERTIFICATE_P12_BASE64 holds no Developer ID Application identity"
+            exit 1
+          fi
+          {
+            echo "MACHXL_CODESIGN_IDENTITY=$identity"
+            echo "MACHXL_SIGNING_KEYCHAIN=$keychain"
+          } >> "$GITHUB_ENV"
+          if [[ -n "$MACOS_NOTARY_KEY_P8_BASE64" ]]; then
+            key="$RUNNER_TEMP/machxl-notary-key.p8"
+            printf '%s' "$MACOS_NOTARY_KEY_P8_BASE64" | base64 --decode > "$key"
+            {
+              echo "MACHXL_NOTARY_KEY=$key"
+              echo "MACHXL_NOTARY_KEY_ID=$MACOS_NOTARY_KEY_ID"
+              echo "MACHXL_NOTARY_ISSUER=$MACOS_NOTARY_ISSUER_ID"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::MACOS_NOTARY_KEY_P8_BASE64 is not set; the programs are signed but not notarized"
+          fi
+
       - name: Package
         shell: bash
         env:
@@ -85,6 +138,29 @@ jobs:
               test "$minimum" = 13.0
             done
           fi
+          # Sign with Developer ID (hardened runtime) and notarize. Bare
+          # programs cannot be stapled; Gatekeeper finds the ticket online.
+          if [[ -n "${MACHXL_CODESIGN_IDENTITY:-}" ]]; then
+            for tool in machxl machfitr; do
+              codesign --force --sign "$MACHXL_CODESIGN_IDENTITY" --options runtime --timestamp \
+                "package/$package/bin/$tool"
+              codesign --verify --strict "package/$package/bin/$tool"
+              codesign -dvv "package/$package/bin/$tool" 2>&1 | grep -q '^Authority=Developer ID Application'
+            done
+            if [[ -n "${MACHXL_NOTARY_KEY:-}" ]]; then
+              submission="$RUNNER_TEMP/$package-notary.zip"
+              ditto -c -k --keepParent "package/$package/bin" "$submission"
+              reply=$(xcrun notarytool submit "$submission" --key "$MACHXL_NOTARY_KEY" \
+                --key-id "$MACHXL_NOTARY_KEY_ID" --issuer "$MACHXL_NOTARY_ISSUER" \
+                --wait --output-format json)
+              echo "$reply"
+              if [[ "$(jq -r .status <<<"$reply")" != Accepted ]]; then
+                xcrun notarytool log "$(jq -r .id <<<"$reply")" --key "$MACHXL_NOTARY_KEY" \
+                  --key-id "$MACHXL_NOTARY_KEY_ID" --issuer "$MACHXL_NOTARY_ISSUER" || true
+                exit 1
+              fi
+            fi
+          fi
           cp README.md "package/$package/"
           mkdir -p dist
           if [[ "$PACKAGE_PLATFORM" == windows-* ]]; then
@@ -103,3 +179,11 @@ jobs:
             dist/*.tar.gz
             dist/*.zip
           if-no-files-found: error
+
+      - name: Remove signing keychain
+        if: always() && env.SIGN_MACOS == 'true'
+        run: |
+          if [[ -n "${MACHXL_SIGNING_KEYCHAIN:-}" ]]; then
+            security delete-keychain "$MACHXL_SIGNING_KEYCHAIN" || true
+          fi
+          rm -f "$RUNNER_TEMP/machxl-notary-key.p8"
