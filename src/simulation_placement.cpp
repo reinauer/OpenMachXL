@@ -4,6 +4,7 @@
 #include <cctype>
 #include <regex>
 #include <sstream>
+#include <utility>
 
 namespace machxl {
 SimulationPlacement prepare_simulation_placement(Design& design, const std::string* saved)
@@ -64,7 +65,6 @@ SimulationPlacement prepare_simulation_placement(Design& design, const std::stri
     SimulationPlacement result;
     const std::map<std::string, std::pair<unsigned, std::string>> devices = {
 #include "frontend_devices.inc"
-#include <utility>
     };
     const auto& device    = devices.at(design.device);
     const auto node_limit = mach_node_limit(mach_device_layout(design.device));
