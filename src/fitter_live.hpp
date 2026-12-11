@@ -24,6 +24,16 @@ inline std::size_t single_literal(const std::vector<std::string>& terms)
     return terms.size() == 1 ? single_literal(terms.front()) : std::string::npos;
 }
 
+// Input-register data and direct clocks must retain a single literal after
+// pairing and placement. Reject inconsistent covers before indexing a term.
+inline std::size_t required_single_literal(const std::vector<std::string>& terms)
+{
+    const auto input = single_literal(terms);
+    if (input == std::string::npos)
+        throw LogicError("internal fitter error: expected a single input literal");
+    return input;
+}
+
 // A placer marks "not placed" with -1. Reads the cell, pin or input register
 // ordinal of a signal the fitter is about to use; an unplaced one is an
 // internal inconsistency and must not turn into a huge unsigned index.

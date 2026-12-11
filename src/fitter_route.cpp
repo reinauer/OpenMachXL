@@ -3,6 +3,7 @@
 #include "fitter_budget.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <set>
 #include <stdexcept>
 
@@ -58,6 +59,9 @@ bool reroute_augmenting_path(const RouteProblem& p, RouteResult& r, unsigned sta
 
 void validate_route_problem(const RouteProblem& p)
 {
+    // Result arrays use signed indices so that -1 can denote an empty slot.
+    if (p.mux_count > unsigned(std::numeric_limits<int>::max()))
+        throw std::invalid_argument("routing mux count exceeds signed index capacity");
     if (p.signal_sources.size() > p.mux_count)
         throw std::invalid_argument("routing signal count exceeds original array capacity");
     if (p.signal_sources.size() != p.allow_alternates.size())

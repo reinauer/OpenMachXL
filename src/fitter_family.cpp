@@ -1186,7 +1186,7 @@ void FamilyCandidate::order_inputs()
                                     ? (mach2 ? 3 * (cells[feedback->second] / 2) + (cells[feedback->second] & 1 ? 2 : 0)
                                              : 2 * cells[feedback->second])
                                     : pin_source(name));
-        input_inverted.push_back(input_pairs.count(name)      ? input_storage_phase.at(feedback->second)
+        input_inverted.push_back(input_pairs.count(name)      ? input_storage_phase.at(output_indices.at(name))
                                  : output_aliases.count(name) ? alias_phases.at(name)
                                  : is_feedback                ? (pins.at(name)->inverted != inverted[feedback->second])
                                                               : pins.at(name)->inverted);

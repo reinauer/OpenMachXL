@@ -1,6 +1,7 @@
 #include "fitter_route.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 
 using namespace machxl;
@@ -21,6 +22,16 @@ unsigned maximum(const RouteProblem& p, unsigned signal, unsigned used) {
 }
 
 int main() {
+    // Reject dimensions that cannot be represented by the signed result
+    // indices before allocating the corresponding routing arrays.
+    bool rejected = false;
+    try {
+        route_ordered({unsigned(std::numeric_limits<int>::max()) + 1u, {}, {}, {}});
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    CHECK(rejected);
+
     // The original depth-first path takes 2->0->1 even though signal 0
     // has a shorter alternative at mux 2. A shortest-path substitute gives
     // different placements here.

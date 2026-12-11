@@ -1,3 +1,4 @@
+#include "fitter_live.hpp"
 #include "fitter_place.hpp"
 #include "fitter_family_place.hpp"
 #include "fitter_output_search.hpp"
@@ -17,6 +18,21 @@ Mach111PlaceSignal output(const std::string& name,int serial,
 }
 #include "fitter_oe_retry.inc"
 int main() {
+    for (const std::vector<std::string>& terms :
+         std::vector<std::vector<std::string>>{{}, {""}, {"---"}, {"10-"}, {"1--", "0--"}}) {
+        bool rejected = false;
+        try {
+            machxl::required_single_literal(terms);
+        } catch (const machxl::LogicError&) {
+            rejected = true;
+        }
+        if (!rejected)
+            throw std::runtime_error("invalid single-literal cover accepted");
+    }
+    if (machxl::required_single_literal({"--0-"}) != 2 ||
+        machxl::required_single_literal({"1---"}) != 0)
+        throw std::runtime_error("single-literal polarity changed");
+
     {
         // All blocks get their initial cell attempt before the pad stage.
         // MP111 fails its later block: the earlier colliding cell stays put.

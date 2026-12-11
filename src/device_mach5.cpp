@@ -64,7 +64,8 @@ const std::vector<Mach5DeviceLayout>& layouts()
         for (const auto& package : packages) {
             const auto die = std::find_if(tables.dies.begin(), tables.dies.end(),
                                           [&](const Die& d) { return d.macrocells == package.macrocells; });
-            require(die != tables.dies.end(), "MACH 5 package names an unknown die");
+            if (die == tables.dies.end())
+                throw std::invalid_argument("MACH 5 package names an unknown die");
             Mach5DeviceLayout layout;
             layout.device       = package.device;
             layout.macrocells   = die->macrocells;
