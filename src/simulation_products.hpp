@@ -1,6 +1,7 @@
 #pragma once
 #include "frontend.hpp"
 #include "simulation_model.hpp"
+#include <utility>
 #include <vector>
 
 namespace machxl {
@@ -15,8 +16,8 @@ inline ExprPtr simulation_product(const std::vector<std::string>& inputs, const 
         if (term[i] != '-') {
             auto literal = make_identifier(inputs[i]);
             if (term[i] == '0')
-                literal = make_not(literal);
-            result = make_binary(ExprKind::And, result, literal);
+                literal = make_not(std::move(literal));
+            result = make_binary(ExprKind::And, std::move(result), std::move(literal));
         }
     return result;
 }
@@ -24,7 +25,7 @@ inline ExprPtr simulation_cover(const std::vector<std::string>& inputs, const st
 {
     auto result = make_constant(false);
     for (const auto& term : terms)
-        result = make_binary(ExprKind::Or, result, simulation_product(inputs, term));
+        result = make_binary(ExprKind::Or, std::move(result), simulation_product(inputs, term));
     return result;
 }
 inline ExprPtr simulation_clock_input(SimulationFitModel& model, const Design& design, unsigned number,
@@ -33,12 +34,16 @@ inline ExprPtr simulation_clock_input(SimulationFitModel& model, const Design& d
     for (const auto& pin : design.pins)
         if (!pin.node && pin.number == number) {
             auto expression = make_identifier(pin.name);
-            return pin.inverted != negative ? make_not(expression) : expression;
+            if (pin.inverted != negative)
+                return make_not(std::move(expression));
+            return expression;
         }
     const auto name               = "$PIN" + std::to_string(number);
     model.implicit_inputs[number] = name;
     auto expression               = make_identifier(name);
-    return negative ? make_not(expression) : expression;
+    if (negative)
+        return make_not(std::move(expression));
+    return expression;
 }
 inline void validate_requested_power_up(const SimulationFitModel& model, const Design& design)
 {

@@ -11,6 +11,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -34,7 +35,7 @@ std::vector<std::string> words(const std::string& text)
     std::istringstream in(text);
     std::vector<std::string> result;
     for (std::string word; in >> word;)
-        result.push_back(word);
+        result.push_back(std::move(word));
     return result;
 }
 
@@ -90,10 +91,10 @@ void add_pin(Design& design, std::map<std::string, std::size_t>& index, const st
     pin.name   = name;
     pin.number = number(location, "pin number");
     pin.node   = node;
-    pin.pair   = pair;
+    pin.pair   = std::move(pair);
     if (!index.emplace(name, design.pins.size()).second)
         throw LogicError("signal declared twice: " + name);
-    design.pins.push_back(pin);
+    design.pins.push_back(std::move(pin));
 }
 
 // An output label: NAME[.FUNCTION][-][%].
@@ -128,14 +129,17 @@ ExprPtr cover(const std::vector<std::string>& inputs, const std::vector<std::str
                 continue;
             auto literal = make_identifier(inputs[i]);
             if (pattern[i] == '0')
-                literal = make_not(literal);
-            product = product ? make_binary(ExprKind::And, product, literal) : literal;
+                literal = make_not(std::move(literal));
+            product = product ? make_binary(ExprKind::And, std::move(product), std::move(literal))
+                              : std::move(literal);
         }
         if (!product)
             product = make_constant(true);
-        sum = sum ? make_binary(ExprKind::Or, sum, product) : product;
+        sum = sum ? make_binary(ExprKind::Or, std::move(sum), std::move(product)) : std::move(product);
     }
-    return sum ? sum : make_constant(false);
+    if (sum)
+        return sum;
+    return make_constant(false);
 }
 }  // namespace
 
@@ -191,7 +195,7 @@ MachfitrPla read_machfitr_pla(const std::string& text)
             // Block constraints carry the bare block letter.
             if (name.size() == 1 && std::isalpha(static_cast<unsigned char>(name[0])))
                 name = "MACH_SEG_" + upper(name);
-            design.groups.emplace_back(name, std::vector<std::string>(record.begin() + 3, record.end()));
+            design.groups.emplace_back(std::move(name), std::vector<std::string>(record.begin() + 3, record.end()));
         }
         // FILENAME, MODULE, JEDECFILE, COMMAND and other records do not
         // affect fitting.
@@ -211,8 +215,8 @@ MachfitrPla read_machfitr_pla(const std::string& text)
     std::string token;
     std::vector<std::string> tokens;
     while (directives >> token)
-        tokens.push_back(token);
-    const auto parsed = parse_pla_text(body);
+        tokens.push_back(std::move(token));
+    auto parsed = parse_pla_text(body);
     if (parsed.malformed)
         throw LogicError("malformed PLA rows or labels");
     // .phase must not complement any output; the fitter labels carry the
@@ -227,7 +231,7 @@ MachfitrPla read_machfitr_pla(const std::string& text)
         throw LogicError("PLA has no outputs");
     // A dotted input such as q0.R names the signal q0_R. Signals that only
     // the PLA names are floating nodes.
-    auto inputs = parsed.inputs;
+    auto inputs = std::move(parsed.inputs);
     for (auto& input : inputs)
         std::replace(input.begin(), input.end(), '.', '_');
     for (const auto& output : parsed.outputs) {
@@ -237,7 +241,7 @@ MachfitrPla read_machfitr_pla(const std::string& text)
             node.name = signal;
             node.node = true;
             pin_index.emplace(signal, design.pins.size());
-            design.pins.push_back(node);
+            design.pins.push_back(std::move(node));
         }
     }
     for (const auto& input : inputs)
@@ -265,11 +269,11 @@ MachfitrPla read_machfitr_pla(const std::string& text)
         equation.inverted   = label.inverted;
         equation.minimize   = false;
         equation.expression = cover(inputs, parsed.terms[column]);
-        design.equations.push_back(equation);
+        design.equations.push_back(std::move(equation));
     }
     if (design.chip.empty())
         design.chip = design.metadata.count("TITLE") ? design.metadata.at("TITLE") : std::string{};
-    result.pla = FitterPla{inputs, parsed.outputs, parsed.terms};
+    result.pla = FitterPla{std::move(inputs), std::move(parsed.outputs), std::move(parsed.terms)};
     for (auto& output : result.pla.outputs) {
         const auto label = split_label(output);
         output = label.signal + (label.function == "COM" ? "" : "." + label.function) + (label.inverted ? "-" : "") +

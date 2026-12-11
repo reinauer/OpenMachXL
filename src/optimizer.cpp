@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <utility>
 
 extern "C" void espresso_set_reduce_order(int);
 extern "C" int espresso_get_reduce_order(void);
@@ -314,7 +315,7 @@ PreparedXor prepare_xor(const ExprPtr& expression, const ExprPtr& care, const Ex
         right_variables        = std::move(alternate_right_variables);
     }
     // Preserve right-leg variable order, then append unseen left-leg variables.
-    auto variables = right_variables;
+    auto variables = std::move(right_variables);
     append_unique_variables(variables, left_variables);
     append_unique_variables(variables, expression_variables(care));
     if (variables.size() > 64)

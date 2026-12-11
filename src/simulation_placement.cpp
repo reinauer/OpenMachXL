@@ -30,7 +30,7 @@ SimulationPlacement prepare_simulation_placement(Design& design, const std::stri
             unsigned number;
             if (!(row >> kind))
                 continue;
-            kind = uppercase_signal_name(kind);
+            kind = uppercase_signal_name(std::move(kind));
             if (kind != "PIN" && kind != "NODE")
                 continue;
             if (!(row >> number >> name))
@@ -38,7 +38,7 @@ SimulationPlacement prepare_simulation_placement(Design& design, const std::stri
             const bool inverted = !name.empty() && name.front() == '/';
             if (inverted)
                 name.erase(0, 1);
-            name = uppercase_signal_name(name);
+            name = uppercase_signal_name(std::move(name));
             if (names.count(name))
                 name = names.at(name);
             auto pin =
@@ -64,6 +64,7 @@ SimulationPlacement prepare_simulation_placement(Design& design, const std::stri
     SimulationPlacement result;
     const std::map<std::string, std::pair<unsigned, std::string>> devices = {
 #include "frontend_devices.inc"
+#include <utility>
     };
     const auto& device    = devices.at(design.device);
     const auto node_limit = mach_node_limit(mach_device_layout(design.device));
@@ -83,7 +84,7 @@ SimulationPlacement prepare_simulation_placement(Design& design, const std::stri
                 if (equation.signal == pin.name &&
                     (equation.function == "REG" || equation.function == "T" || equation.function == "G"))
                     result.register_power_up[pin.name] =
-                        (!s6[pin.name] != pin.inverted) ? SimulationValue::High : SimulationValue::Low;
+                        (s6[pin.name] == pin.inverted) ? SimulationValue::High : SimulationValue::Low;
         if (pin.node) {
             // The number sizes and indexes the node table below.
             if (pin.number > node_limit)
