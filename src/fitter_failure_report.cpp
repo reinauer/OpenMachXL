@@ -7,6 +7,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -161,11 +162,11 @@ FitterReportNode PartitionReport::make_node(unsigned i, unsigned order) const
                     if (product.find_first_not_of('-') != std::string::npos)
                         key += product + ";";
                 if (column.kind == "OE")
-                    node.oe_expression = key;
+                    node.oe_expression = std::move(key);
                 else if (column.kind == "RE")
-                    node.reset = key;
+                    node.reset = std::move(key);
                 else
-                    node.preset = key;
+                    node.preset = std::move(key);
             }
             if (column.kind != "C" || signal.local_clock)
                 for (const auto& name : column.fanins)

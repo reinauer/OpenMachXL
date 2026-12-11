@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <numeric>
 #include <set>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -74,7 +75,7 @@ class ClusterSearch
         std::vector<std::uint8_t> key{std::uint8_t(cluster)};
         key.insert(key.end(), state.left.begin(), state.left.end());
         key.insert(key.end(), state.budget.begin(), state.budget.end());
-        if (!failed_.insert(key).second)
+        if (!failed_.insert(std::move(key)).second)
             return false;
         for (std::size_t n = 0; n < needy_.size(); ++n) {
             const auto reach = mach5_steering_clusters(needy_[n]);

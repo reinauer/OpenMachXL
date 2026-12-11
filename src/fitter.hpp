@@ -66,6 +66,6 @@ struct FitterOptions
 
 // Native MACH111 placement, routing and fuse assembly. Unsupported device
 // resources and retry paths fail before any JEDEC is emitted.
-FuseImage fit_mach111_fixed(const Design& design, OptimizerOptions options = {}, FitterOptions fitting = {});
+FuseImage fit_mach111_fixed(const Design& design, OptimizerOptions options = {}, const FitterOptions& fitting = {});
 
 }  // namespace machxl

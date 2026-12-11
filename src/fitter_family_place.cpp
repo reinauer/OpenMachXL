@@ -8,6 +8,7 @@
 #include <numeric>
 #include <set>
 #include <stdexcept>
+#include <utility>
 namespace machxl {
 namespace {
 using Clusters = std::vector<Mach111PartitionCluster>;
@@ -1607,7 +1608,7 @@ void FamilyPlacer::seed_input_pairs()
                 fail("input pair block conflict");
             c.fixed_block = block;
         }
-        clusters.push_back(c);
+        clusters.push_back(std::move(c));
         cluster_signals.push_back(node);
     }
 }
@@ -1915,7 +1916,7 @@ int FamilyPlacer::oe_slot(FamilyBlockSearch& block, unsigned b, unsigned cell, c
 // and installs their search callbacks.
 void FamilyPlacer::prepare_block(FamilyBlockSearch& block, unsigned b)
 {
-    const auto original = partition_order[b];
+    const auto& original = partition_order[b];
     std::vector<PhysicalOutputOrderKey> physical_keys;
     // MACH2 maps the ordered shared OE resource rows directly;
     // MACH1 instead computes the later half-block assignment.

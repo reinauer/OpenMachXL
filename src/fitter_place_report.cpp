@@ -11,6 +11,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -380,7 +381,7 @@ void PlaceReport::write_fanout_table()
             signals[n.name] = {n.name, nullptr, &n};
     for (const auto& n : data.nodes)
         if (feedback_names.count(n.name)) {
-            const auto alias = feedback_names.at(n.name);
+            const auto& alias = feedback_names.at(n.name);
             signals[alias]   = {alias, nullptr, &n};
         }
     unsigned serial = 0;

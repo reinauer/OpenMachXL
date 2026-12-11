@@ -496,7 +496,7 @@ class Mach5Placer::State
             limit = test_(content, clock_signals_);
             if (limit == Mach5BlockLimit::None) {
                 result.fits      = true;
-                result.signal_of = signal_of;
+                result.signal_of = std::move(signal_of);
                 return result;
             }
         }
@@ -559,7 +559,7 @@ class Mach5Placer::State
                     break;
             }
         }
-        return repair(p, open);
+        return repair(p, std::move(open));
     }
 
     // One more function for a block: the first of its best candidates that

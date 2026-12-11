@@ -15,6 +15,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -52,7 +53,7 @@ MachDeviceLayout fitting_layout(const Design& design)
 // design, so it stays where it was built.
 struct ModernFit
 {
-    ModernFit(const Design& original_design, const OptimizerOptions& options, FitterOptions& fitting)
+    ModernFit(const Design& original_design, const OptimizerOptions& options, const FitterOptions& fitting)
         : original_design(original_design),
           options(options),
           fitting(fitting),
@@ -68,7 +69,7 @@ struct ModernFit
 
     const Design& original_design;
     const OptimizerOptions& options;
-    FitterOptions& fitting;
+    const FitterOptions& fitting;
     Design design;
     const MachDeviceLayout layout;
     const MachDeviceLayout& d;
@@ -214,7 +215,7 @@ void ModernFit::classify_outputs()
         if (fn.compare(0, 4, "XORR") == 0)
             fn = fn.size() == 4 ? "COM" : fn.substr(5);
         if (fn == "COM" || fn == "REG" || fn == "T" || fn == "G")
-            outputs.emplace(name, Output{name, fn, out, inverted, negative});
+            outputs.emplace(name, Output{name, std::move(fn), out, inverted, negative});
         else if (fn == "C" || fn == "OE" || fn == "RE" || fn == "PR")
             controls[name][fn] = out;
         else
@@ -567,10 +568,10 @@ void ModernFit::reserve_input_pair_clocks()
         if (pin.number)
             fixed_input_clocks.insert(clock);
         if (paired_clocks.count(clock) || paired_clocks.size() < d.clock_pins.size()) {
-            paired_clocks.insert(clock);
+            paired_clocks.insert(std::move(clock));
             continue;
         }
-        demoted_clocks.insert(clock);
+        demoted_clocks.insert(std::move(clock));
         const auto pad = input_registers.at(pin.name);
         input_registers.erase(pin.name);
         input_pairs.erase(pad);
@@ -788,7 +789,7 @@ void ModernFit::build_signals()
         }
         if (output && !s.input_register)
             describe_output(s, pin);
-        signals.push_back(s);
+        signals.push_back(std::move(s));
         included.push_back(pin);
     }
 }
@@ -1759,7 +1760,7 @@ void ModernCandidate::select_input_source(unsigned i)
             if (!feedback_used[even + 1]) {
                 auto members = group_members(io);
                 members.insert(members.begin(), 3 * io);
-                source_choices.push_back({source, {source, source + 1}, members});
+                source_choices.push_back({source, {source, source + 1}, std::move(members)});
                 source_choice_words[source] = even + 1;
             }
         } else if (!feedback_used[even + 1]) {
@@ -2186,11 +2187,11 @@ void ModernCandidate::report_node(FitterReportData& report, const Output& out)
         for (const auto& term : pla.terms[control.second])
             key += term + ";";
         if (control.first == "RE")
-            node.reset = key;
-        if (control.first == "PR")
-            node.preset = key;
-        if (control.first == "OE")
-            node.oe_expression = key;
+            node.reset = std::move(key);
+        else if (control.first == "PR")
+            node.preset = std::move(key);
+        else if (control.first == "OE")
+            node.oe_expression = std::move(key);
     }
     if (out.function != "COM") {
         if (node.input_register)
@@ -2470,11 +2471,11 @@ void ModernCandidate::build_simulation_model(FuseImage& image)
         auto expression = simulation_cover(pla.inputs, pla.terms[out.column]);
         if (xor_left.count(out.name))
             expression = make_binary(ExprKind::Xor, simulation_cover(pla.inputs, pla.terms[xor_left.at(out.name)]),
-                                     expression);
+                                     std::move(expression));
         if (out.inverted != (out.function == "T" && out.negative))
-            expression = make_not(expression);
+            expression = make_not(std::move(expression));
         if (out.function == "COM") {
-            image.simulation_model.combinatorial[out.name] = expression;
+            image.simulation_model.combinatorial[out.name] = std::move(expression);
             continue;
         }
         auto& model = image.simulation_model.registers[out.name];
@@ -2489,8 +2490,9 @@ void ModernCandidate::build_simulation_model(FuseImage& image)
         const bool swapped = ((modes[cell] & 64) == 0) != phase;
         model.power_up = model.reset_value = simulation_bit(swapped);
         model.preset_value                 = simulation_bit(!swapped);
-        model.next_state =
-            out.function == "T" ? make_binary(ExprKind::Xor, make_identifier(out.name), expression) : expression;
+        model.next_state = out.function == "T"
+                               ? make_binary(ExprKind::Xor, make_identifier(out.name), std::move(expression))
+                               : std::move(expression);
         const auto row_expression = [&](unsigned row) {
             const auto found = shared.find({block, row});
             return found == shared.end() ? make_constant(false) : simulation_product(pla.inputs, found->second);
@@ -2546,7 +2548,7 @@ FuseImage ModernFit::place()
     return std::move(*fitted_image);
 }
 
-FuseImage fit_layout(const Design& original_design, OptimizerOptions options, FitterOptions fitting)
+FuseImage fit_layout(const Design& original_design, OptimizerOptions options, const FitterOptions& fitting)
 {
     ModernFit fit(original_design, options, fitting);
     fit.prepare_pla();
@@ -2574,7 +2576,7 @@ FuseImage fit_layout(const Design& original_design, OptimizerOptions options, Fi
 }
 }  // namespace
 
-FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions options, FitterOptions fitting)
+FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions options, const FitterOptions& fitting)
 {
     const auto& d = mach_device_layout(original_design.device);
     if (d.physical_device.empty())
@@ -2587,6 +2589,7 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
     logical.report        = std::make_shared<FitterReportData>();
     fit_layout(original_design, options, logical);
     Design design = original_design;
+    FitterOptions physical = fitting;
     design.device = d.physical_device;
     for (auto& pin : design.pins) {
         if (pin.node)
@@ -2596,8 +2599,8 @@ FuseImage fit_mach_modern(const Design& original_design, OptimizerOptions option
         if (!pin.number && placed != logical.report->pins.end())
             pin.number = placed->number;
         if (pin.number)
-            fitting.logical_pins.push_back(pin.name);
+            physical.logical_pins.push_back(pin.name);
     }
-    return fit_layout(design, options, fitting);
+    return fit_layout(design, options, physical);
 }
 }  // namespace machxl

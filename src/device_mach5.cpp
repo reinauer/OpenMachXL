@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <stdexcept>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -512,7 +513,7 @@ Mach5Selection mach5_select(const std::string& name)
     for (auto& c : text)
         c = char(std::toupper(static_cast<unsigned char>(c)));
     if (const auto* part = mach5_find_part(text))
-        return {part, text};
+        return {part, std::move(text)};
     // MACH<macrocells><package> with A or LV for the family.
     auto family = Mach5Family::M5;
     auto device = text;
