@@ -142,13 +142,17 @@ pcover mini_sort(pset_family F, int (*compare)(const void *, const void *))
 /* sort_reduce -- Espresso strategy for ordering the cubes before reduction */
 pcover sort_reduce(pset_family T)
 {
-    pcube p, last, largest = NULL;
-    int bestsize = -1, size, n = cube.num_vars;
+    pcube p, last, largest;
+    int bestsize, size, n = cube.num_vars;
     pcover T_sorted;
     pcube *T1;
 
     if (T->count == 0)
         return T;
+
+    /* The nonempty cover always supplies an initial candidate. */
+    largest = GETSET(T, 0);
+    bestsize = set_ord(largest);
 
     /* find largest cube */
     foreach_set(T, last, p) if ((size = set_ord(p)) > bestsize) largest = p,

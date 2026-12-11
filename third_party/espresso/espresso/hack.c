@@ -6,6 +6,7 @@ void map_dcset(pPLA PLA)
     pcover Tplus, Tminus, Tplusbar, Tminusbar;
     pcover newf, term1, term2, dcset, dcsetbar;
     pcube cplus, cminus, last, p;
+    pcube *onset;
 
     if (PLA->label == NIL(char *) || PLA->label[0] == NIL(char))
         return;
@@ -32,14 +33,20 @@ void map_dcset(pPLA PLA)
     set_remove(cminus, var * 2 + 1);
 
     /* form the don't-care set */
-    EXEC(simp_comp(cofactor(cube1list(PLA->F), cplus), &Tplus, &Tplusbar),
+    onset = cube1list(PLA->F);
+    EXEC(simp_comp(cofactor(onset, cplus), &Tplus, &Tplusbar),
          "simpcomp+", Tplus);
-    EXEC(simp_comp(cofactor(cube1list(PLA->F), cminus), &Tminus, &Tminusbar),
+    EXEC(simp_comp(cofactor(onset, cminus), &Tminus, &Tminusbar),
          "simpcomp-", Tminus);
+    free_cubelist(onset);
     EXEC(term1 = cv_intersect(Tplus, Tminusbar), "term1    ", term1);
     EXEC(term2 = cv_intersect(Tminus, Tplusbar), "term2    ", term2);
     EXEC(dcset = sf_union(term1, term2), "union     ", dcset);
+    free_cover(PLA->D);
     EXEC(simp_comp(cube1list(dcset), &PLA->D, &dcsetbar), "simplify", PLA->D);
+    free_cover(dcset);
+    free_cube(cplus);
+    free_cube(cminus);
     EXEC(newf = cv_intersect(PLA->F, dcsetbar), "separate  ", PLA->F);
     free_cover(PLA->F);
     PLA->F = newf;
@@ -59,6 +66,8 @@ void map_dcset(pPLA PLA)
     PLA->F = sf_inactive(PLA->F);
 
     /* resize the cube and delete the don't-care variable */
+    FREE(PLA->label[2 * var]);
+    FREE(PLA->label[2 * var + 1]);
     setdown_cube();
     for (i = 2 * var + 2; i < cube.size; i++) {
         PLA->label[i - 2] = PLA->label[i];
@@ -420,6 +429,7 @@ void symbolic_hack_labels(pPLA PLA, symbolic_t * list, pset compress, int new_si
                 (void)snprintf(PLA->label[base + i], label_size, "X%d", i);
             } else {
                 PLA->label[base + i] = p3->label;
+                p3->label = NULL;
                 p3 = p3->next;
             }
         }
@@ -519,6 +529,8 @@ void disassemble_fsm(pPLA PLA, int verbose_mode)
                 printf("# state EVERY to %d, before=%d after=%d\n", i, before,
                        after);
             }
+        } else {
+            free_cover(tF);
         }
     }
 
@@ -575,6 +587,8 @@ void disassemble_fsm(pPLA PLA, int verbose_mode)
                     printf("# state %d to %d, before=%d after=%d\n", i, j,
                            before, after);
                 }
+            } else {
+                free_cover(tF);
             }
         }
     }

@@ -24,10 +24,13 @@ char *get_word(FILE * fp, char * word)
     register int ch, i = 0;
     while ((ch = getc(fp)) != EOF && isspace(ch))
         ;
-    word[i++] = ch;
-    while ((ch = getc(fp)) != EOF && !isspace(ch))
+    while (ch != EOF && !isspace(ch)) {
+        if (i == ESPRESSO_WORD_SIZE - 1)
+            fatal("PLA token is too long");
         word[i++] = ch;
-    word[i++] = '\0';
+        ch = getc(fp);
+    }
+    word[i] = '\0';
     return word;
 }
 
@@ -39,7 +42,7 @@ void read_cube(FILE * fp, pPLA PLA)
     register int var, i;
     pcube cf = cube.temp[0], cr = cube.temp[1], cd = cube.temp[2];
     bool savef = FALSE, saved = FALSE, saver = FALSE;
-    char token[256];               /* for kiss read hack */
+    char token[ESPRESSO_WORD_SIZE]; /* for kiss read hack */
     int varx, first, last, offset; /* for kiss read hack */
 
     set_clear(cf, cube.size);
@@ -65,6 +68,7 @@ void read_cube(FILE * fp, pPLA PLA)
             case '2':
             case '-':
                 set_insert(cf, var * 2 + 1);
+                /* fall through: a don't-care includes both binary parts */
             case '0':
                 set_insert(cf, var * 2);
                 break;
@@ -82,7 +86,8 @@ void read_cube(FILE * fp, pPLA PLA)
 
         /* Read a symbolic multiple-valued variable */
         if (cube.part_size[var] < 0) {
-            (void)fscanf(fp, "%s", token);
+            if (get_word(fp, token)[0] == '\0')
+                goto bad_char;
             if (equal(token, "-") || equal(token, "ANY")) {
                 if (kiss && var == cube.num_vars - 2) {
                     /* leave it empty */
@@ -139,6 +144,7 @@ void read_cube(FILE * fp, pPLA PLA)
                         break;
                     case '1':
                         set_insert(cf, i);
+                        break;
                     case '0':
                         break;
                     default:
@@ -183,6 +189,7 @@ void read_cube(FILE * fp, pPLA PLA)
             case '-':
                 if (PLA->pla_type & D_type)
                     set_insert(cd, i), saved = TRUE;
+                break;
             case '~':
                 break;
             default:
@@ -204,7 +211,7 @@ bad_char:
 void parse_pla(FILE * fp, pPLA PLA)
 {
     int i, var, ch, np, last;
-    char word[256];
+    char word[ESPRESSO_WORD_SIZE];
 
     lineno = 1;
     line_length_error = FALSE;
@@ -216,6 +223,7 @@ loop:
 
         case '\n':
             lineno++;
+            break;
 
         case ' ':
         case '\t':
@@ -231,12 +239,15 @@ loop:
         case '.':
             /* .i gives the cube input size (binary-functions only) */
             if (equal(get_word(fp, word), "i")) {
-                if (cube.fullset != NULL) {
+                if (cube.part_size != NULL) {
                     fprintf(stderr, "extra .i ignored\n");
                     skip_line(fp, stdout, /* echo */ FALSE);
                 } else {
                     if (fscanf(fp, "%d", &cube.num_binary_vars) != 1)
                         fatal("error reading .i");
+                    if (cube.num_binary_vars < 0 ||
+                        cube.num_binary_vars > (ESPRESSO_MAX_SET_SIZE - 1) / 2)
+                        fatal("binary input count exceeds cube representation");
                     cube.num_vars = cube.num_binary_vars + 1;
                     cube.part_size = ALLOC(int, cube.num_vars);
                 }
@@ -252,6 +263,8 @@ loop:
                     if (fscanf(fp, "%d",
                                &(cube.part_size[cube.num_vars - 1])) != 1)
                         fatal("error reading .o");
+                    if (cube.part_size[cube.num_vars - 1] <= 0)
+                        fatal("output count must be positive");
                     cube_setup();
                     PLA_labels(PLA);
                 }
@@ -271,7 +284,8 @@ loop:
                         fatal(
                             "num_binary_vars (second field of .mv) cannot be "
                             "negative");
-                    if (cube.num_vars < cube.num_binary_vars)
+                    if (cube.num_vars <= cube.num_binary_vars ||
+                        cube.num_vars > ESPRESSO_MAX_SET_SIZE)
                         fatal(
                             "num_vars (1st field of .mv) must exceed "
                             "num_binary_vars (2nd field of .mv)");
@@ -313,6 +327,8 @@ loop:
                 for (var = 0; var < cube.num_binary_vars; var++) {
                     (void)get_word(fp, word);
                     i = cube.first_part[var];
+                    FREE(PLA->label[i + 1]);
+                    FREE(PLA->label[i]);
                     PLA->label[i + 1] = util_strsav(word);
                     PLA->label[i] = ALLOC(char, strlen(word) + 6);
                     (void)snprintf(PLA->label[i], strlen(word) + 6, "%s.bar", word);
@@ -325,6 +341,7 @@ loop:
                 var = cube.num_vars - 1;
                 for (i = cube.first_part[var]; i <= cube.last_part[var]; i++) {
                     (void)get_word(fp, word);
+                    FREE(PLA->label[i]);
                     PLA->label[i] = util_strsav(word);
                 }
                 /* .label assigns labels to multiple-valued variables */
@@ -335,8 +352,11 @@ loop:
                     PLA_labels(PLA);
                 if (fscanf(fp, "var=%d", &var) != 1)
                     fatal("Error reading labels");
+                if (var < 0 || var >= cube.num_vars)
+                    fatal("label variable is outside the cube");
                 for (i = cube.first_part[var]; i <= cube.last_part[var]; i++) {
                     (void)get_word(fp, word);
+                    FREE(PLA->label[i]);
                     PLA->label[i] = util_strsav(word);
                 }
 
@@ -401,12 +421,14 @@ loop:
                     PLA->pair = pair = ALLOC(pair_t, 1);
                     if (fscanf(fp, "%d", &(pair->cnt)) != 1)
                         fatal("syntax error in .pair");
+                    if (pair->cnt < 0 || pair->cnt > cube.num_binary_vars / 2)
+                        fatal("pair count exceeds binary input count");
                     pair->var1 = ALLOC(int, pair->cnt);
                     pair->var2 = ALLOC(int, pair->cnt);
                     for (i = 0; i < pair->cnt; i++) {
                         (void)get_word(fp, word);
                         if (word[0] == '(')
-                            (void)strcpy(word, word + 1);
+                            (void)memmove(word, word + 1, strlen(word));
                         if (label_index(PLA, word, &var, &j)) {
                             pair->var1[i] = var + 1;
                         } else {
@@ -414,7 +436,7 @@ loop:
                         }
 
                         (void)get_word(fp, word);
-                        if (word[strlen(word) - 1] == ')') {
+                        if (word[0] != '\0' && word[strlen(word) - 1] == ')') {
                             word[strlen(word) - 1] = '\0';
                         }
                         if (label_index(PLA, word, &var, &j)) {
@@ -663,10 +685,29 @@ void PLA_labels(pPLA PLA)
         PLA->label[i] = (char *)NULL;
 }
 
-void free_PLA(pPLA PLA)
+static void free_symbolic(symbolic_t *list)
 {
     symbolic_list_t *p2, *p2next;
     symbolic_t *p1, *p1next;
+    symbolic_label_t *label, *next_label;
+
+    for (p1 = list; p1 != NIL(symbolic_t); p1 = p1next) {
+        for (p2 = p1->symbolic_list; p2 != NIL(symbolic_list_t); p2 = p2next) {
+            p2next = p2->next;
+            FREE(p2);
+        }
+        for (label = p1->symbolic_label; label != NULL; label = next_label) {
+            next_label = label->next;
+            FREE(label->label);
+            FREE(label);
+        }
+        p1next = p1->next;
+        FREE(p1);
+    }
+}
+
+void free_PLA(pPLA PLA)
+{
     int i;
 
     if (PLA->F != (pcover)NULL)
@@ -691,24 +732,8 @@ void free_PLA(pPLA PLA)
     if (PLA->filename != NULL) {
         FREE(PLA->filename);
     }
-    for (p1 = PLA->symbolic; p1 != NIL(symbolic_t); p1 = p1next) {
-        for (p2 = p1->symbolic_list; p2 != NIL(symbolic_list_t); p2 = p2next) {
-            p2next = p2->next;
-            FREE(p2);
-        }
-        p1next = p1->next;
-        FREE(p1);
-    }
-    PLA->symbolic = NIL(symbolic_t);
-    for (p1 = PLA->symbolic_output; p1 != NIL(symbolic_t); p1 = p1next) {
-        for (p2 = p1->symbolic_list; p2 != NIL(symbolic_list_t); p2 = p2next) {
-            p2next = p2->next;
-            FREE(p2);
-        }
-        p1next = p1->next;
-        FREE(p1);
-    }
-    PLA->symbolic_output = NIL(symbolic_t);
+    free_symbolic(PLA->symbolic);
+    free_symbolic(PLA->symbolic_output);
     FREE(PLA);
 }
 
@@ -719,6 +744,7 @@ int read_symbolic(FILE * fp, pPLA PLA, char * word, symbolic_t ** retval)
     symbolic_t *newlist;
     int i, var;
 
+    *retval = NULL;
     newlist = ALLOC(symbolic_t, 1);
     newlist->next = NIL(symbolic_t);
     newlist->symbolic_list = NIL(symbolic_list_t);
@@ -745,12 +771,14 @@ int read_symbolic(FILE * fp, pPLA PLA, char * word, symbolic_t ** retval)
             prev_listp = listp;
             newlist->symbolic_list_length++;
         } else {
-            return FALSE;
+            goto invalid;
         }
     }
 
     for (;;) {
         (void)get_word(fp, word);
+        if (word[0] == '\0')
+            goto invalid;
         if (equal(word, ";"))
             break;
         labelp = ALLOC(symbolic_label_t, 1);
@@ -767,6 +795,10 @@ int read_symbolic(FILE * fp, pPLA PLA, char * word, symbolic_t ** retval)
 
     *retval = newlist;
     return TRUE;
+
+invalid:
+    free_symbolic(newlist);
+    return FALSE;
 }
 
 int label_index(pPLA PLA, char * word, int * varp, int * ip)
