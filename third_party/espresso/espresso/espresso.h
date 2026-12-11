@@ -90,6 +90,8 @@ typedef struct set_family {
  *      NELEM retrieves the number of elements in the set
  */
 #define LOOP(set)       (set[0] & 0x03ff)
+#define ESPRESSO_MAX_SET_SIZE (BPI * 0x03ff)
+#define ESPRESSO_WORD_SIZE 256
 #define PUTLOOP(set, i) (set[0] &= ~0x03ff, set[0] |= (i))
 #if BPI == 32
 #define LOOPCOPY(set)      LOOP(set)

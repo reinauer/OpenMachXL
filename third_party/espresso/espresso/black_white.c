@@ -337,6 +337,10 @@ void get_next_variable(int * pv, int * pphase, pset_family R)
     int max_black_count, max_variable, max_phase;
     pcube r;
 
+    if (variable_head == -1)
+        fatal("cannot select from an empty variable list");
+    max_variable = variable_head;
+    max_phase = 0;
     max_black_count = -1;
     for (v = variable_head; v != -1; v = variable_forward_chain[v]) {
         e0 = v << 1;

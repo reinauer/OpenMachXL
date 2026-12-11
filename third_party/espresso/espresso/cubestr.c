@@ -17,8 +17,20 @@ void cube_setup(void)
     int i, var;
     pcube p;
 
-    if (cube.num_binary_vars < 0 || cube.num_vars < cube.num_binary_vars)
+    if (cube.num_binary_vars < 0 || cube.num_vars < cube.num_binary_vars ||
+        cube.num_vars > ESPRESSO_MAX_SET_SIZE)
         fatal("cube size is silly, error in .i/.o or .mv");
+
+    /* The packed set header stores the word count in ten bits. */
+    cube.size = 0;
+    for (var = 0; var < cube.num_vars; var++) {
+        int part = var < cube.num_binary_vars ? 2 : cube.part_size[var];
+        if (part == 0 || part < -ESPRESSO_MAX_SET_SIZE ||
+            part > ESPRESSO_MAX_SET_SIZE ||
+            ABS(part) > ESPRESSO_MAX_SET_SIZE - cube.size)
+            fatal("cube size exceeds packed set representation");
+        cube.size += ABS(part);
+    }
 
     cube.num_mv_vars = cube.num_vars - cube.num_binary_vars;
     cube.output = cube.num_mv_vars > 0 ? cube.num_vars - 1 : -1;

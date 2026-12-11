@@ -1,5 +1,6 @@
 #include "port.h"
 #include "sparse_int.h"
+#include <limits.h>
 
 /*
  *  free-lists are only used if 'FAST_AND_LOOSE' is set; this is because
@@ -357,7 +358,8 @@ int sm_read(FILE * fp, sm_matrix ** A)
         err = fscanf(fp, "%d %d", &i, &j);
         if (err == EOF) {
             return 1;
-        } else if (err != 2) {
+        } else if (err != 2 || i < 0 || j < 0 ||
+                   i >= INT_MAX / 2 || j >= INT_MAX / 2) {
             return 0;
         }
         (void)sm_insert(*A, i, j);
@@ -371,20 +373,25 @@ int sm_read_compressed(FILE * fp, sm_matrix ** A)
     unsigned long x;
 
     *A = sm_alloc();
-    if (fscanf(fp, "%d %d", &nrows, &ncols) != 2) {
+    if (fscanf(fp, "%d %d", &nrows, &ncols) != 2 ||
+        nrows < 0 || ncols < 0 || nrows >= INT_MAX / 2 ||
+        ncols >= INT_MAX / 2) {
         return 0;
     }
-    sm_resize(*A, nrows, ncols);
+
+    /* Allocate rows and columns only when an actual element is read. */
 
     for (i = 0; i < nrows; i++) {
         if (fscanf(fp, "%lx", &x) != 1) {
             return 0;
         }
         for (j = 0; j < ncols; j += 32) {
-            if (fscanf(fp, "%lx", &x) != 1) {
+            if (fscanf(fp, "%lx", &x) != 1 || x > 0xffffffffUL) {
                 return 0;
             }
             for (k = j; x != 0; x >>= 1, k++) {
+                if (k >= ncols)
+                    return 0;
                 if (x & 1) {
                     (void)sm_insert(*A, i, k);
                 }

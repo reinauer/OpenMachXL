@@ -298,9 +298,9 @@ static void compl_lift_onset_complex(pset * A1, pset_family T, int var)
 
             (void)set_diff(xlower, cube.var_mask[var], xlower);
             (void)set_or(a, a, xlower);
-            free_cube(xlower);
         }
     }
+    free_cube(xlower);
 }
 
 /*

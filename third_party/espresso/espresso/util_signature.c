@@ -27,9 +27,14 @@ void set_time_limit(int seconds)
 #ifdef _WIN32
     (void)seconds; /* no CPU time limit */
 #else
-    struct rlimit rlp_st, *rlp = &rlp_st;
-    rlp->rlim_cur = seconds;
-    setrlimit(RLIMIT_CPU, rlp);
+    struct rlimit limit;
+
+    if (seconds < 0 || getrlimit(RLIMIT_CPU, &limit) != 0)
+        return;
+    limit.rlim_cur = (rlim_t)seconds;
+    if (limit.rlim_max != RLIM_INFINITY && limit.rlim_cur > limit.rlim_max)
+        limit.rlim_cur = limit.rlim_max;
+    (void)setrlimit(RLIMIT_CPU, &limit);
 #endif
 }
 
@@ -46,7 +51,7 @@ void print_cover(pset_family F, char * name)
 /* sf_equal: Check equality of two set families */
 int sf_equal(pset_family F1, pset_family F2)
 {
-    int i;
+    int i, equal = TRUE;
     int count = F1->count;
     pcube *list1, *list2;
 
@@ -59,11 +64,14 @@ int sf_equal(pset_family F1, pset_family F2)
 
     for (i = 0; i < count; i++) {
         if (!setp_equal(list1[i], list2[i])) {
-            return FALSE;
+            equal = FALSE;
+            break;
         }
     }
 
-    return TRUE;
+    FREE(list1);
+    FREE(list2);
+    return equal;
 }
 
 /* time_usage:
