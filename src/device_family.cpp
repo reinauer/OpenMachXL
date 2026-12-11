@@ -27,9 +27,16 @@ const std::vector<MachDeviceLayout>& device_layout_table()
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
 #endif
+        const auto lookup = [&](const std::string& name) -> MachDeviceLayout& {
+            const auto found = std::find_if(data.begin(), data.end(),
+                                            [&](const auto& item) { return item.device == name; });
+            if (found == data.end())
+                throw std::logic_error("device tables reference an unknown layout: " + name);
+            return *found;
+        };
         for (const auto alias : {121u, 131u, 221u, 446u}) {
             const auto source = "MACH" + std::to_string(alias - 1);
-            auto item   = *std::find_if(data.begin(), data.end(), [&](const auto& d) { return d.device == source; });
+            auto item   = lookup(source);
             item.device = "MACH" + std::to_string(alias);
             item.electrical_count = item.electrical_prefix_count + item.blocks * item.cells;
             data.push_back(std::move(item));
@@ -49,7 +56,7 @@ const std::vector<MachDeviceLayout>& device_layout_table()
         // MACH446 writes the Lattice form and follows the Lattice fitter;
         // MACHXL's per-macrocell form and MACHFITR's rules stay available
         // for --compatibility.
-        auto& mach446 = *std::find_if(data.begin(), data.end(), [](const auto& d) { return d.device == "MACH446"; });
+        auto& mach446 = lookup("MACH446");
         mach446.legacy_electrical_count = mach446.electrical_count;
         lattice(mach446);
         struct Package
@@ -63,7 +70,7 @@ const std::vector<MachDeviceLayout>& device_layout_table()
 #include "device_lattice_tables.inc"
         };
         for (const auto& package : packages) {
-            auto item = *std::find_if(data.begin(), data.end(), [&](const auto& d) { return d.device == package.die; });
+            auto item = lookup(package.die);
             require_valid_encoding(item.io_pins.size() == package.io_pins.size() &&
                                        item.dedicated_pins.size() == package.dedicated_pins.size() &&
                                        item.clock_pins.size() == package.clock_pins.size(),
@@ -112,7 +119,7 @@ const std::vector<MachDeviceLayout>& device_layout_table()
         for (const auto& die : dies) {
             const auto selects = expand(die.select_runs), product_rows = expand(die.product_row_runs);
             const auto macrocell_words = expand(die.macrocell_word_runs), control_bits = expand(die.control_bit_runs);
-            auto item   = *std::find_if(data.begin(), data.end(), [&](const auto& d) { return d.device == die.rules; });
+            auto item   = lookup(die.rules);
             item.device = die.device;
             item.die    = die.rules;
             item.package           = die.device;

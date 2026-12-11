@@ -715,6 +715,8 @@ void ModernFit::select_clocks()
         candidate.name   = name;
         ++candidate.users;
         const auto pin = std::find_if(declared.begin(), declared.end(), [&](const auto* p) { return p->name == name; });
+        if (pin == declared.end())
+            unsupported("clock input has no declaration: " + name);
         const bool fixed_global =
             (*pin)->number && std::find(d.clock_pins.begin(), d.clock_pins.end(), (*pin)->number) != d.clock_pins.end();
         candidate.excluded |= demoted_clocks.count(name) || (*pin)->node || outputs.count(name) ||
@@ -798,6 +800,8 @@ void ModernFit::describe_output(Mach111PlaceSignal& s, const Pin* pin)
                 s.paired_output = true;
                 const auto node = std::find_if(design.pins.begin(), design.pins.end(),
                                                [&](const auto& p) { return p.name == alias.first; });
+                if (node == design.pins.end())
+                    unsupported("paired node has no declaration: " + alias.first);
                 if (node->number) {
                     if (s.fixed_cell >= 0 && s.fixed_cell != int(node->number) - 2)
                         unsupported("conflicting paired node locations");
@@ -1315,11 +1319,13 @@ bool ModernCandidate::input_pair_phase_flip(const std::string& name)
 {
     if (!design.dos_compatibility || !automatic_input_pairs.count(name) || !controls[name].count("C"))
         return false;
-    const auto& data  = pla.terms[outputs.at(name).column].front();
-    const auto& clock = pla.terms[controls[name].at("C")].front();
+    const auto& data  = pla.terms[outputs.at(name).column];
+    const auto& clock = pla.terms[controls[name].at("C")];
+    const auto data_input = required_single_literal(data);
+    const auto clock_input = required_single_literal(clock);
     // DOS input pairing mistakenly reads data polarity using the clock
     // product index. Compatibility mode preserves that indexing defect.
-    return (data[data.find_first_not_of('-')] == '0') != (clock[clock.find_first_not_of('-')] == '0');
+    return (data.front()[data_input] == '0') != (clock.front()[clock_input] == '0');
 }
 
 std::vector<unsigned> ModernCandidate::group_members(unsigned io) const
@@ -1525,8 +1531,9 @@ void ModernCandidate::clock_input_registers()
         const auto io    = register_ios.at(name);
         unsigned clock   = 0;
         if (controls[name].count("C")) {
-            const auto& term = pla.terms[controls[name].at("C")].front();
-            const auto input = term.find_first_not_of('-');
+            const auto& terms = pla.terms[controls[name].at("C")];
+            const auto input = required_single_literal(terms);
+            const auto& term = terms.front();
             const auto* pin  = pins.at(pla.inputs[input]);
             const auto at    = std::find(d.clock_pins.begin(), d.clock_pins.end(), pin->number);
             if (at == d.clock_pins.end())
@@ -1777,9 +1784,10 @@ void ModernCandidate::select_input_source(unsigned i)
     }
     if (input_register) {
         const auto& out  = outputs.at(name);
-        const auto& term = pla.terms[out.column].front();
+        const auto& terms = pla.terms[out.column];
+        const auto input = required_single_literal(terms);
         phase            = out.inverted != pins.at(input_registers.at(name))->inverted;
-        phase            = (phase != (term[term.find_first_not_of('-')] == '0')) != input_pair_phase_flip(name);
+        phase            = (phase != (terms.front()[input] == '0')) != input_pair_phase_flip(name);
     }
     inverted.push_back(phase);
     if (!mach355 && !pin->node && !feedback && !input_pairs.count(name)) {
@@ -2443,9 +2451,10 @@ void ModernCandidate::build_simulation_model(FuseImage& image)
         if (input_registers.count(out.name)) {
             auto& model          = image.simulation_model.registers[out.name];
             model.input_register = true;
-            const auto& term     = pla.terms[out.column].front();
+            const auto& terms    = pla.terms[out.column];
+            const auto input     = required_single_literal(terms);
             const bool phase = ((pins.at(out.name)->inverted != pins.at(input_registers.at(out.name))->inverted) !=
-                                (term[term.find_first_not_of('-')] == '0')) != input_pair_phase_flip(out.name);
+                                (terms.front()[input] == '0')) != input_pair_phase_flip(out.name);
             model.power_up = model.reset_value = simulation_bit(phase);
             model.preset_value                 = simulation_bit(!phase);
             model.next_state                   = simulation_cover(pla.inputs, pla.terms[out.column]);
@@ -2477,7 +2486,7 @@ void ModernCandidate::build_simulation_model(FuseImage& image)
             const auto& pad = output_aliases.at(out.name);
             phase           = (out.negative != outputs.at(pad).negative) != pins.at(pad)->inverted;
         }
-        const bool swapped = (!(modes[cell] & 64)) != phase;
+        const bool swapped = ((modes[cell] & 64) == 0) != phase;
         model.power_up = model.reset_value = simulation_bit(swapped);
         model.preset_value                 = simulation_bit(!swapped);
         model.next_state =
