@@ -1,17 +1,19 @@
 #include "frontend.hpp"
-#include "logic.hpp"
 #include "device_family.hpp"
 #include "device_mach5.hpp"
+#include "logic.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <functional>
 #include <iomanip>
+#include <iterator>
 #include <limits>
 #include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -179,7 +181,7 @@ std::string expand_aliases(const std::string& text, const std::map<std::string, 
     std::string out;
     std::size_t previous = 0;
     for (std::sregex_iterator i(text.begin(), text.end(), word), end; i != end; ++i) {
-        auto match = *i;
+        const auto& match = *i;
         out += text.substr(previous, match.position() - previous);
         auto found = aliases.find(match.str());
         if (found == aliases.end())
@@ -190,7 +192,7 @@ std::string expand_aliases(const std::string& text, const std::map<std::string, 
             auto next = active;
             next.insert(found->first);
             // STRING is literal substitution: adding parentheses changes semantics.
-            out += expand_aliases(found->second, aliases, next);
+            out += expand_aliases(found->second, aliases, std::move(next));
         }
         if (out.size() > 1024 * 1024)
             fail("STRING expansion exceeds 1 MiB");
@@ -205,7 +207,7 @@ std::string select_vector_element(const std::string& text, std::size_t index, st
     std::string out;
     std::size_t previous = 0;
     for (std::sregex_iterator i(text.begin(), text.end(), vector), end; i != end; ++i) {
-        auto m        = *i;
+        const auto& m = *i;
         auto expanded = expand_signal_names(m.str());
         if (expanded.size() != 1 && expanded.size() != width)
             fail("Vector width mismatch in " + m.str());
@@ -253,7 +255,7 @@ std::vector<Token> tokenize(const std::string& s)
         auto token = s.substr(start, i - start);
         token.erase(std::remove_if(token.begin(), token.end(), [](unsigned char c) { return std::isspace(c); }),
                     token.end());
-        result.push_back({token, start});
+        result.push_back({std::move(token), start});
     }
     result.push_back({"", s.size()});
     return result;
@@ -264,7 +266,7 @@ ExprPtr negate(ExprPtr e)
         return make_constant(!e->value);
     if (e->kind == ExprKind::Not)
         return e->left;
-    return make_not(e);
+    return make_not(std::move(e));
 }
 ExprPtr conjunction(ExprPtr a, ExprPtr b)
 {
@@ -278,7 +280,7 @@ ExprPtr conjunction(ExprPtr a, ExprPtr b)
             return a;
         return b;
     }
-    return make_binary(ExprKind::And, a, b);
+    return make_binary(ExprKind::And, std::move(a), std::move(b));
 }
 ExprPtr disjunction(ExprPtr a, ExprPtr b)
 {
@@ -292,7 +294,7 @@ ExprPtr disjunction(ExprPtr a, ExprPtr b)
             return b;
         return a;
     }
-    return make_binary(ExprKind::Or, a, b);
+    return make_binary(ExprKind::Or, std::move(a), std::move(b));
 }
 
 // Numeric constants are permitted only as a complete assignment or a
@@ -419,7 +421,7 @@ class SynthesisParser
         }
         if (depth)
             fail("Unclosed expression");
-        return trim(s);
+        return trim(std::move(s));
     }
     std::string compact(std::string s)
     {
@@ -428,7 +430,7 @@ class SynthesisParser
     }
     ExprPtr expression(std::string s, std::size_t bit = 0, std::size_t width = 1)
     {
-        s = compact(s);
+        s = compact(std::move(s));
         if (is_numeric_literal(s) && s.find_first_of("*+/:()") == std::string::npos) {
             auto n = parse_numeric_literal(s);
             if (width < 64 && (n >> width))
@@ -475,11 +477,11 @@ class SynthesisParser
                 return make_binary(v->kind, resolve(v->left), resolve(v->right));
             return v;
         };
-        return resolve(e);
+        return resolve(std::move(e));
     }
     std::vector<std::string> selector(std::string s)
     {
-        s = compact(s);
+        s = compact(std::move(s));
         if (s.size() > 1 && s.front() == '(' && s.back() == ')')
             s = s.substr(1, s.size() - 2);
         std::vector<std::string> out;
@@ -500,7 +502,7 @@ class SynthesisParser
                 bool inv  = !part.empty() && part[0] == '/';
                 if (inv)
                     part.erase(0, 1);
-                for (auto name : names(part)) {
+                for (const auto& name : names(part)) {
                     pin(name);
                     out.push_back(inv ? "/" + name : name);
                 }
@@ -519,8 +521,8 @@ class SynthesisParser
         for (std::size_t i = 0; i < bits.size(); ++i) {
             auto b = expression(bits[i]);
             if (!((n >> (bits.size() - i - 1)) & 1))
-                b = negate(b);
-            e = conjunction(b, e);
+                b = negate(std::move(b));
+            e = conjunction(std::move(b), std::move(e));
         }
         return e;
     }
@@ -554,10 +556,10 @@ class SynthesisParser
                     continue;
                 auto lit = expression(bits[i]);
                 if (c == '0')
-                    lit = negate(lit);
-                term = conjunction(lit, term);
+                    lit = negate(std::move(lit));
+                term = conjunction(std::move(lit), std::move(term));
             }
-            result = disjunction(term, result);
+            result = disjunction(std::move(term), std::move(result));
         };
         unsigned common = 0;
         while (common < 32 && low[common] == high[common])
@@ -627,7 +629,7 @@ class SynthesisParser
     }
     ExprPtr condition(std::string s)
     {
-        s = compact(s);
+        s = compact(std::move(s));
         while (s.size() > 1 && s.front() == '(' && s.back() == ')') {
             unsigned depth = 0;
             bool whole     = true;
@@ -650,7 +652,7 @@ class SynthesisParser
         }
         auto eq = s.find('=');
         if (eq == std::string::npos)
-            return expression(s);
+            return expression(std::move(s));
         return equal(selector(s.substr(0, eq)), parse_numeric_literal(compact(s.substr(eq + 1))));
     }
     std::string resolve_function(Pin& p, std::string f, const std::string& op)
@@ -695,11 +697,11 @@ class SynthesisParser
     ExprPtr guarded(ExprPtr value, ExprPtr fallback)
     {
         if (guards.empty())
-            return conjunction(value, fallback);
+            return conjunction(std::move(value), std::move(fallback));
         // Apply the innermost branch first and wrap each outer branch around
         // that result. Preserve these AND boundaries for ordered products.
         for (auto g = guards.rbegin(); g != guards.rend(); ++g)
-            value = conjunction(value, *g);
+            value = conjunction(std::move(value), *g);
         return value;
     }
     void add(const std::string& signal, const std::string& function, ExprPtr value, ExprPtr guard, bool negative,
@@ -711,41 +713,44 @@ class SynthesisParser
             Equation e;
             e.signal     = signal;
             e.function   = function;
-            e.expression = guarded(value, guard);
+            e.expression = guarded(std::move(value), guard);
             e.source_clauses.push_back(e.expression);
             e.inverted    = negative;
             e.minimize    = minimize;
-            e.care        = options.conditional_default_off ? make_constant(true) : guard;
+            e.care        = options.conditional_default_off ? make_constant(true) : std::move(guard);
             assigned[key] = design.equations.size();
-            design.equations.push_back(e);
+            design.equations.push_back(std::move(e));
         } else {
             auto& e = design.equations[old->second];
             if (e.inverted != negative) {
                 if (!literal_assignment) {
-                    auto term             = guarded(value, guard);
-                    e.opposite_expression = e.opposite_expression ? disjunction(e.opposite_expression, term) : term;
-                    e.opposite_care       = e.opposite_care ? disjunction(e.opposite_care, guard) : guard;
-                    e.opposite_minimize   = minimize;
+                    auto term             = guarded(std::move(value), guard);
+                    e.opposite_expression = e.opposite_expression
+                                                ? disjunction(std::move(e.opposite_expression), std::move(term))
+                                                : std::move(term);
+                    e.opposite_care =
+                        e.opposite_care ? disjunction(std::move(e.opposite_care), std::move(guard)) : std::move(guard);
+                    e.opposite_minimize = minimize;
                     return;
                 }
-                value = negate(value);
+                value = negate(std::move(value));
             }
             // Only a control inherited through a primary copy is replaced.
             // Every other repeated assignment adds a term, including one that
             // copies its own target with braces.
             const bool replace = e.inherited;
             e.inherited        = false;
-            auto clause        = guarded(value, guard);
+            auto clause        = guarded(std::move(value), guard);
             if (replace)
                 e.source_clauses.clear();
             e.source_clauses.push_back(clause);
             // Prepend repeated contributions as value * guard, with a right-hand
             // chain of older branches.
             bool prepend = source_assignment || !guards.empty() || guard->kind != ExprKind::Constant || !guard->value;
-            e.expression = replace   ? clause
-                           : prepend ? disjunction(clause, e.expression)
-                                     : disjunction(e.expression, clause);
-            e.care       = disjunction(e.care, guard);
+            e.expression = replace   ? std::move(clause)
+                           : prepend ? disjunction(std::move(clause), std::move(e.expression))
+                                     : disjunction(std::move(e.expression), std::move(clause));
+            e.care       = disjunction(std::move(e.care), std::move(guard));
             e.minimize   = minimize;
         }
     }
@@ -775,7 +780,7 @@ class SynthesisParser
                 inv   = inv != !value->value;
                 value = make_constant(true);
             }
-            add(name, function, value, guard, inv, is_numeric_literal(compact(rhs)), true);
+            add(name, function, std::move(value), guard, inv, is_numeric_literal(compact(rhs)), true);
             // A primary function copy inherits auxiliary controls. Explicit
             // controls later in the source replace copied values.
             if (f.empty() && compact(rhs).front() == '{' && compact(rhs).back() == '}') {
@@ -789,7 +794,7 @@ class SynthesisParser
                             e.signal                   = name;
                             e.inherited                = true;
                             assigned[name + "." + ctl] = design.equations.size();
-                            design.equations.push_back(e);
+                            design.equations.push_back(std::move(e));
                         }
                     }
             }
@@ -798,7 +803,7 @@ class SynthesisParser
     void scoped_statement(ExprPtr predicate, ExprPtr guard)
     {
         guards.push_back(predicate);
-        statement(conjunction(guard, predicate));
+        statement(conjunction(std::move(guard), std::move(predicate)));
         guards.pop_back();
     }
     void statement(ExprPtr guard)
@@ -828,7 +833,7 @@ class SynthesisParser
             if (take("ELSE")) {
                 if (tok() != "BEGIN")
                     fail("ELSE requires BEGIN ... END");
-                scoped_statement(negate(c), guard);
+                scoped_statement(negate(std::move(c)), std::move(guard));
             }
             return;
         }
@@ -858,12 +863,12 @@ class SynthesisParser
                         c = equal(bits, value);
                     } else
                         c = interval(bits, std::min(first, last), std::max(first, last), branch_index);
-                    covered = disjunction(covered, c);
+                    covered = disjunction(std::move(covered), c);
                 }
                 expect(":");
                 if (tok() != "BEGIN")
                     fail("CASE branch requires BEGIN ... END");
-                scoped_statement(c, guard);
+                scoped_statement(std::move(c), guard);
                 ++branch_index;
             }
             return;
@@ -876,7 +881,7 @@ class SynthesisParser
             minimize = true;
             return;
         }
-        assignment(guard);
+        assignment(std::move(guard));
     }
     // Expands a STATE segment: its directives, state codes and transition
     // and output equations, into equations of the state bits and outputs.
@@ -907,7 +912,7 @@ class SynthesisParser
                     auto rhs = collect({}, true);
                     if (conditions.count(name))
                         fail("Duplicate CONDITION: " + name);
-                    conditions.emplace(name, expression(rhs));
+                    conditions.emplace(std::move(name), expression(std::move(rhs)));
                 }
             read_encodings();
             collect_mention_order();
@@ -971,7 +976,7 @@ class SynthesisParser
         {
             return parser.collect(stops, boundary);
         }
-        ExprPtr expression(const std::string& s) { return parser.expression(s); }
+        ExprPtr expression(std::string s) { return parser.expression(std::move(s)); }
         Pin& pin(const std::string& name) { return parser.pin(name); }
         std::vector<std::string> names(const std::string& name) { return parser.names(name); }
         std::string resolve_function(Pin& p, const std::string& f, const std::string& op)
@@ -980,7 +985,7 @@ class SynthesisParser
         }
         void add(const std::string& signal, const std::string& function, ExprPtr value, ExprPtr guard, bool negative)
         {
-            parser.add(signal, function, value, guard, negative);
+            parser.add(signal, function, std::move(value), std::move(guard), negative);
         }
 
         // The directives and equations before CONDITIONS.
@@ -1018,7 +1023,7 @@ class SynthesisParser
                     if (function == "OUTF") {
                         if (op != ":=" || !startup_outputs.empty())
                             fail("Expected one START_UP.OUTF := output list");
-                        startup_outputs = rhs;
+                        startup_outputs = std::move(rhs);
                         if (startup_outputs.empty())
                             fail("Missing START_UP.OUTF output list");
                         continue;
@@ -1030,10 +1035,10 @@ class SynthesisParser
                         fail("START_UP requires one POWER_UP destination");
                     if (!startup.empty())
                         fail("Duplicate START_UP equation");
-                    startup = branch[2].text;
+                    startup = std::move(branch[2].text);
                     continue;
                 }
-                records.push_back({name, function, op, rhs});
+                records.push_back({std::move(name), std::move(function), std::move(op), std::move(rhs)});
             }
         }
         // Explicit state codes and the order of the transition equations.
@@ -1045,9 +1050,9 @@ class SynthesisParser
                     auto cubes = sum_of_products(e);
                     if (cubes.size() != 1 || cubes[0].empty())
                         fail("STATE requires explicit literal encoding: " + r.name);
-                    if (!codes.emplace(r.name, cubes[0]).second)
+                    if (!codes.emplace(r.name, std::move(cubes[0])).second)
                         fail("Duplicate STATE encoding: " + r.name);
-                    predicates[r.name] = e;
+                    predicates[r.name] = std::move(e);
                 }
                 if (r.function.empty() && r.op == ":=") {
                     // The original's E1020. A second equation used to be added
@@ -1155,9 +1160,10 @@ class SynthesisParser
                 for (const Product* part : {&product, static_cast<const Product*>(&state)})
                     for (const auto& literal : *part) {
                         auto signal = make_identifier(literal.first);
-                        term        = conjunction(term, literal.second ? signal : negate(signal));
+                        term        = conjunction(std::move(term),
+                                                  literal.second ? std::move(signal) : negate(std::move(signal)));
                     }
-                sum = disjunction(sum, term);
+                sum = disjunction(std::move(sum), std::move(term));
             }
             return sum;
         }
@@ -1177,27 +1183,27 @@ class SynthesisParser
                 if (std::any_of(design.pins.begin(), design.pins.end(), [&](const Pin& p) { return p.name == name; }))
                     fail("Automatic state-bit name is already declared: " + name);
                 Pin p;
-                p.name       = name;
+                p.name       = std::move(name);
                 p.node       = true;
                 p.registered = true;
-                design.pins.push_back(p);
+                design.pins.push_back(std::move(p));
             }
             for (std::size_t index = 0; index < transition_order.size(); ++index) {
                 Cube code;
                 auto predicate = make_constant(true);
                 for (unsigned remaining = width; remaining > 0; --remaining) {
                     const unsigned bit = remaining - 1;
-                    auto name    = "_ST" + std::to_string(bit);
-                    bool value   = (index >> bit) & 1;
-                    code[name]   = value;
-                    auto literal = make_identifier(name);
+                    auto name          = "_ST" + std::to_string(bit);
+                    bool value         = (index >> bit) & 1;
+                    code[name]         = value;
+                    auto literal       = make_identifier(std::move(name));
                     if (!value)
-                        literal = negate(literal);
-                    predicate = conjunction(literal, predicate);
+                        literal = negate(std::move(literal));
+                    predicate = conjunction(std::move(literal), std::move(predicate));
                 }
-                if (!codes.emplace(transition_order[index], code).second)
+                if (!codes.emplace(transition_order[index], std::move(code)).second)
                     fail("Duplicate STATE transition: " + transition_order[index]);
-                predicates[transition_order[index]] = predicate;
+                predicates[transition_order[index]] = std::move(predicate);
             }
         }
         // START_UP gives the power-up state.
@@ -1212,7 +1218,7 @@ class SynthesisParser
                 // Explicit codes retain their encoding and constrain register phase.
                 if (!options.dos_compatibility) {
                     if (automatic) {
-                        auto first = transition_order.front();
+                        const auto& first = transition_order.front();
                         std::swap(codes[first], codes[startup]);
                         std::swap(predicates[first], predicates[startup]);
                     } else {
@@ -1290,7 +1296,8 @@ class SynthesisParser
                             ? disjunction(generated.pairing_opposite_expression, guard)
                             : guard;
                 if (automatic || state_bits.count(value.first))
-                    generated.expression = disjunction(previous, value.second ? guard : make_constant(false));
+                    generated.expression =
+                        disjunction(std::move(previous), value.second ? guard : make_constant(false));
                 if (!clock.empty() && (p.registered || p.latched) && state_clocked.insert(value.first).second)
                     add(value.first, "C", expression(clock), make_constant(true), false);
             }
@@ -1301,7 +1308,7 @@ class SynthesisParser
             Cube values;
             bool inverted = false;
             for (const auto& token : tokenize(s)) {
-                auto value = token.text;
+                const auto& value = token.text;
                 if (value.empty())
                     break;
                 if (value == "/") {
@@ -1325,9 +1332,9 @@ class SynthesisParser
                 fail("Missing complemented STATE output");
             return values;
         }
-        void output_drive(const std::string& state, const Cube& values, ExprPtr condition, ExprPtr guard)
+        void output_drive(const std::string& state, const Cube& values, const ExprPtr& condition, ExprPtr guard)
         {
-            drive(values, guard);
+            drive(values, std::move(guard));
             for (const auto& value : values) {
                 auto& coverage = output_coverage[state][value.first];
                 coverage       = coverage ? disjunction(coverage, condition) : condition;
@@ -1340,7 +1347,7 @@ class SynthesisParser
                 return;
             if (!codes.count(r.name))
                 fail("Missing STATE encoding: " + r.name);
-            auto active = predicates.at(r.name);
+            const auto& active = predicates.at(r.name);
             if (r.function == "OUTF" && !mealy) {
                 auto values = decode(r.rhs);
                 if (r.op == ":=")
@@ -1385,7 +1392,7 @@ class SynthesisParser
                     if (words.size() != name + 1)
                         fail("P88: Unexpected reserved word or operator " +
                              (words.size() > name + 1 ? words[name + 1] : std::string("->")));
-                    cond = expression(text);
+                    cond = expression(std::move(text));
                     // E1250/E1260: the conditions of one equation must exclude
                     // each other, whatever their destinations are.
                     for (const auto& earlier : branch_conditions)
@@ -1394,7 +1401,7 @@ class SynthesisParser
                                      ? "E1260: Conflicting conditions in output equation of state " + r.name
                                      : "E1250: Conflicting conditions in transition equation of state " + r.name);
                     branch_conditions.push_back(cond);
-                    covered = disjunction(covered, cond);
+                    covered = disjunction(std::move(covered), cond);
                 }
                 std::string target;
                 while (!branches[at].text.empty() && branches[at].text != "+" && branches[at].text != "+->")
@@ -1413,11 +1420,11 @@ class SynthesisParser
                                 output.latched    = false;
                             }
                         }
-                    output_drive(r.name, values, cond, guard);
+                    output_drive(r.name, values, cond, std::move(guard));
                 } else {
                     if (!codes.count(target))
                         fail("Unknown destination STATE: " + target);
-                    drive(codes.at(target), guard);
+                    drive(codes.at(target), std::move(guard));
                 }
             }
             // The global default belongs to transition equations. An output
@@ -1448,26 +1455,26 @@ class SynthesisParser
         void apply_default_outputs()
         {
             for (const auto& name : transition_order) {
-                auto active = predicates.at(name);
+                const auto& active = predicates.at(name);
                 for (const auto& value : defaults) {
-                    auto coverage = output_coverage[name][value.first];
-                    auto guard    = coverage ? conjunction(active, negate(coverage)) : active;
-                    drive(Cube{{value.first, value.second}}, guard);
+                    const auto& coverage = output_coverage[name][value.first];
+                    auto guard           = coverage ? conjunction(active, negate(coverage)) : active;
+                    drive(Cube{{value.first, value.second}}, std::move(guard));
                 }
                 for (const auto& value : holds) {
                     if (defaults.count(value.first))
                         fail("OUTPUT_HOLD conflicts with DEFAULT_OUTPUT: " + value.first);
-                    auto coverage = output_coverage[name][value.first];
-                    auto guard    = coverage ? conjunction(active, negate(coverage)) : active;
-                    auto& p       = pin(value.first);
-                    auto function = resolve_function(p, "", "=");
-                    auto key      = value.first + "." + function;
-                    auto old      = assigned.find(key);
+                    const auto& coverage = output_coverage[name][value.first];
+                    auto guard           = coverage ? conjunction(active, negate(coverage)) : active;
+                    auto& p              = pin(value.first);
+                    auto function        = resolve_function(p, "", "=");
+                    auto key             = value.first + "." + function;
+                    auto old             = assigned.find(key);
                     auto old_care = old == assigned.end() ? make_constant(false) : design.equations[old->second].care;
                     add(value.first, function, conjunction(guard, make_identifier(value.first)), make_constant(true),
                         false);
                     if (!options.conditional_default_off)
-                        design.equations[assigned.at(key)].care = disjunction(old_care, guard);
+                        design.equations[assigned.at(key)].care = disjunction(std::move(old_care), std::move(guard));
                     if (!clock.empty() && (p.registered || p.latched) && state_clocked.insert(value.first).second)
                         add(value.first, "C", expression(clock), make_constant(true), false);
                 }
@@ -1681,7 +1688,7 @@ class SynthesisParser
             a.source_clauses = {a.expression};
             a.care           = conjunction(a.care, b.care);
             a.minimize       = a.minimize || b.minimize;
-            lowered.push_back(a);
+            lowered.push_back(std::move(a));
         }
         if (!lowered.empty()) {
             design.equations.erase(std::remove_if(design.equations.begin(), design.equations.end(),
@@ -2051,6 +2058,7 @@ class PairingResolver
     // through the defective relocation of the original.
     void relocate_compatibility_pairs()
     {
+        // Keep the original reservations while pairing adds new entries.
         const auto explicit_pairs = paired;
         const auto& layout        = mach_device_layout(design.device);
         const unsigned ios        = unsigned(layout.io_pins.size()) / layout.blocks;
@@ -2313,7 +2321,7 @@ std::string extract_aliases(const std::string& declarations, std::map<std::strin
     std::string filtered;
     std::size_t previous = 0;
     for (std::sregex_iterator i(declarations.begin(), declarations.end(), string_alias_pattern()), end; i != end; ++i) {
-        auto m = *i;
+        const auto& m = *i;
         filtered += declarations.substr(previous, m.position() - previous) + "\n";
         validate_declared_name(upper(m[2]), "STRING");
         if (!aliases.emplace(upper(m[2]), upper(m[3])).second)
@@ -2599,26 +2607,26 @@ void parse_pin_declaration(Design& design, const std::string& key, const std::st
         p.storage_declared = storage_declared;
         if (!pairs.empty())
             p.pair = pairs[i];
-        design.pins.push_back(p);
+        design.pins.push_back(std::move(p));
     }
 }
 
 void parse_declaration(Design& design, std::string line, std::set<std::string>& declared,
                        std::map<std::string, std::vector<std::string>>& groups)
 {
-    line = trim(line);
+    line = trim(std::move(line));
     if (line.empty())
         return;
     line = std::regex_replace(line, glued_location_pattern(), "$1 ?");
     std::stringstream fields(line);
     std::string key, value;
     fields >> key;
-    key = upper(key);
+    key = upper(std::move(key));
     std::getline(fields, value);
-    value = trim(value);
+    value = trim(std::move(value));
     if (key == "TITLE" || key == "PATTERN" || key == "REVISION" || key == "AUTHOR" || key == "COMPANY" ||
         key == "DATE") {
-        if (!design.metadata.emplace(key, value).second)
+        if (!design.metadata.emplace(key, std::move(value)).second)
             fail("Duplicate metadata: " + key);
     } else if (key == "CHIP") {
         std::stringstream chip(upper(value));
@@ -2641,14 +2649,14 @@ void parse_declaration(Design& design, std::string line, std::set<std::string>& 
             bool inv = member[0] == '/';
             if (inv)
                 member.erase(0, 1);
-            for (auto s : expand_signal_names(member))
+            for (const auto& s : expand_signal_names(member))
                 members.push_back(inv ? "/" + s : s);
         }
         if (members.empty() || !groups.emplace(name, members).second)
             fail("Invalid/duplicate GROUP: " + name);
-        design.groups.emplace_back(name, members);
+        design.groups.emplace_back(std::move(name), std::move(members));
     } else if (key == "SIGNATURE") {
-        design.signature = value;
+        design.signature = std::move(value);
         if (!design.signature.empty() && design.signature[0] == '=')
             design.signature = trim(design.signature.substr(1));
     } else
@@ -2666,7 +2674,7 @@ void append_auxiliary_simulation(Design& design, const std::map<std::string, std
     for (std::sregex_iterator i(auxiliary_declarations.begin(), auxiliary_declarations.end(), string_alias_pattern()),
          end;
          i != end; ++i) {
-        auto m = *i;
+        const auto& m = *i;
         remainder += auxiliary_declarations.substr(consumed, m.position() - consumed);
         validate_declared_name(upper(m[2]), "STRING");
         if (!auxiliary_aliases.emplace(upper(m[2]), upper(m[3])).second)
@@ -2674,7 +2682,7 @@ void append_auxiliary_simulation(Design& design, const std::map<std::string, std
         consumed = m.position() + m.length();
     }
     remainder += auxiliary_declarations.substr(consumed);
-    if (!trim(remainder).empty())
+    if (!trim(std::move(remainder)).empty())
         fail("Unsupported declaration before auxiliary SIMULATION section");
     design.simulation += "\n" + expand_aliases(auxiliary_commands, auxiliary_aliases);
 }
@@ -2743,7 +2751,7 @@ Design parse_design(const std::string& source, FrontendOptions options, const st
     std::stringstream lines(join_declarations(filtered));
     std::string line;
     while (std::getline(lines, line))
-        parse_declaration(design, line, declared, groups);
+        parse_declaration(design, std::move(line), declared, groups);
     if (design.chip.empty())
         fail("Missing CHIP declaration");
     if (design.pins.empty())
@@ -2751,7 +2759,7 @@ Design parse_design(const std::string& source, FrontendOptions options, const st
     design.simulation = expand_aliases(design.simulation, aliases);
     if (auxiliary_simulation)
         append_auxiliary_simulation(design, aliases, auxiliary_declarations, auxiliary_commands);
-    SynthesisParser(design, options, groups).run(expand_aliases(body, aliases));
+    SynthesisParser(design, options, std::move(groups)).run(expand_aliases(body, aliases));
     resolve_pairing(design, options);
     check_group_members(design);
     if (mach_family(design.device) == '5') {
@@ -2801,10 +2809,10 @@ ExprPtr expression_from_cover(const Sop& cover)
         for (const auto& literal : *cube) {
             auto term = make_identifier(literal.first);
             if (!literal.second)
-                term = negate(term);
-            product = conjunction(product, term);
+                term = negate(std::move(term));
+            product = conjunction(std::move(product), std::move(term));
         }
-        expression = disjunction(product, expression);
+        expression = disjunction(std::move(product), std::move(expression));
     }
     return expression;
 }
@@ -2951,8 +2959,8 @@ class PlaEmitter
         order_signals();
         std::set<std::string> processed_signals;
         for (const auto& ordered_signal : signal_order) {
-            auto pair         = paired_gate_owner.find(ordered_signal);
-            const auto signal = pair == paired_gate_owner.end() ? ordered_signal : pair->second;
+            auto pair          = paired_gate_owner.find(ordered_signal);
+            const auto& signal = pair == paired_gate_owner.end() ? ordered_signal : pair->second;
             if (!processed_signals.insert(signal).second)
                 continue;
             minimize_signal(signal);
@@ -3056,8 +3064,8 @@ class PlaEmitter
             } else
                 candidate_minimum[e.signal] = std::min(raw_count(d.expression), raw_count(t.expression));
             best_register_signals.insert(e.signal);
-            candidates.push_back(d);
-            candidates.push_back(t);
+            candidates.push_back(std::move(d));
+            candidates.push_back(std::move(t));
         }
         design.equations = std::move(candidates);
     }
@@ -3237,17 +3245,20 @@ class PlaEmitter
             minimized[lk]         = std::move(result.left);
             minimized[rk]         = std::move(result.right);
             ordered_variables[lk] = variables;
-            ordered_variables[rk] = variables;
+            ordered_variables[rk] = std::move(variables);
             if (equation.minimize || !(minimized[lk].size() == 1 && minimized[lk].front().empty()))
                 remember_phase(lk);
             if (equation.minimize || !(minimized[rk].size() == 1 && minimized[rk].front().empty()))
                 remember_phase(rk);
-            hardware_replacements[equation.signal + "." + equation.function] = {left, right};
+            auto& replacement = hardware_replacements[equation.signal + "." + equation.function];
+            replacement.clear();
+            replacement.push_back(std::move(left));
+            replacement.push_back(std::move(right));
         } else {
             auto key       = equation.signal + "." + equation.function;
             minimized[key] = std::move(result.plain);
             remember_phase(key);
-            ordered_variables[key] = variables;
+            ordered_variables[key] = std::move(variables);
         }
         return true;
     }
@@ -3256,14 +3267,16 @@ class PlaEmitter
     {
         Sop cover;
         if (!equation.minimize) {
-            auto clauses = equation.source_clauses;
-            if (clauses.empty())
-                clauses.push_back(equation.expression);
-            for (const auto& clause : clauses) {
+            auto append_clause = [&](const ExprPtr& clause) {
                 auto part = machmin_unreduced_products(clause);
                 std::reverse(part.begin(), part.end());
-                cover.insert(cover.end(), part.begin(), part.end());
-            }
+                cover.insert(cover.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
+            };
+            if (equation.source_clauses.empty())
+                append_clause(equation.expression);
+            else
+                for (const auto& clause : equation.source_clauses)
+                    append_clause(clause);
         } else
             cover = expanded_products(equation.expression);
         if (equation.minimize) {
@@ -3293,9 +3306,9 @@ class PlaEmitter
             if (result.inverted) {
                 auto key = equation.signal + "." + equation.function;
                 if (options.best_polarity && primary && (!hardware_xor || options.external_best_polarity))
-                    phase_flips.insert(key);
+                    phase_flips.insert(std::move(key));
                 else
-                    optimized_inversions.insert(key);
+                    optimized_inversions.insert(std::move(key));
             }
         }
         check_optimizer_term_limit(cover.size());
@@ -3520,7 +3533,7 @@ class PlaEmitter
             pin.name = name;
             pin.node = true;
             design.pins.push_back(pin);
-            pins.push_back(pin);
+            pins.push_back(std::move(pin));
             Equation node;
             node.signal   = name;
             node.function = "COM";
@@ -3553,9 +3566,9 @@ class PlaEmitter
                 node.inverted = options.forced_polarity != 0;
             }
             node.expression = expression_from_cover(moved);
-            design.equations.push_back(node);
+            design.equations.push_back(std::move(node));
             minimized[name + ".COM"] = std::move(moved);
-            variables.push_back(name);
+            variables.push_back(std::move(name));
         }
     }
     // Copies the pad's minimized equations to the output-pair nodes that
