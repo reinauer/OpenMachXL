@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -110,12 +111,12 @@ void TimingAnalysis::read_declarations(const std::string& pla)
                     s.pair = strip_pla_phase(field.substr(slash + 1));
                 if (!signals.count(name))
                     declaration_order.push_back(name);
-                signals[name] = s;
                 Pin pin;
                 pin.name = name;
                 pin.node = !s.pad;
                 pin.pair = s.pair;
-                declarations.pins.push_back(pin);
+                declarations.pins.push_back(std::move(pin));
+                signals[name] = std::move(s);
             }
             continue;
         }
@@ -184,13 +185,13 @@ void TimingAnalysis::apply_fitted_pairs(const Design& design, const FitterReport
     if (fitted && fitted->successful) {
         auto aliases = pla_signal_aliases(design);
         for (const auto& node : fitted->nodes) {
-            const auto name = aliases.count(node.name) ? aliases.at(node.name) : node.name;
+            const auto& name = aliases.count(node.name) ? aliases.at(node.name) : node.name;
             if (signals.count(name))
                 signals[name].input_pair = node.input_register;
             if (node.input_register)
                 for (const auto& pin : fitted->pins)
                     if (int(pin.number) == node.pin) {
-                        auto pad = aliases.count(pin.name) ? aliases.at(pin.name) : pin.name;
+                        const auto& pad = aliases.count(pin.name) ? aliases.at(pin.name) : pin.name;
                         if (signals.count(pad))
                             signals[pad].pair = name;
                     }
@@ -233,7 +234,7 @@ void TimingAnalysis::order_signals()
                 order.push_back(alias);
                 partner[name]  = alias;
                 partner[alias] = name;
-                feedback[name] = alias;
+                feedback[name] = std::move(alias);
             }
         }
     }

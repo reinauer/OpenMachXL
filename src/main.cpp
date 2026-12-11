@@ -28,6 +28,7 @@
 #include <iterator>
 #include <map>
 #include <sstream>
+#include <utility>
 
 namespace {
 std::string read_file(const std::string& path)
@@ -493,7 +494,7 @@ void simulate_fitted(const Invocation& run, const machxl::CompilerSettings& sett
     }
     simulation_options.legacy_set_reset = settings.yes_no("EQN_22V10");
     simulation_options.max_vectors      = 30000;
-    auto result                         = machxl::simulate_design(simulation_design, simulation_options);
+    auto result                         = machxl::simulate_design(simulation_design, std::move(simulation_options));
     if (!reports_path.empty()) {
         history_report = machxl::render_simulation_history(simulation_design, result, pin_map);
         trace_report   = machxl::render_simulation_trace(simulation_design, result, pin_map);
