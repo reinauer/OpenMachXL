@@ -20,7 +20,7 @@ pcover minimize_exact_literals(pset_family F, pset_family D, pset_family R, int 
 
 static pcover do_minimize(pset_family F, pset_family D, pset_family R, int exact_cover, int weighted)
 {
-    pcover newF, E, Rt, Rp;
+    pcover newF, E, Rt, Rp, original = F;
     pset p, last;
     int heur, level, *weights;
     sm_matrix *table;
@@ -41,6 +41,7 @@ static pcover do_minimize(pset_family F, pset_family D, pset_family R, int exact
 
     /* Generate all prime implicants */
     EXEC(F = primes_consensus(cube2list(F, D)), "PRIMES     ", F);
+    free_cover(original);
 
     /* Setup the prime implicant table */
     EXEC(irred_split_cover(F, D, &E, &Rt, &Rp), "ESSENTIALS ", E);

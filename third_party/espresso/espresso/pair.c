@@ -247,6 +247,9 @@ int **find_pairing_cost(pPLA PLA, int strategy)
     pset mask;
     /*    char *s;*/
 
+    if (strategy < 0 || strategy > 3)
+        fatal("invalid pairing strategy");
+
     /* data is returned in the cost array */
     cost_array = ALLOC(int *, cube.num_binary_vars);
     for (i = 0; i < cube.num_binary_vars; i++)
@@ -366,12 +369,13 @@ int greedy_best_cost(int ** cost_array_local, ppair * pair_p)
     total_cost = 0;
 
     while (set_ord(cand) >= 2) {
-        maxcost = -1;
+        besti = bestj = -1;
+        maxcost = 0;
         for (i = 0; i < cube.num_binary_vars; i++) {
             if (is_in_set(cand, i)) {
                 for (j = i + 1; j < cube.num_binary_vars; j++) {
                     if (is_in_set(cand, j)) {
-                        if (cost_array_local[i][j] > maxcost) {
+                        if (besti < 0 || cost_array_local[i][j] > maxcost) {
                             maxcost = cost_array_local[i][j];
                             besti = i;
                             bestj = j;
@@ -416,7 +420,9 @@ void find_best_cost(ppair pair)
     cost = 0;
     for (i = 0; i < pair->cnt; i++)
         cost += cost_array[pair->var1[i] - 1][pair->var2[i] - 1];
-    if (cost > best_cost) {
+    if (best_pair == NULL || cost > best_cost) {
+        if (best_pair != NULL)
+            pair_free(best_pair);
         best_cost = cost;
         best_pair = pair_save(pair, pair->cnt);
     }
@@ -442,7 +448,7 @@ void pair_all(pPLA PLA, int pair_strategy)
 
     global_PLA = PLA;
     pair_minim_strategy = pair_strategy;
-    best_cost = PLA->F->count + 1;
+    best_cost = PLA->F->count;
     best_pair = NULL;
     best_phase = NULL;
     best_F = best_D = best_R = NULL;
@@ -521,7 +527,11 @@ void minimize_pair(ppair pair)
     }
 
     /* see if we have a new best solution */
-    if (global_PLA->F->count < best_cost) {
+    if (best_pair == NULL || global_PLA->F->count < best_cost) {
+        if (best_pair != NULL)
+            pair_free(best_pair);
+        if (best_phase != NULL)
+            set_free(best_phase);
         best_cost = global_PLA->F->count;
         best_pair = pair_save(pair, pair->cnt);
         best_phase =
@@ -553,6 +563,8 @@ void minimize_pair(ppair pair)
     global_PLA->D = Dsave;
     global_PLA->R = Rsave;
     global_PLA->pair = NULL;
+    if (global_PLA->phase != NULL)
+        set_free(global_PLA->phase);
     global_PLA->phase = NULL;
 }
 

@@ -418,19 +418,31 @@ void sf_write(FILE * fp, pset_family A)
 /* sf_read -- read a set family written by sf_write */
 pset_family sf_read(FILE * fp)
 {
-    int i, j;
-    register pset p, last;
+    int i, j, rows, cols;
+    pset p;
     pset_family A;
 
-    (void)fscanf(fp, "%d %d\n", &i, &j);
-    A = sf_new(i, j);
-    A->count = i;
-    foreach_set(A, last, p) {
-        (void)fscanf(fp, "%" SCNx16, p);
-        for (j = 1; j <= LOOP(p); j++)
-            (void)fscanf(fp, "%" SCNx16, p + j);
+    if (fscanf(fp, "%d %d\n", &rows, &cols) != 2 || rows < 0 ||
+        cols < 0 || cols > ESPRESSO_MAX_SET_SIZE)
+        return NULL;
+    A = sf_new(0, cols);
+    p = set_new(cols);
+    for (i = 0; i < rows; i++) {
+        if (fscanf(fp, "%" SCNx16, p) != 1 || LOOP(p) != LOOPINIT(cols))
+            goto invalid;
+        for (j = 1; j <= LOOP(p); j++) {
+            if (fscanf(fp, "%" SCNx16, p + j) != 1)
+                goto invalid;
+        }
+        A = sf_addset(A, p);
     }
+    set_free(p);
     return A;
+
+invalid:
+    set_free(p);
+    sf_free(A);
+    return NULL;
 }
 
 /* set_write -- output a set in an unintelligable manner */
@@ -453,10 +465,12 @@ pset_family sf_bm_read(FILE * fp)
     register pset pdest;
     pset_family A;
 
-    (void)fscanf(fp, "%d %d\n", &rows, &cols);
-    A = sf_new(rows, cols);
+    if (fscanf(fp, "%d %d\n", &rows, &cols) != 2 || rows < 0 ||
+        cols < 0 || cols > ESPRESSO_MAX_SET_SIZE)
+        return NULL;
+    A = sf_new(0, cols);
+    pdest = set_new(cols);
     for (i = 0; i < rows; i++) {
-        pdest = GETSET(A, A->count++);
         (void)set_clear(pdest, A->sf_size);
         for (j = 0; j < cols; j++) {
             switch (getc(fp)) {
@@ -466,14 +480,21 @@ pset_family sf_bm_read(FILE * fp)
                     set_insert(pdest, j);
                     break;
                 default:
-                    fatal("Error reading set family");
+                    goto invalid;
             }
         }
         if (getc(fp) != '\n') {
-            fatal("Error reading set family (at end of line)");
+            goto invalid;
         }
+        A = sf_addset(A, pdest);
     }
+    set_free(pdest);
     return A;
+
+invalid:
+    set_free(pdest);
+    sf_free(A);
+    return NULL;
 }
 
 /* ps1 -- convert a set into a printable string */
@@ -546,7 +567,9 @@ int *sf_count(pset_family A)
     int i, base, *count;
     unsigned int val;
 
-    count = ALLOC(int, A->sf_size);
+    count = ALLOC(int, MAX(A->sf_size, 1));
+    if (count == NULL)
+        fatal("cannot allocate column counts");
     for (i = A->sf_size - 1; i >= 0; i--) {
         count[i] = 0;
     }
@@ -576,7 +599,9 @@ int *sf_count_restricted(pset_family A, pset r)
     int weight;
     pset last;
 
-    count = ALLOC(int, A->sf_size);
+    count = ALLOC(int, MAX(A->sf_size, 1));
+    if (count == NULL)
+        fatal("cannot allocate column counts");
     for (i = A->sf_size - 1; i >= 0; i--) {
         count[i] = 0;
     }
