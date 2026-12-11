@@ -39,10 +39,17 @@ std::string finish_transmission(const std::string& frame)
     return frame + format_hex_word(transmission) + "\r\n";
 }
 
+std::string format_fuse_address(std::size_t start, int digits)
+{
+    std::ostringstream address;
+    address << std::setw(digits) << std::setfill('0') << start;
+    return address.str();
+}
+
 void write_fuse_record(std::ostream& out, const std::vector<std::uint8_t>& fuses, std::size_t start, std::size_t count,
                        int digits = 5)
 {
-    out << 'L' << std::setw(digits) << std::setfill('0') << start << ' ';
+    out << 'L' << format_fuse_address(start, digits) << ' ';
     for (auto n = start; n < start + count; ++n)
         out << char('0' + fuses[n]);
     out << "*\r\n";
@@ -51,7 +58,7 @@ void write_fuse_record(std::ostream& out, const std::vector<std::uint8_t>& fuses
 void write_multiline_fuse_record(std::ostream& out, const FuseImage& image, std::size_t start, unsigned rows,
                                  unsigned width)
 {
-    out << 'L' << std::setw(5) << std::setfill('0') << start;
+    out << 'L' << format_fuse_address(start, 5);
     for (unsigned row = 0; row < rows; ++row) {
         out << "\r\n       ";
         for (unsigned bit = 0; bit < width; ++bit)

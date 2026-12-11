@@ -31,4 +31,15 @@ int main()
         const auto p = parse_pla_text(".i 1\n.o 2\n.ilb A\n.ob X Y\n.p 1\n1 1~\n.e\n");
         assert(!p.malformed && p.terms.size() == 2 && p.terms[1].empty());
     }
+    {
+        // Declared counts never allocate columns absent from the file.
+        for (const auto* count : {"4294967295", "-1", "1000000000"}) {
+            const auto p = parse_pla_text(std::string(".i 1\n.o ") + count +
+                                         "\n.ilb A\n.ob X\n.p 1\n1 1\n.e\n");
+            assert(p.malformed);
+            assert(p.terms.size() == 1 && p.terms[0].empty());
+        }
+        const auto p = parse_pla_text(".i 0\n.o 4294967295\n.p 0\n.e\n");
+        assert(p.malformed && p.terms.empty());
+    }
 }

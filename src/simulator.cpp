@@ -10,6 +10,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -84,7 +85,7 @@ std::vector<std::string> tokenize_simulation(const std::string& source)
                 if (word.back() != ']')
                     error("unclosed signal vector");
             }
-            out.push_back(word);
+            out.push_back(std::move(word));
         } else
             out.emplace_back(1, source[i++]);
     }
@@ -469,13 +470,16 @@ class Simulator
                 bool member_negative = !name.empty() && name[0] == '/';
                 if (member_negative)
                     name.erase(0, 1);
-                auto v =
-                    numeric ? (((data >> (names.size() - bit - 1)) & 1) != negative ? Value::High : Value::Low) : value;
+                auto v = value;
+                if (numeric) {
+                    const bool bit_value = ((data >> (names.size() - bit - 1)) & 1) != 0;
+                    v = bit_value != negative ? Value::High : Value::Low;
+                }
                 if (member_negative)
                     v = invert_value(v);
                 if (!pins.count(name) && !design.simulation_symbols.count(name))
                     error("undeclared signal: " + name);
-                parsed.push_back({name, v});
+                parsed.push_back({std::move(name), v});
             }
         }
         return parsed;
@@ -839,7 +843,7 @@ class Simulator
     }
 
    public:
-    Simulator(const Design& d, SimulationOptions o) : design(d), family(mach_family(d.device)), options(o)
+    Simulator(const Design& d, SimulationOptions o) : design(d), family(mach_family(d.device)), options(std::move(o))
     {
         if (options.fitted_model && !options.fitted_model->unsupported.empty())
             error(options.fitted_model->unsupported);
@@ -949,7 +953,7 @@ class Simulator
                     generated.signal     = entry.first;
                     generated.function   = "COM";
                     generated.expression = entry.second;
-                    fitted_combinatorial.push_back(generated);
+                    fitted_combinatorial.push_back(std::move(generated));
                     primary[entry.first] = &fitted_combinatorial.back();
                     values[entry.first]  = Value::Unknown;
                 }
@@ -986,7 +990,7 @@ class Simulator
 }  // namespace
 SimulationResult simulate_design(const Design& design, SimulationOptions options)
 {
-    return Simulator(design, options).run();
+    return Simulator(design, std::move(options)).run();
 }
 std::vector<std::string> encode_simulation_vectors(const SimulationResult& simulation,
                                                    const SimulationPinMap& placement)

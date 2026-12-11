@@ -2,6 +2,7 @@
 #include "logic.hpp"
 #include <map>
 #include <sstream>
+#include <utility>
 
 namespace machxl {
 PlaText parse_pla_text(const std::string& text)
@@ -35,30 +36,33 @@ PlaText parse_pla_text(const std::string& text)
             const auto outputs = counted_outputs ? output_count : unsigned(p.outputs.size());
             std::string pattern, mask;
             if (inputs) {
-                pattern = token;
+                pattern = std::move(token);
                 fields >> mask;
             } else
-                mask = token;
+                mask = std::move(token);
             if (pattern.size() != inputs || mask.size() != outputs) {
                 p.malformed = true;
                 continue;
             }
-            p.terms.resize(outputs);
+            // The row width has been checked; size storage from the row
+            // actually present rather than an untrusted declared count.
+            p.terms.resize(mask.size());
             for (unsigned out = 0; out < outputs; ++out)
                 if (mask[out] == '1')
                     p.terms[out].push_back(pattern);
             continue;
         } else if (!labels.empty())
-            (labels == ".ilb" ? p.inputs : p.outputs).push_back(token);
+            (labels == ".ilb" ? p.inputs : p.outputs).push_back(std::move(token));
         if (!labels.empty())
             while (fields >> token)
-                (labels == ".ilb" ? p.inputs : p.outputs).push_back(token);
+                (labels == ".ilb" ? p.inputs : p.outputs).push_back(std::move(token));
     }
     if (counted_inputs && p.inputs.size() != input_count && !(p.inputs.empty() && !input_count))
         p.malformed = true;
     if (counted_outputs && p.outputs.size() != output_count)
         p.malformed = true;
-    p.terms.resize(counted_outputs ? output_count : p.outputs.size());
+    // Even a malformed .o directive must not cause an unbounded allocation.
+    p.terms.resize(p.outputs.size());
     return p;
 }
 FitterPla prepare_fitter_pla(Design& design, OptimizerOptions options, const FitterPla* supplied,
