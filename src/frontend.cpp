@@ -268,18 +268,30 @@ ExprPtr negate(ExprPtr e)
 }
 ExprPtr conjunction(ExprPtr a, ExprPtr b)
 {
-    if (a->kind == ExprKind::Constant)
-        return a->value ? b : a;
-    if (b->kind == ExprKind::Constant)
-        return b->value ? a : b;
+    if (a->kind == ExprKind::Constant) {
+        if (a->value)
+            return b;
+        return a;
+    }
+    if (b->kind == ExprKind::Constant) {
+        if (b->value)
+            return a;
+        return b;
+    }
     return make_binary(ExprKind::And, a, b);
 }
 ExprPtr disjunction(ExprPtr a, ExprPtr b)
 {
-    if (a->kind == ExprKind::Constant)
-        return a->value ? a : b;
-    if (b->kind == ExprKind::Constant)
-        return b->value ? b : a;
+    if (a->kind == ExprKind::Constant) {
+        if (a->value)
+            return a;
+        return b;
+    }
+    if (b->kind == ExprKind::Constant) {
+        if (b->value)
+            return b;
+        return a;
+    }
     return make_binary(ExprKind::Or, a, b);
 }
 
@@ -476,8 +488,13 @@ class SynthesisParser
         for (std::size_t i = 0; i <= s.size(); ++i) {
             if (i < s.size() && s[i] == '[')
                 ++depth;
-            if (i < s.size() && s[i] == ']')
+            if (i < s.size() && s[i] == ']') {
+                if (!depth)
+                    fail("Unmatched selector bracket");
                 --depth;
+            }
+            if (i == s.size() && depth)
+                fail("Unclosed selector bracket");
             if (i == s.size() || (s[i] == ',' && !depth)) {
                 auto part = s.substr(first, i - first);
                 bool inv  = !part.empty() && part[0] == '/';
@@ -617,8 +634,11 @@ class SynthesisParser
             for (std::size_t i = 0; i + 1 < s.size(); ++i) {
                 if (s[i] == '(')
                     ++depth;
-                if (s[i] == ')')
+                if (s[i] == ')') {
+                    if (!depth)
+                        fail("Unmatched condition parenthesis");
                     --depth;
+                }
                 if (!depth) {
                     whole = false;
                     break;
@@ -877,8 +897,8 @@ class SynthesisParser
             parser.minimize = true;
             if (take("MOORE_MACHINE"))
                 mealy = false;
-            else
-                take("MEALY_MACHINE");
+            else if (take("MEALY_MACHINE"))
+                mealy = true;
             read_directives();
             if (take("CONDITIONS"))
                 while (!tok().empty()) {
@@ -1147,10 +1167,11 @@ class SynthesisParser
             if (transition_order.size() < 2)
                 fail("Automatic STATE encoding requires at least two states");
             unsigned width = 0;
-            while ((1ULL << width) < transition_order.size())
+            while ((1ULL << width) < transition_order.size()) {
+                if (width == 32)
+                    fail("Automatic STATE encoding exceeds 32 bits");
                 ++width;
-            if (width > 32)
-                fail("Automatic STATE encoding exceeds 32 bits");
+            }
             for (unsigned bit = 0; bit < width; ++bit) {
                 auto name = "_ST" + std::to_string(bit);
                 if (std::any_of(design.pins.begin(), design.pins.end(), [&](const Pin& p) { return p.name == name; }))
@@ -1164,7 +1185,8 @@ class SynthesisParser
             for (std::size_t index = 0; index < transition_order.size(); ++index) {
                 Cube code;
                 auto predicate = make_constant(true);
-                for (unsigned bit = width; bit-- > 0;) {
+                for (unsigned remaining = width; remaining > 0; --remaining) {
+                    const unsigned bit = remaining - 1;
                     auto name    = "_ST" + std::to_string(bit);
                     bool value   = (index >> bit) & 1;
                     code[name]   = value;
@@ -1411,6 +1433,8 @@ class SynthesisParser
                 target = r.name;
             else if (target == "NEXT_STATE") {
                 auto it = std::find(transition_order.begin(), transition_order.end(), r.name);
+                if (it == transition_order.end())
+                    fail("Missing transition for default STATE: " + r.name);
                 ++it;
                 if (it == transition_order.end())
                     it = transition_order.begin();

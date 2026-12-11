@@ -46,6 +46,16 @@ int main() {
         require(evaluate(joined.equations[0].expression,{{"A",false},{"B",true}}),"repeated equations OR their covers");
         auto conditional=parse_design(prefix+"EQUATIONS\nIF A THEN BEGIN Y[0]=B END ELSE BEGIN Y[0]=/B END\n");
         for(bool a:{false,true})for(bool b:{false,true})require(evaluate(conditional.equations[0].expression,{{"A",a},{"B",b}})==(a?b:!b),"IF/ELSE lowering");
+        const std::string wide_prefix="CHIP W MACH435\nPIN ? A[63..0]\nPIN ? Q\nEQUATIONS\n";
+        auto wide=parse_design(wide_prefix+"IF (A[63..0]=#H8000000000000001) THEN BEGIN Q=VCC END\n");
+        std::map<std::string,bool> wide_inputs;
+        for(unsigned bit=0;bit<64;++bit)wide_inputs["A["+std::to_string(bit)+"]"]=bit==0||bit==63;
+        require(evaluate(wide.equations[0].expression,wide_inputs),"64-bit selector preserves both boundary bits");
+        wide_inputs["A[63]"]=false;
+        require(!evaluate(wide.equations[0].expression,wide_inputs),"64-bit selector tests its most significant bit");
+        rejects(prefix+"EQUATIONS\nCASE(A]) BEGIN 0: BEGIN Y[0]=B END END\n");
+        rejects(prefix+"EQUATIONS\nIF ((A)=1)) THEN BEGIN Y[0]=B END\n");
+        rejects("CHIP W MACH435\nPIN ? A[64..0]\nPIN ? Q\nEQUATIONS\nIF A[64..0]=0 THEN BEGIN Q=VCC END\n");
         // Both first and later CASE branches retain the same truth table
         // despite their different original numeric-scanner high words.
         for(unsigned lo=0;lo<8;++lo)for(unsigned hi=lo+1;hi<8;++hi)for(bool later:{false,true})for(bool dos_mode:{false,true}) {
@@ -83,6 +93,20 @@ int main() {
         const std::string machine="CHIP T MACH231\nPIN ? C\nPIN ? I\nPIN ? Q REG\nEQUATIONS\nQ.CLKF=C\nSTATE\nMOORE_MACHINE\nS0=/Q S1=Q S0:=GO->S1 S1:=GO->S0\nCONDITIONS\nGO=I\n";
         auto state=parse_design(machine);auto next=state.equations.back().expression;
         for(bool q:{false,true})for(bool i:{false,true})require(evaluate(next,{{"Q",q},{"I",i}})==(!q&&i),"original STATE absent-branch zero behavior");
+        for(unsigned count:{3u,4u,5u})for(const std::string mode:{"", "MOORE_MACHINE", "MEALY_MACHINE"}) {
+            std::string source="CHIP N MACH231\nPIN ? A\nSTATE\n"+mode+"\nDEFAULT_BRANCH NEXT_STATE\n";
+            for(unsigned n=0;n<count;++n)source+="S"+std::to_string(n)+":=A->S"+std::to_string(n)+"\n";
+            auto encoded=parse_design(source);
+            for(unsigned state=0;state<count;++state)for(bool hold:{false,true}) {
+                std::map<std::string,bool> values{{"A",hold}};
+                for(unsigned bit=0;bit<3;++bit)values["_ST"+std::to_string(bit)]=(state>>bit)&1;
+                const unsigned expected=hold?state:(state+1)%count;
+                for(const auto& eq:encoded.equations)if(eq.function=="REG"&&eq.signal.rfind("_ST",0)==0) {
+                    const unsigned bit=unsigned(std::stoul(eq.signal.substr(3)));
+                    require(evaluate(eq.expression,values)==bool((expected>>bit)&1),"automatic STATE encoding and NEXT_STATE wrap");
+                }
+            }
+        }
         const std::string startup="CHIP S MACH111\nPIN ? A\nPIN ? CLK\nPIN ? Y\nSTATE\nMOORE_MACHINE\nCLKF=CLK\nSTART_UP:=POWER_UP->S2\nS0:=A->S1 +->S0\nS1:=A->S2 +->S0\nS2:=VCC->S0\nS0.OUTF=/Y S1.OUTF=Y S2.OUTF=Y\n";
         for(bool compat:{false,true}) {
             FrontendOptions opts;opts.dos_compatibility=compat;
