@@ -7,6 +7,7 @@
 #include <functional>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -997,7 +998,7 @@ void ModernPlacer::add_register_cluster(std::size_t i)
                 fail("conflicting IPAIR block");
             c.fixed_block = constrained;
         }
-    clusters.push_back(c);
+    clusters.push_back(std::move(c));
     cluster_signals.push_back(i);
 }
 
@@ -1032,7 +1033,7 @@ void ModernPlacer::add_output_cluster(std::size_t i)
     cluster.product_groups  = resource;
     cluster.oe_product      = s.oe_product;
     cluster.preset          = s.preset;
-    clusters.push_back(cluster);
+    clusters.push_back(std::move(cluster));
     auto& c = clusters.back();
     if (terms <= (s.xor_product ? 17u : 18u))
         c.asynchronous_product_groups = s.xor_product ? async_xor_groups[terms] : async_groups[terms];

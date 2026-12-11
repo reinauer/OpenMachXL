@@ -15,6 +15,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -620,7 +621,7 @@ void FamilyFit::build_signals(const std::set<std::string>& clocks,
             }
             signal.fanins.assign(inputs.begin(), inputs.end());
         }
-        signals.push_back(signal);
+        signals.push_back(std::move(signal));
         included.push_back(std::size_t(pin - design.pins.data()));
     }
     for (auto& signal : signals)
@@ -919,7 +920,7 @@ void FamilyCandidate::map_pins()
 void FamilyCandidate::collect_controls()
 {
     for (unsigned out = 0; out < p.outputs.size();) {
-        const auto label = p.outputs[out];
+        const auto& label = p.outputs[out];
         if (label.size() > 3 && (label.substr(label.size() - 3) == ".OE" || label.substr(label.size() - 3) == ".RE" ||
                                  label.substr(label.size() - 3) == ".PR")) {
             const auto name = label.substr(0, label.size() - 3), function = label.substr(label.size() - 2);
@@ -1365,7 +1366,7 @@ void FamilyCandidate::build_input_problem()
         input_problem.node_feedback[input] = input_problem.feedback[input] && pins.at(p.inputs[input])->node;
     for (unsigned input = 0; input < p.inputs.size(); ++input) {
         const auto& name = p.inputs[input];
-        const auto owner = output_aliases.count(name) ? output_aliases.at(name) : name;
+        const auto& owner = output_aliases.count(name) ? output_aliases.at(name) : name;
         // A blocking owner is advanced only if its own record carries
         // a cell candidate list (10e8:9cdc via 10c8:1da8). The node
         // record behind a registered pad, or a node paired with a pin,
@@ -1466,7 +1467,7 @@ void FamilyCandidate::report_nodes(FitterReportData& report, bool successful) co
                 node.oe_expression += term + ";";
         if (node.oe_slot >= 0)
             node.oe_key = placed_oe_keys.at(name);
-        const auto function = primary.at(name)->function;
+        const auto& function = primary.at(name)->function;
         node.logic          = function == "COM" ? 'C' : function == "G" ? 'L' : function == "T" ? 'T' : 'D';
         node.negative       = inverted[out];
         node.low_power      = s.low_power.count(name) != 0;
@@ -2062,7 +2063,7 @@ FuseImage FamilyFit::place() const
             fitting.report->placement_attempts = fitting_logical_visits();
         };
     place_mach_family(
-        d, signals, place_options,
+        d, signals, std::move(place_options),
         [&](const FamilyPlacement& candidate, const std::vector<bool>& can_move) {
             try {
                 result = FamilyCandidate(*this, candidate, can_move).run();
@@ -2071,13 +2072,13 @@ FuseImage FamilyFit::place() const
                 return PlacementRouteFeedback{false, retry.signal};
             }
         },
-        failure);
+        std::move(failure));
     if (!result)
         throw std::logic_error("family placement returned without routed result");
     return std::move(*result);
 }
 }  // namespace
-FuseImage fit_mach_family_fixed(const Design& source, OptimizerOptions options, FitterOptions fitting)
+FuseImage fit_mach_family_fixed(const Design& source, OptimizerOptions options, const FitterOptions& fitting)
 {
     Design design = source;
     auto prepared = prepare_fitter_pla(design, options, fitting.supplied_pla.get(), fitting.supplied_pla_text,

@@ -122,7 +122,7 @@ std::vector<Record> read_records(const std::string& text)
         if (!(words >> record.kind))
             continue;
         for (std::string field; words >> field;)
-            record.fields.push_back(field);
+            record.fields.push_back(std::move(field));
         const auto original = record.kind;
         record.kind         = upper(record.kind);
         const auto kind     = record_kinds().find(record.kind);
@@ -233,7 +233,8 @@ FitterPla without_toggles(const FitterPla& given)
         feedback[input]     = '1';
         pla.outputs[column] = name + ".XORR_REG" + marks;
         pla.outputs.push_back(name + ".XORL_REG" + marks);
-        pla.terms.push_back({feedback});
+        pla.terms.emplace_back();
+        pla.terms.back().push_back(std::move(feedback));
     }
     return pla;
 }
@@ -717,7 +718,7 @@ class PlacedFit
             signal.name          = pin.name;
             signal.declared_node = pin.node;
             index_.emplace(pin.name, int(signals_.size()));
-            signals_.push_back(signal);
+            signals_.push_back(std::move(signal));
         }
         for (std::size_t column = 0; column < pla_.outputs.size(); ++column) {
             auto label = pla_.outputs[column];
@@ -747,7 +748,7 @@ class PlacedFit
                 if (slot.present() || (signal.storage != Storage::None && signal.storage != storage))
                     throw LogicError("output written twice: " + function.label);
                 signal.storage = storage;
-                slot           = function;
+                slot           = std::move(function);
             } else if (kind == "T") {
                 throw LogicError("a T flip-flop with an XOR term does not fit a MACH 5 macrocell: " + function.label);
             } else {
@@ -759,7 +760,7 @@ class PlacedFit
                                             : nullptr;
                 if (!slot)
                     throw LogicError("Extension ." + kind + " is not supported for '.ob'");
-                *slot = function;
+                *slot = std::move(function);
             }
         }
         for (auto& signal : signals_) {

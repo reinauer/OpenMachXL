@@ -9,6 +9,7 @@
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -298,7 +299,7 @@ void FitterReport::number_controls()
                     for (const auto& pin : data.pins)
                         if (pin.number && int(pin.number) == node.pin)
                             owner = pin.name;
-                control_summaries[category].push_back({owner, {}});
+                control_summaries[category].push_back({std::move(owner), {}});
                 found = indices.find(key);
             }
             auto& control = control_summaries[category][found->second];

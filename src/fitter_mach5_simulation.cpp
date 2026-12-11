@@ -2,6 +2,7 @@
 
 #include "simulation_products.hpp"
 #include <set>
+#include <utility>
 
 namespace machxl {
 
@@ -27,10 +28,10 @@ void build_mach5_simulation_model(FuseImage& image, const Design& design, const 
                     continue;
                 auto literal = make_identifier(inputs[i]);
                 if ((term[i] == '0') != (low.count(inputs[i]) != 0))
-                    literal = make_not(literal);
-                product = make_binary(ExprKind::And, product, literal);
+                    literal = make_not(std::move(literal));
+                product = make_binary(ExprKind::And, std::move(product), std::move(literal));
             }
-            sum = make_binary(ExprKind::Or, sum, product);
+            sum = make_binary(ExprKind::Or, std::move(sum), std::move(product));
         }
         return sum;
     };
@@ -49,7 +50,7 @@ void build_mach5_simulation_model(FuseImage& image, const Design& design, const 
                        ? make_not(make_binary(ExprKind::Xor, cover(signal.data), cover(signal.exclusive)))
                        : make_binary(ExprKind::Xor, cover(signal.data), cover(signal.exclusive));
         if (negative)
-            data = make_not(data);
+            data = make_not(std::move(data));
         model.output_enable[signal.name] =
             signal.output_enable.present ? level(signal.output_enable) : make_constant(true);
         // An output without an enable shows the same value at both places.
@@ -59,11 +60,11 @@ void build_mach5_simulation_model(FuseImage& image, const Design& design, const 
                                 ": the simulation cannot tell the logic that reads the macrocell of an "
                                 "output with an enable from the logic that reads its pin";
         if (!signal.storage) {
-            model.combinatorial[signal.name] = data;
+            model.combinatorial[signal.name] = std::move(data);
             continue;
         }
         auto& storage        = model.registers[signal.name];
-        storage.next_state   = data;
+        storage.next_state   = std::move(data);
         storage.clock        = level(signal.clock);
         storage.reset        = level(signal.reset);
         storage.preset       = level(signal.preset);

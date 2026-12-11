@@ -17,6 +17,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -419,7 +420,7 @@ void Mach111Fit::build_signals()
             for (auto id : fanins)
                 ++input_fanout[id];
         }
-        signals.push_back(signal);
+        signals.push_back(std::move(signal));
         included.push_back(std::size_t(pin - design.pins.data()));
     }
     for (auto& signal : signals)
@@ -979,7 +980,7 @@ void Mach111Candidate::build_input_problem()
     input_problem.external_movable.assign(pla.inputs.size(), false);
     for (unsigned input = 0; input < pla.inputs.size(); ++input) {
         const auto& name = pla.inputs[input];
-        const auto owner = output_aliases.count(name) ? output_aliases.at(name) : name;
+        const auto& owner = output_aliases.count(name) ? output_aliases.at(name) : name;
         if (placement_signals.count(owner))
             input_problem.external_movable[input] = movable.at(placement_signals.at(owner));
     }
@@ -1254,7 +1255,7 @@ void Mach111Candidate::build_simulation_model(FuseImage& image) const
 {
     for (unsigned out = 0; out < pla.outputs.size(); ++out) {
         const auto& name    = output_names[out];
-        const auto function = equations.at(name)->function;
+        const auto& function = equations.at(name)->function;
         const bool negative = inverted_outputs[out] != pins.at(name)->inverted;
         auto expression     = simulation_cover(pla.inputs, pla.terms[out]);
         if (function == "COM") {
@@ -1338,7 +1339,7 @@ FuseImage Mach111Fit::place() const
         };
     std::optional<FuseImage> completed;
     place_mach111(
-        signals, place_options,
+        signals, std::move(place_options),
         [&](const Mach111Placement& candidate, const std::vector<bool>& can_move) {
             try {
                 completed = Mach111Candidate(*this, candidate, can_move).run();
@@ -1347,14 +1348,14 @@ FuseImage Mach111Fit::place() const
                 return PlacementRouteFeedback{false, retry.signal};
             }
         },
-        failure);
+        std::move(failure));
     if (!completed)
         throw std::logic_error("MACH111 placement returned without routed result");
     return std::move(*completed);
 }
 }  // namespace
 
-FuseImage fit_mach111_fixed(const Design& source, OptimizerOptions options, FitterOptions fitting)
+FuseImage fit_mach111_fixed(const Design& source, OptimizerOptions options, const FitterOptions& fitting)
 {
     Design design = source;
     auto prepared = prepare_fitter_pla(design, options, fitting.supplied_pla.get(), fitting.supplied_pla_text,

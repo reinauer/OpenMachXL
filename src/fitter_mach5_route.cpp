@@ -534,7 +534,7 @@ class Router
                 const double sum = long_lines + landings;
                 if (sum < total - 1e-9) {
                     total    = sum;
-                    chosen   = next;
+                    chosen   = std::move(next);
                     improved = true;
                 }
             }
