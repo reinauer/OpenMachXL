@@ -6,6 +6,7 @@
 
 #include "espresso.h"
 #include <inttypes.h>
+#include <limits.h>
 static pset_family set_family_garbage = NULL;
 
 static void intcpy(espresso_word * d, espresso_word * s, long n)
@@ -425,6 +426,10 @@ pset_family sf_read(FILE * fp)
     if (fscanf(fp, "%d %d\n", &rows, &cols) != 2 || rows < 0 ||
         cols < 0 || cols > ESPRESSO_MAX_SET_SIZE)
         return NULL;
+    /* Bound the stored family before reading rows. Family offsets use int;
+       leave room for sf_addset's geometric capacity growth as well. */
+    if (rows > INT_MAX / SET_SIZE(cols) / (int)sizeof(espresso_word))
+        return NULL;
     A = sf_new(0, cols);
     p = set_new(cols);
     for (i = 0; i < rows; i++) {
@@ -467,6 +472,8 @@ pset_family sf_bm_read(FILE * fp)
 
     if (fscanf(fp, "%d %d\n", &rows, &cols) != 2 || rows < 0 ||
         cols < 0 || cols > ESPRESSO_MAX_SET_SIZE)
+        return NULL;
+    if (rows > INT_MAX / SET_SIZE(cols) / (int)sizeof(espresso_word))
         return NULL;
     A = sf_new(0, cols);
     pdest = set_new(cols);
