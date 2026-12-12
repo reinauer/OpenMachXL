@@ -1,6 +1,7 @@
 #include "espresso.h"
 #include "signature.h"
 #include <assert.h>
+#include <limits.h>
 #ifndef _WIN32
 #include <sys/resource.h>
 #endif
@@ -41,6 +42,31 @@ static void test_set_readers(void)
     assert(!sf_equal(a, b));
     sf_free(a);
     sf_free(b);
+}
+
+static void test_set_reader_row_limits(void)
+{
+    const int widths[] = {1, 33, ESPRESSO_MAX_SET_SIZE};
+    pset_family (*readers[])(FILE *) = {sf_read, sf_bm_read};
+    size_t width, reader;
+    for (width = 0; width < sizeof widths / sizeof widths[0]; ++width) {
+        const int cols = widths[width];
+        const int limit = INT_MAX / SET_SIZE(cols) / (int)sizeof(espresso_word);
+        for (reader = 0; reader < sizeof readers / sizeof readers[0]; ++reader) {
+            FILE *fp = tmpfile();
+            long body;
+            assert(fp != NULL);
+            assert(fprintf(fp, "%d %d\n", limit + 1, cols) > 0);
+            body = ftell(fp);
+            assert(body > 0);
+            assert(fputs("0\n", fp) >= 0);
+            rewind(fp);
+            assert(readers[reader](fp) == NULL);
+            /* Reject the declared size before inspecting or storing a row. */
+            assert(ftell(fp) == body);
+            fclose(fp);
+        }
+    }
 }
 
 static void test_matrix_readers(void)
@@ -111,6 +137,37 @@ static void test_pairing(void)
     pair = pair_best_cost(rows);
     assert(pair != NULL && pair->cnt == 2);
     pair_free(pair);
+}
+
+static void test_pair_all_without_improvement(void)
+{
+    int inputs, full;
+    for (inputs = 0; inputs <= 4; ++inputs) {
+        for (full = 0; full <= 1; ++full) {
+            pPLA pla = new_PLA();
+            cube.num_binary_vars = inputs;
+            cube.num_vars = inputs + 1;
+            cube.part_size = ALLOC(int, cube.num_vars);
+            cube.part_size[inputs] = 1;
+            cube_setup();
+            pla->F = new_cover(1);
+            pla->D = new_cover(0);
+            pla->R = new_cover(1);
+            if (full)
+                pla->F = sf_addset(pla->F, cube.fullset);
+            else
+                pla->R = sf_addset(pla->R, cube.fullset);
+            /* Neither an empty nor a constant cover can lose a term. The
+               first callback must retain a solution even without a gain. */
+            pair_all(pla, 0);
+            assert(pla->pair != NULL && pla->pair->cnt == inputs / 2);
+            assert(pla->F != NULL && pla->F->count == full);
+            assert(pla->D != NULL && pla->R != NULL);
+            free_PLA(pla);
+            setdown_cube();
+            FREE(cube.part_size);
+        }
+    }
 }
 
 static void test_pla_labels_and_exact(void)
@@ -192,9 +249,11 @@ int main(int argc, char **argv)
         return 0;
     }
     test_set_readers();
+    test_set_reader_row_limits();
     test_matrix_readers();
     test_symbolic_reader();
     test_pairing();
+    test_pair_all_without_improvement();
     test_pla_labels_and_exact();
     test_mapped_labels();
     test_cpu_limit();
