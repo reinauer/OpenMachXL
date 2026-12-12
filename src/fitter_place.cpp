@@ -870,18 +870,19 @@ void Mach111Placer::record_failed_frame(unsigned block, const std::vector<bool>&
 }  // namespace
 
 Mach111Placement place_mach111(
-    const std::vector<Mach111PlaceSignal>& signals, Mach111PlaceOptions options,
-    std::function<PlacementRouteFeedback(const Mach111Placement&, const std::vector<bool>&)> route,
-    std::function<void(const Mach111Placement&, unsigned, const std::vector<bool>&)> failure)
+    const std::vector<Mach111PlaceSignal>& signals, const Mach111PlaceOptions& options,
+    const std::function<PlacementRouteFeedback(const Mach111Placement&, const std::vector<bool>&)>& route,
+    const std::function<void(const Mach111Placement&, unsigned, const std::vector<bool>&)>& failure)
 {
     if (!options.iteration) {
         PartitionIterationState iteration(options.iterate_partition);
-        options.iteration = &iteration;
+        auto current      = options;
+        current.iteration = &iteration;
         for (;;) {
             FittingIterationCounters counters(2, options.iterate_partition);
             const auto previous = iteration.completed;
             try {
-                return place_mach111(signals, options, route, failure);
+                return place_mach111(signals, current, route, failure);
             } catch (const PhysicalPlacementFailure&) {
                 if (!iteration.remaining || iteration.completed == previous)
                     throw;

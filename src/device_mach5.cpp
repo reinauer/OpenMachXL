@@ -516,7 +516,7 @@ Mach5Selection mach5_select(const std::string& name)
         return {part, std::move(text)};
     // MACH<macrocells><package> with A or LV for the family.
     auto family = Mach5Family::M5;
-    auto device = text;
+    auto device = std::move(text);
     if (device.size() > 2 && device.compare(device.size() - 2, 2, "LV") == 0) {
         family = Mach5Family::M5LV;
         device.resize(device.size() - 2);

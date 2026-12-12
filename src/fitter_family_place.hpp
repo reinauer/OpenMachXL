@@ -37,7 +37,8 @@ std::vector<std::vector<std::size_t>> partition_mach_family_first_success(
 
 // Original MACH1/2 partition/place path, including adjacent-group borrowing.
 FamilyPlacement place_mach_family(
-    const MachDeviceLayout& layout, const std::vector<Mach111PlaceSignal>& signals, Mach111PlaceOptions options = {},
-    std::function<PlacementRouteFeedback(const FamilyPlacement&, const std::vector<bool>&)> route = {},
-    std::function<void(const FamilyPlacement&, unsigned, const std::vector<bool>&)> failure       = {});
+    const MachDeviceLayout& layout, const std::vector<Mach111PlaceSignal>& signals,
+    const Mach111PlaceOptions& options                                                                   = {},
+    const std::function<PlacementRouteFeedback(const FamilyPlacement&, const std::vector<bool>&)>& route = {},
+    const std::function<void(const FamilyPlacement&, unsigned, const std::vector<bool>&)>& failure       = {});
 }  // namespace machxl

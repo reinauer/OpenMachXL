@@ -1682,17 +1682,18 @@ PlacementRouteFeedback ModernPlacer::finish(const std::vector<bool>& can_move)
 }  // namespace
 
 ModernPlacement place_mach_modern(const MachDeviceLayout& d, const std::vector<Mach111PlaceSignal>& signals,
-                                  Mach111PlaceOptions options, const ModernPlacementCallback& route_callback,
+                                  const Mach111PlaceOptions& options, const ModernPlacementCallback& route_callback,
                                   const ModernPlacementFailureCallback& failure_callback)
 {
     if (!options.iteration) {
         PartitionIterationState iteration(options.iterate_partition);
-        options.iteration = &iteration;
+        auto current      = options;
+        current.iteration = &iteration;
         for (;;) {
             FittingIterationCounters counters(d.blocks, options.iterate_partition);
             const auto previous = iteration.completed;
             try {
-                return place_mach_modern(d, signals, options, route_callback, failure_callback);
+                return place_mach_modern(d, signals, current, route_callback, failure_callback);
             } catch (const PhysicalPlacementFailure&) {
                 if (!iteration.remaining || iteration.completed == previous)
                     throw;

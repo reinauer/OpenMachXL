@@ -480,7 +480,7 @@ class Mach5Placer::State
                     rest.push_back(cell);
             }
             if (order < 2) {
-                preferred = unbonded;
+                preferred = std::move(unbonded);
                 preferred.insert(preferred.end(), shared.begin(), shared.end());
                 preferred.insert(preferred.end(), rest.begin(), rest.end());
             }
@@ -692,7 +692,7 @@ class Mach5Placer::State
             for (const unsigned g : members)
                 if (fixed_cell_[g] < 0 && std::find(banned.begin(), banned.end() - 1, g) == banned.end() - 1)
                     movable.push_back(g);
-            for (const unsigned g : widest_first(movable)) {
+            for (const unsigned g : widest_first(std::move(movable))) {
                 const auto rest = without(members, g);
                 if (!p.work)
                     return false;

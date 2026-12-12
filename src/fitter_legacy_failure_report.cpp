@@ -102,7 +102,7 @@ void capture(FitterReportData& report, const std::vector<Mach111PlaceSignal>& si
             node.cell   = -1;
             node.number = -1;
         }
-        auto pad =
+        const auto& pad =
             node.input_register && signal.paired_input >= 0 ? signals[unsigned(signal.paired_input)].name : node.name;
         node.pin = assigned_pins.count(pad) ? int(assigned_pins.at(pad)) : -1;
         if (!node.input_register &&

@@ -6,6 +6,7 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -20,7 +21,6 @@ unsigned count_mux_candidates(const RouteProblem& p, unsigned signal)
 // even though normal placed designs use each physical source at most once.
 bool reroute_augmenting_path(const RouteProblem& p, RouteResult& r, unsigned start)
 {
-    const auto old_signal_to_mux = r.signal_to_mux;
     std::vector<int> predecessor(p.mux_count, -1);
     std::vector<unsigned> cursor(p.sources.size(), 0);
     unsigned signal                  = start;
@@ -38,8 +38,9 @@ bool reroute_augmenting_path(const RouteProblem& p, RouteResult& r, unsigned sta
                 do {
                     const int path_signal        = predecessor[path_mux];
                     r.mux_to_signal[path_mux]    = path_signal;
-                    r.signal_to_mux[path_signal] = path_mux;
-                    path_mux                     = old_signal_to_mux[path_signal];
+                    // Commit the path only after finding a free mux. Each
+                    // exchanged value still names the preceding assignment.
+                    path_mux = std::exchange(r.signal_to_mux[path_signal], path_mux);
                 } while (path_mux != -1);
                 return true;
             }
@@ -49,7 +50,7 @@ bool reroute_augmenting_path(const RouteProblem& p, RouteResult& r, unsigned sta
                 cursor[p.signal_sources[signal]] = 0;
             }
         } else {
-            const int previous_mux = old_signal_to_mux[signal];
+            const int previous_mux = r.signal_to_mux[signal];
             if (previous_mux == -1)
                 return false;
             signal = static_cast<unsigned>(predecessor[previous_mux]);

@@ -967,7 +967,7 @@ void FamilyCandidate::collect_controls()
         const Pin* pin     = single ? pins.at(p.inputs[input]) : nullptr;
         if (mach215 && !input_pairs.count(name) &&
             (!single || !s.global_clock_names.count(p.inputs[input]) || pin->number != d.clock_pins.front())) {
-            auto terms = p.terms[out];
+            auto terms = std::move(p.terms[out]);
             if (terms.size() > 1) {
                 // A sum of literals uses one complemented clock product.
                 // The clock-polarity bit restores the original expression.
@@ -978,12 +978,13 @@ void FamilyCandidate::collect_controls()
                         unsupported("product clock and complement both exceed one product");
                     complement[literal] = term[literal] == '1' ? '0' : '1';
                 }
-                terms = {complement};
+                terms.clear();
+                terms.push_back(std::move(complement));
                 complemented_product_clocks.insert(name);
             }
             const auto cell = io_cell(name);
             if (!terms.empty())
-                controls.push_back({cell / d.cells, 4 * (cell % d.cells) + 1, terms[0]});
+                controls.push_back({cell / d.cells, 4 * (cell % d.cells) + 1, std::move(terms[0])});
             signal_clocks[name] = 1;
             product_clocks.insert(name);
             if (single && std::find(d.clock_pins.begin(), d.clock_pins.end(), pin->number) != d.clock_pins.end())
