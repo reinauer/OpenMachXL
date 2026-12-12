@@ -1527,7 +1527,7 @@ class SynthesisParser
                         power_seen = true;
                         initial    = std::move(values);
                     } else {
-                        asynchronous.emplace_back(expression(condition), std::move(values));
+                        asynchronous.emplace_back(expression(std::move(condition)), std::move(values));
                     }
                 }
             }
@@ -2629,7 +2629,7 @@ void parse_declaration(Design& design, std::string line, std::set<std::string>& 
         if (!design.metadata.emplace(key, std::move(value)).second)
             fail("Duplicate metadata: " + key);
     } else if (key == "CHIP") {
-        std::stringstream chip(upper(value));
+        std::stringstream chip(upper(std::move(value)));
         std::string extra;
         if (!design.chip.empty() || !(chip >> design.chip >> design.device) || (chip >> extra))
             fail("Expected CHIP <name> <device>");
@@ -2640,7 +2640,7 @@ void parse_declaration(Design& design, std::string line, std::set<std::string>& 
     } else if (key == "PIN" || key == "NODE") {
         parse_pin_declaration(design, key, value, declared);
     } else if (key == "GROUP") {
-        std::stringstream f(upper(value));
+        std::stringstream f(upper(std::move(value)));
         std::string name, member;
         f >> name;
         std::vector<std::string> members;

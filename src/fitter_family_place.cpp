@@ -2159,18 +2159,20 @@ void FamilyPlacer::record_failed_frame(unsigned block, const std::vector<bool>& 
 }
 }  // namespace
 FamilyPlacement place_mach_family(
-    const MachDeviceLayout& d, const std::vector<Mach111PlaceSignal>& declared_signals, Mach111PlaceOptions options,
-    std::function<PlacementRouteFeedback(const FamilyPlacement&, const std::vector<bool>&)> route,
-    std::function<void(const FamilyPlacement&, unsigned, const std::vector<bool>&)> failure)
+    const MachDeviceLayout& d, const std::vector<Mach111PlaceSignal>& declared_signals,
+    const Mach111PlaceOptions& options,
+    const std::function<PlacementRouteFeedback(const FamilyPlacement&, const std::vector<bool>&)>& route,
+    const std::function<void(const FamilyPlacement&, unsigned, const std::vector<bool>&)>& failure)
 {
     if (!options.iteration) {
         PartitionIterationState iteration(options.iterate_partition);
-        options.iteration = &iteration;
+        auto current      = options;
+        current.iteration = &iteration;
         for (;;) {
             FittingIterationCounters counters(d.blocks, options.iterate_partition);
             const auto previous = iteration.completed;
             try {
-                return place_mach_family(d, declared_signals, options, route, failure);
+                return place_mach_family(d, declared_signals, current, route, failure);
             } catch (const PhysicalPlacementFailure&) {
                 if (!iteration.remaining || iteration.completed == previous)
                     throw;

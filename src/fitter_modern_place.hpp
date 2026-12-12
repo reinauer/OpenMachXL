@@ -31,7 +31,8 @@ using ModernPlacementFailureCallback = std::function<void(const ModernPlacement&
 // output multiplexer. The callback runs with retained candidate frames live
 // and can request continuation at a particular output signal.
 ModernPlacement place_mach_modern(const MachDeviceLayout& layout, const std::vector<Mach111PlaceSignal>& signals,
-                                  Mach111PlaceOptions options = {}, const ModernPlacementCallback& route_callback = {},
+                                  const Mach111PlaceOptions& options                     = {},
+                                  const ModernPlacementCallback& route_callback          = {},
                                   const ModernPlacementFailureCallback& failure_callback = {});
 // Final unused-IO matching. Input is eight slots per
 // block, -1 for an IO without a used output. Buried cells remain eligible.

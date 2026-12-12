@@ -106,7 +106,7 @@ struct Mach111Placement
 // Native first-success path. Unsupported resource/retry cases fail
 // explicitly rather than silently choosing a different legal placement.
 Mach111Placement place_mach111(
-    const std::vector<Mach111PlaceSignal>& signals, Mach111PlaceOptions options = {},
-    std::function<PlacementRouteFeedback(const Mach111Placement&, const std::vector<bool>&)> route = {},
-    std::function<void(const Mach111Placement&, unsigned, const std::vector<bool>&)> failure       = {});
+    const std::vector<Mach111PlaceSignal>& signals, const Mach111PlaceOptions& options = {},
+    const std::function<PlacementRouteFeedback(const Mach111Placement&, const std::vector<bool>&)>& route = {},
+    const std::function<void(const Mach111Placement&, unsigned, const std::vector<bool>&)>& failure       = {});
 }  // namespace machxl
