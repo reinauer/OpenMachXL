@@ -160,6 +160,35 @@ void write_mach5_report(const machxl::FitterOptions& fitting, const std::string&
         clear_previous_reports(directory, input, {".PRD", ".TAL"});
     write_reports(directory, input, {{".RPT", &report.text}, {".PRD", &report.placement}, {".TAL", &report.timing}});
 }
+// Writes `text` as `<path>.new`, runs `rest` for the outputs that follow
+// and only then renames the file to `path`. A run that fails on the way
+// removes the file it wrote and leaves an earlier `path` as it was.
+template <typename Rest>
+void write_jedec_last(const std::filesystem::path& path, const std::string& text, Rest&& rest)
+{
+    auto temporary = path;
+    temporary += ".new";
+    bool created = false;
+    try {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        created = out.is_open();
+        out << text;
+        out.close();
+        if (!created || !out)
+            throw machxl::LogicError("Cannot write " + path.string());
+        rest();
+        std::error_code error;
+        std::filesystem::rename(temporary, path, error);
+        if (error)
+            throw machxl::LogicError("Cannot write " + path.string() + ": " + error.message());
+    } catch (...) {
+        if (created) {
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
+        }
+        throw;
+    }
+}
 // MACHFITR mode: fit a PLA that a compiler wrote for MACHFITR and write
 // the JEDEC file beside it, as MACHFITR NAME.PLA [OPTION...] does.
 int run_machfitr(const std::vector<std::string>& args)
@@ -206,15 +235,13 @@ int run_machfitr(const std::vector<std::string>& args)
         write_mach5_report(fitting, options.fitter_reports, pla_path);
         for (const auto& warning : *fitting.warnings)
             std::cerr << pla_path << ": " << warning << '\n';
-        const auto output = machxl::serialize_jedec(image);
-        std::ofstream out(jedec_path, std::ios::binary);
-        if (!(out << output) || !out.flush())
-            throw machxl::LogicError("Cannot write " + jedec_path.string());
-        if (fitting.used_placement) {
-            std::ofstream placement(options.placement_output, std::ios::binary);
-            if (!(placement << *fitting.used_placement) || !placement.flush())
-                throw machxl::LogicError("Cannot write " + options.placement_output);
-        }
+        write_jedec_last(jedec_path, machxl::serialize_jedec(image), [&] {
+            if (fitting.used_placement) {
+                std::ofstream placement(options.placement_output, std::ios::binary);
+                if (!(placement << *fitting.used_placement) || !placement.flush())
+                    throw machxl::LogicError("Cannot write " + options.placement_output);
+            }
+        });
         return 0;
     } catch (const std::runtime_error& error) {
         std::cerr << pla_path << ": " << error.what() << '\n';
