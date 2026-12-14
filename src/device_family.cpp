@@ -213,9 +213,8 @@ std::vector<int> mach_steering_clusters(const MachDeviceLayout& layout, int cell
     const auto& name     = layout.device;
     const bool halves    = name == "MACH110" || name == "MACH111";
     const int cells      = int(layout.cells);
-    const auto neighbour = name == "MACH215"                    ? std::vector<int>{0, 2, -2}
-                           : name.size() > 4 && name[4] == '1' ? std::vector<int>{0, 1, -1}
-                                                                : std::vector<int>{0, 1, 2, -1};
+    static const std::vector<int> mach215{0, 2, -2}, mach1{0, 1, -1}, other{0, 1, 2, -1};
+    const auto& neighbour = name == "MACH215" ? mach215 : name.size() > 4 && name[4] == '1' ? mach1 : other;
     std::vector<int> result;
     for (int delta : neighbour) {
         const int cluster = cell + delta;

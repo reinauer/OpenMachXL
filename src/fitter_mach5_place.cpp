@@ -687,7 +687,7 @@ class Mach5Placer::State
         banned.push_back(f);
         for (const auto& entry : order) {
             const unsigned block = entry.second;
-            const auto members   = p.members[block];
+            auto& members        = p.members[block];
             std::vector<unsigned> movable;
             for (const unsigned g : members)
                 if (fixed_cell_[g] < 0 && std::find(banned.begin(), banned.end() - 1, g) == banned.end() - 1)
@@ -699,12 +699,13 @@ class Mach5Placer::State
                 if (fan_in(rest).count_with(reads_[f]) > std::min(block_inputs, p.cap[block]))
                     continue;
                 --p.work;
-                if (!arrange(block, with(rest, f)).fits)
+                auto trial = with(rest, f);
+                if (!arrange(block, trial).fits)
                     continue;
-                p.members[block] = with(rest, f);
+                members.swap(trial);
                 if (insert(p, g, block_inputs) || (depth > 1 && exchange(p, g, depth - 1, banned)))
                     return true;
-                p.members[block] = members;
+                members.swap(trial);
             }
         }
         return false;

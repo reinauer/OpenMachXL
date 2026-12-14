@@ -1668,14 +1668,14 @@ int ModernPlacer::releasing_owner(const ModernPlacement& trial, const std::vecto
 
 PlacementRouteFeedback ModernPlacer::finish(const std::vector<bool>& can_move)
 {
-    const auto pins = r.pins, registers = r.input_registers, muxes = r.output_muxes;
-    const auto occupied = occupied_pins;
+    std::vector<int> pins = r.pins, registers = r.input_registers, muxes = r.output_muxes;
+    std::vector<bool> occupied = occupied_pins;
     const auto result   = complete(can_move);
     if (!result.success) {
-        r.pins            = pins;
-        r.input_registers = registers;
-        r.output_muxes    = muxes;
-        occupied_pins     = occupied;
+        r.pins            = std::move(pins);
+        r.input_registers = std::move(registers);
+        r.output_muxes    = std::move(muxes);
+        occupied_pins     = std::move(occupied);
     }
     return result;
 }
