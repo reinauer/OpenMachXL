@@ -7,18 +7,23 @@ A small design (a combinatorial output, a register with a reset of its own
 and a counter with a reset that two registers share) is fitted to a part
 of every speed grade of every series. Its paths are those of the
 external switching characteristics each grade specifies: the propagation delay
-through a macrocell, the setup and hold time of a register against a
-block clock, clock to output, reset to output and the clock frequency of
-a counter. The specified values are rounded to 0.1 ns. The clock to output
+on the 5-PT fast path and through a macrocell, the setup and hold time of a
+register against a block clock, clock to output, reset to output and the
+clock frequency of a counter. The specified values are rounded to 0.1 ns.
+The constraints force the combinatorial output onto the fast path where
+the part has one (not the ZE parts, [Fast Bypass] FORCED); fitted again
+with the fast path turned off ([Fast Bypass] NONE) it goes through its
+macrocell. The clock to output
 time is the one of a register that drives the I/O cell of its own number
-directly (the ZE parts have no such path); the propagation delay and the
-reset to output time count the output routing pool. For an output whose
-path differs, tORP of the grade is added or taken off.
+directly (the ZE parts have no such path); the propagation delay through a
+macrocell and the reset to output time count the output routing pool. For
+an output whose path differs, tORP of the grade is added or taken off.
 
 The script also checks how the speed grade is chosen (the part number,
 -str tPD, the constraint file), the adders of I/O standards and slew rates,
-the list form of the slew rate constraints and the longest path that
-machfitr writes to $LINCUPL_FIT_SUMMARY.
+the list form of the slew rate constraints, the longest path that
+machfitr writes to $LINCUPL_FIT_SUMMARY, and outputs that the constraints
+force onto the fast path.
 """
 from decimal import Decimal, ROUND_HALF_UP
 import os
@@ -30,32 +35,36 @@ import tempfile
 
 fitter = Path(sys.argv[1]).resolve()
 
-# Per part: tPD through a macrocell, tS, tH, tCO, tR, fMAX and tORP of its
-# grade.
+# Per part: tPD on the 5-PT fast path (None: the part has none), tPD
+# through a macrocell, tS, tH, tCO, tR, fMAX and tORP of its grade.
 SPECIFIED = [
-    ('LC4032V-25T44C', '3.2', '1.8', '0.0', '2.2', '3.5', 400, '0.05'),
-    ('LC4128V-27T100C', '3.5', '1.8', '0.0', '2.7', '4.0', 333, '0.05'),
-    ('LC4256V-3T100C', '3.8', '2.0', '0.0', '2.7', '4.4', 322, '0.05'),
-    ('LC4384V-35T176C', '4.2', '2.0', '0.0', '2.7', '4.5', 322, '0.05'),
-    ('LC4064V-5T100C', '5.5', '3.0', '0.0', '3.4', '6.3', 227, '0.05'),
-    ('LC4032V-75T44C', '8.0', '4.5', '0.0', '4.5', '9.0', 168, '0.05'),
-    ('LC4064V-10T100I', '10.5', '5.5', '0.0', '6.0', '10.5', 125, '0.05'),
-    ('LC4064C-5T100C', '5.5', '3.0', '0.0', '3.4', '6.3', 227, '0.05'),
-    ('LC4256B-75T100C', '8.0', '4.5', '0.0', '4.5', '9.0', 168, '0.05'),
-    ('LA4032V-75TN44E', '8.0', '4.5', '0.0', '4.5', '9.0', 168, '0.05'),
-    ('LC4032ZC-35T48C', '4.4', '2.2', '0.0', '3.0', '5.0', 267, '0.40'),
-    ('LC4064ZC-37T100C', '4.7', '2.5', '0.0', '3.2', '6.0', 250, '0.40'),
-    ('LC4128ZC-42T100C', '5.7', '2.7', '0.0', '3.5', '7.3', 220, '0.40'),
-    ('LC4256ZC-45T100C', '5.8', '2.9', '0.0', '3.8', '7.5', 200, '0.40'),
-    ('LC4064ZC-5T100C', '6.0', '3.0', '0.0', '4.2', '7.5', 200, '0.40'),
-    ('LC4128ZC-75T100C', '8.0', '4.5', '0.0', '4.5', '9.0', 168, '0.40'),
-    ('LA4064ZC-75TN100E', '8.0', '4.5', '0.0', '4.5', '9.0', 168, '0.40'),
-    # The ZE parts route every output through the pool.
-    ('LC4032ZE-4TN48C', '4.4', '2.2', '0.0', '3.0', '5.0', 260, '0.30'),
-    ('LC4064ZE-4TN100C', '4.7', '2.5', '0.0', '3.2', '6.0', 241, '0.30'),
-    ('LC4128ZE-5TN100C', '5.8', '2.9', '0.0', '3.8', '7.5', 200, '0.30'),
-    ('LC4256ZE-7TN100C', '7.5', '4.5', '0.0', '4.5', '9.0', 172, '0.30'),
+    ('LC4032V-25T44C', '2.5', '3.2', '1.8', '0.0', '2.2', '3.5', 400, '0.05'),
+    ('LC4128V-27T100C', '2.7', '3.5', '1.8', '0.0', '2.7', '4.0', 333, '0.05'),
+    ('LC4256V-3T100C', '3.0', '3.8', '2.0', '0.0', '2.7', '4.4', 322, '0.05'),
+    ('LC4384V-35T176C', '3.5', '4.2', '2.0', '0.0', '2.7', '4.5', 322, '0.05'),
+    ('LC4064V-5T100C', '5.0', '5.5', '3.0', '0.0', '3.4', '6.3', 227, '0.05'),
+    ('LC4032V-75T44C', '7.5', '8.0', '4.5', '0.0', '4.5', '9.0', 168, '0.05'),
+    ('LC4064V-10T100I', '10.0', '10.5', '5.5', '0.0', '6.0', '10.5', 125, '0.05'),
+    ('LC4064C-5T100C', '5.0', '5.5', '3.0', '0.0', '3.4', '6.3', 227, '0.05'),
+    ('LC4256B-75T100C', '7.5', '8.0', '4.5', '0.0', '4.5', '9.0', 168, '0.05'),
+    ('LA4032V-75TN44E', '7.5', '8.0', '4.5', '0.0', '4.5', '9.0', 168, '0.05'),
+    ('LC4032ZC-35T48C', '3.5', '4.4', '2.2', '0.0', '3.0', '5.0', 267, '0.40'),
+    ('LC4064ZC-37T100C', '3.7', '4.7', '2.5', '0.0', '3.2', '6.0', 250, '0.40'),
+    ('LC4128ZC-42T100C', '4.2', '5.7', '2.7', '0.0', '3.5', '7.3', 220, '0.40'),
+    ('LC4256ZC-45T100C', '4.5', '5.8', '2.9', '0.0', '3.8', '7.5', 200, '0.40'),
+    ('LC4064ZC-5T100C', '5.0', '6.0', '3.0', '0.0', '4.2', '7.5', 200, '0.40'),
+    ('LC4128ZC-75T100C', '7.5', '8.0', '4.5', '0.0', '4.5', '9.0', 168, '0.40'),
+    ('LA4064ZC-75TN100E', '7.5', '8.0', '4.5', '0.0', '4.5', '9.0', 168, '0.40'),
+    # The ZE parts have no fast path and route every output through the
+    # pool.
+    ('LC4032ZE-4TN48C', None, '4.4', '2.2', '0.0', '3.0', '5.0', 260, '0.30'),
+    ('LC4064ZE-4TN100C', None, '4.7', '2.5', '0.0', '3.2', '6.0', 241, '0.30'),
+    ('LC4128ZE-5TN100C', None, '5.8', '2.9', '0.0', '3.8', '7.5', 200, '0.30'),
+    ('LC4256ZE-7TN100C', None, '7.5', '4.5', '0.0', '4.5', '9.0', 172, '0.30'),
 ]
+
+FAST_PATH = '[Fast Bypass]\nFORCED = y;\n'
+NO_FAST_PATH = '[Fast Bypass]\nNONE = y;\n'
 
 # y = a * b; q := d with reset r1; c := /c and e := c, both with reset r2.
 DESIGN = """#$ MODULE timing
@@ -115,8 +124,8 @@ def rounded(value):
 
 
 def check_specified(root):
-    for part, tpd, ts, th, tco, tr, fmax, torp in SPECIFIED:
-        result, report = fit(root / part, ['-dev', part])
+    for part, tpd_fast, tpd, ts, th, tco, tr, fmax, torp in SPECIFIED:
+        result, report = fit(root / part, ['-dev', part], None if tpd_fast is None else FAST_PATH)
         if result.returncode:
             fail(f'{part}: {result.stderr.strip()}')
             continue
@@ -128,11 +137,22 @@ def check_specified(root):
 
         def routed(row):
             return row[4] == 'ORP'
-        # Through a macrocell and the output routing.
+        # On the fast path.
         y = outputs['y']
+        if tpd_fast is None and y[4] == '5-PT':
+            fail(f'{part}: y on a fast path the part does not have')
+        elif tpd_fast is not None and (y[4] != '5-PT' or rounded(ns(y[5])) != ns(tpd_fast)):
+            fail(f'{part}: tPD {y[5]} ({y[4]}), specified {tpd_fast} on the fast path')
+        # Through a macrocell and the output routing.
+        if tpd_fast is not None:
+            again, slow = fit(root / part / 'macrocell', ['-dev', part], NO_FAST_PATH)
+            if again.returncode:
+                fail(f'{part} without the fast path: {again.stderr.strip()}')
+                continue
+            y = table(slow, 'Outputs')['y']
         got = ns(y[5]) + (0 if routed(y) else orp)
-        if rounded(got) != ns(tpd):
-            fail(f'{part}: tPD {y[5]} ({y[4]}), specified {tpd}')
+        if y[4] == '5-PT' or rounded(got) != ns(tpd):
+            fail(f'{part}: tPD {y[5]} ({y[4]}), specified {tpd} through the macrocell')
         # Clock to output: a register at its own I/O cell, on the ZE parts
         # through the pool.
         for name in ('q', 'c', 'e'):
@@ -214,11 +234,31 @@ def check_adders(root):
     print('I/O adders checked')
 
 
+def check_fast_path(root):
+    # y = a * b at pin 9 of the LC4064 TQFP100 (I/O cell A13): forced onto
+    # the fast path, it takes the macrocell A13 and the sum of its cluster.
+    lci = '[Location Assignments]\ny = pin, 9, -, -, -;\n[Fast Bypass]\nFORCED = y;\n'
+    result, report = fit(root / 'fast' / 'forced', ['-dev', 'LC4064V-5T100C'], lci)
+    if result.returncode or table(report, 'Outputs')['y'][4] != '5-PT':
+        fail(f'[Fast Bypass] FORCED: {result.stderr.strip()}')
+    result, report = fit(root / 'fast' / 'none', ['-dev', 'LC4064V-5T100C'], NO_FAST_PATH)
+    if result.returncode or table(report, 'Outputs')['y'][4] == '5-PT':
+        fail(f'[Fast Bypass] NONE: {result.stderr.strip()}')
+    # A register, and a part without the fast path, cannot take it.
+    for name, part, lci, why in (('register', 'LC4064V-5T100C', '[Fast Bypass]\nFORCED = q;\n', 'not combinatorial'),
+                                 ('ZE', 'LC4064ZE-5TN100C', '[Fast Bypass]\nFORCED = y;\n', 'has none')):
+        result, _ = fit(root / 'fast' / name, ['-dev', part], lci)
+        if not result.returncode or 'cannot take the 5-PT fast path' not in result.stderr or why not in result.stderr:
+            fail(f'[Fast Bypass] FORCED on a {name}: {result.stderr.strip() or "fitted"}')
+    print('fast path constraints checked')
+
+
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     check_specified(root)
     check_grades(root)
     check_adders(root)
+    check_fast_path(root)
 
 if failures:
     print(f'{len(failures)} failures')

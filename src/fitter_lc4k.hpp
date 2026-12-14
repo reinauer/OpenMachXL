@@ -23,6 +23,7 @@ struct FitStats
     int glbs          = 0;  // GLBs with logic
     int glb_inputs    = 0;  // GLB inputs in use, all GLBs
     int wide          = 0;  // allocators steered on to another macrocell
+    int fast_paths    = 0;  // outputs on the 5-PT fast path
 };
 
 struct FitResult

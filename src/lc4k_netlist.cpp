@@ -431,6 +431,44 @@ class Writer
         timing_ << "    )\n  )\n";
     }
 
+    // The 5-PT fast path of an output: the terms of its cluster (its sum,
+    // or its XOR term alone) with tPDb, summed with the polarity of the
+    // macrocell.
+    std::string fast_path(int c)
+    {
+        const auto& cell = n_.cells[std::size_t(c)];
+        const int g      = cell.cell / 16;
+        const auto mc    = cell_label(cell.cell);
+        auto products    = cell.sum;
+        if (cell.pt0)
+            products.push_back(*cell.pt0);
+        std::string terms;
+        for (std::size_t i = products.size(); i-- > 0;)
+            terms += (terms.empty() ? "" : ", ") + term(mc + "$f" + std::to_string(i), g, products[i], t_[T_PDB]);
+        std::string sum = "1'b0";
+        if (!products.empty()) {
+            const auto name = mc + "$fsum";
+            sum             = name + "_o";
+            decl_ << "    wire " << sum << ";\n";
+            body_ << "    lc4k_sum #(.N(" << products.size() << ")) " << name << " (.pt({" << terms << "}), .o(" << sum
+                  << "));\n";
+            sdf_cell("lc4k_sum", name);
+            timing_ << "    (DELAY (ABSOLUTE\n";
+            iopath("pt", "o", 0, 0);
+            timing_ << "    ))\n  )\n";
+        }
+        const auto name = mc + "$fast";
+        decl_ << "    wire " << name << "_o;\n";
+        body_ << "    lc4k_xor #(.INV(1'b" << cell.invert << ")) " << name << " (.a(" << sum << "), .b(1'b0), .o("
+              << name << "_o));\n";
+        sdf_cell("lc4k_xor", name);
+        timing_ << "    (DELAY (ABSOLUTE\n";
+        iopath("a", "o", 0, 0);
+        iopath("b", "o", 0, 0);
+        timing_ << "    ))\n  )\n";
+        return name + "_o";
+    }
+
     // A global output enable at the I/O cells.
     std::string global_enable(int line)
     {
@@ -473,11 +511,13 @@ class Writer
             enable = out;
         }
         pin_out_[std::size_t(cell.pin)] = true;
+        const auto data                 = cell.fast_path ? fast_path(c) : mc_out(c);
         const auto name                 = pin + "$obuf";
-        body_ << "    lc4k_obuf #(.OD(1'b" << cell.open_drain << ")) " << name << " (.i(" << mc_out(c) << "), .oe("
-              << enable << "), .pad(" << port(cell.pin) << "));\n";
+        body_ << "    lc4k_obuf #(.OD(1'b" << cell.open_drain << ")) " << name << " (.i(" << data << "), .oe(" << enable
+              << "), .pad(" << port(cell.pin) << "));\n";
         sdf_cell("lc4k_obuf", name);
-        const int d = (cell.orp_bypass ? 0 : t_[T_ORP]) + t_[T_BUF] + adder + (cell.slow ? t_[T_SLW] : 0);
+        const int d =
+            (cell.orp_bypass || cell.fast_path ? 0 : t_[T_ORP]) + t_[T_BUF] + adder + (cell.slow ? t_[T_SLW] : 0);
         timing_ << "    (DELAY (ABSOLUTE\n";
         iopath("i", "pad", d, d);
         iopath("oe", "pad", 0, 0);

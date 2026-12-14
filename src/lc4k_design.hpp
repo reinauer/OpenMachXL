@@ -86,6 +86,9 @@ struct Signal
     int pull       = -1;  // enum Lc4kPull
     int threshold  = -1;  // 0 high (2.5 V, 3.3 V), 1 low (1.5 V, 1.8 V)
     std::string io_type;  // the I/O standard (LVCMOS33, LVTTL_OD, ...), empty: the default
+    // The 5-PT fast path of a combinatorial output: 1 the pin must take
+    // it, 0 it must not, -1 the fitter chooses.
+    int fast_path = -1;
     // The state of a register or latch at power-up: 0 low, 1 high, -1 the
     // fitter chooses (the state its reset, else its preset, drives).
     int power_up = -1;
@@ -132,7 +135,9 @@ Design design_from_pla(const MachfitrPla& input, const Part& part);
 
 // Applies a constraint file: the part and speed grade ([Device]
 // PartNumber, Speed, Default_Device_IO_Types), the places of pins and
-// nodes ([Location Assignments]), I/O standards, slew rates and pull-ups.
+// nodes ([Location Assignments]), I/O standards, slew rates, pull-ups and
+// the outputs that must or must not take the 5-PT fast path ([Fast
+// Bypass] FORCED = ..., NONE = ...).
 // Constraints of signals the design does not have are ignored.
 void apply_lci(Design& design, const std::string& text);
 

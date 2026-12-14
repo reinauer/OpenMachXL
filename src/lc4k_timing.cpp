@@ -332,6 +332,21 @@ class Analysis
         return *slot;
     }
 
+    // What the pin of an output takes: the output of its macrocell, or on
+    // the fast path the sum of its cluster.
+    Arrival pin_data(int c)
+    {
+        const auto& cell = n_.cells[std::size_t(c)];
+        if (!cell.fast_path)
+            return out(c);
+        Arrival a(starts());
+        for (const auto& p : cell.sum)
+            a.merge(product(p));
+        if (cell.pt0)
+            a.merge(product(*cell.pt0));
+        return a.plus(t_[T_PDB]);
+    }
+
     // The clock of a register or the gate of a latch at the macrocell.
     Arrival clock(int c)
     {
@@ -451,7 +466,7 @@ class Analysis
     // From the macrocell output to the pin, and the enable of the pin.
     int output_buffer(const TimedCell& cell) const
     {
-        return (cell.orp_bypass ? 0 : t_[T_ORP]) + t_[T_BUF] + output_adder(n_.part, cell.io_type) +
+        return (cell.orp_bypass || cell.fast_path ? 0 : t_[T_ORP]) + t_[T_BUF] + output_adder(n_.part, cell.io_type) +
                (cell.slow ? t_[T_SLW] : 0);
     }
 
@@ -592,7 +607,7 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, int& wo
         if (cell.pin < 0)
             continue;
         const int buffer = a.output_buffer(cell);
-        const auto& o    = a.out(int(c));
+        const auto o     = a.pin_data(int(c));
         Worst pd, co, re, oe, od;
         // A set or reset of a register on the way.
         auto reset_to_out = [&](std::size_t s, int rest) {
@@ -658,7 +673,11 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, int& wo
                              : cell.output_enable == OutputEnableSource::Term ? "PT"
                                                                               : "global";
         out << pad(pin_name(n, cell.pin), 6) << pad(cell.name, 16) << pad(type, 5)
-            << pad(cell.slow ? "slow" : "fast", 5) << pad(cell.orp_bypass ? "direct" : "ORP", 7)
+            << pad(cell.slow ? "slow" : "fast", 5)
+            << pad(cell.fast_path    ? "5-PT"
+                   : cell.orp_bypass ? "direct"
+                                     : "ORP",
+                   7)
             << rpad(ns(pd.delay), 6) << " " << pad(a.start_name(pd.from), 16) << rpad(ns(co.delay), 6) << " "
             << pad(a.start_name(co.from), 16) << rpad(ns(re.delay), 6) << " " << pad(a.start_name(re.from), 16)
             << rpad(ns(oe.delay), 6) << rpad(ns(od.delay), 7) << " " << enable << "\n";
@@ -800,8 +819,9 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, int& wo
         out << rpad("-", 6);
     out << "\n\ntPD: input to output through logic only.  tCO: clock input to output,\n"
            "also through the output enable.  tR: set or reset input to output.\n"
-           "Path: the output comes from the macrocell of its I/O cell directly or\n"
-           "through the output routing (ORP).  tOE, tOD: output enable input to\n"
+           "Path: the output comes from the macrocell of its I/O cell directly,\n"
+           "through the output routing (ORP), or from the 5 product terms of its\n"
+           "cluster on the fast path (5-PT).  tOE, tOD: output enable input to\n"
            "output enabled, disabled.  tSU, tH: data or clock enable inputs against\n"
            "the clock input of the register (CE: of the clock enable).  A negative\n"
            "setup or hold time is shown as 0.  A derived clock comes from register\n"

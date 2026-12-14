@@ -118,6 +118,7 @@ struct Cell
     int fixed_io         = -1;  // the I/O cell of a pin the design fixes
     int power_up         = -1;  // the state the design asks for at power-up, -1 any
     int goe              = -1;  // the global output enable of an output, or -1: term 4
+    int fast_path        = -1;  // the design's 5-PT fast path: 1 the pin takes it, 0 not, -1 any
     // Choices of the fit.
     int glb = -1, slot = -1, io = -1;
     ClockKind clock_kind   = ClockKind::Ground;
@@ -177,6 +178,7 @@ class Fitter
         prune();
         lock_pins();
         plan_enables();
+        check_fast_paths();
         std::string failure;
         bool fitted = false;
         for (int attempt = 0; attempt < 40 && !fitted; ++attempt) {
@@ -347,6 +349,7 @@ class Fitter
             cell.storage = work_.signals[s].storage;
             cell.output  = work_.signals[s].pin;
             cell.power_up = work_.signals[s].power_up;
+            cell.fast_path = work_.signals[s].fast_path;
             cell_of_[s]  = int(cells_.size());
             cells_.push_back(cell);
         }
@@ -606,6 +609,65 @@ class Fitter
         for (const auto& enable : enables_)
             for (int c : enable.cells)
                 cells_[std::size_t(c)].goe = enable.line;
+    }
+
+    // ---- 5-PT fast path -----------------------------------------------
+    // The pin of a combinatorial output can take the sum of the cluster of
+    // its I/O cell's own macrocell directly, true or inverted, past the
+    // logic allocator, the macrocell and the output routing. The macrocell
+    // keeps the same function for the feedback.
+    //
+    // Outputs the design forces onto the fast path must be able to take it.
+    void check_fast_paths() const
+    {
+        for (const auto& cell : cells_) {
+            if (cell.fast_path != 1)
+                continue;
+            const auto& name = signal(cell.signal).name;
+            std::string why;
+            if (die_.ze)
+                why = std::string("the ") + part_.device->name + " has none";
+            else if (!cell.output)
+                why = "it drives no pin";
+            else if (cell.storage != Storage::Combinatorial)
+                why = "it is not combinatorial";
+            else if (cell.pt0 && !cell.sum.empty())
+                why = "its function needs the XOR term";
+            else if (int(cell.sum.size()) +
+                         (cell.output_enable && !cell.output_enable->is_false() && cell.goe < 0 ? 1 : 0) >
+                     5)
+                why = "its terms do not fit in one cluster of 5";
+            if (!why.empty())
+                throw LogicError(name + " cannot take the 5-PT fast path: " + why);
+        }
+    }
+
+    // Whether a fit lets the pin of a cell take the fast path: the cell
+    // is an output in the macrocell of its I/O cell and its sum (or its
+    // XOR term alone, which then joins the sum) lies in its own cluster,
+    // which no other macrocell takes terms from.
+    bool fast_path(const Cell& cell) const
+    {
+        if (die_.ze || !cell.output || cell.fast_path == 0 || cell.storage != Storage::Combinatorial || cell.glb < 0 ||
+            cell.io != cell.index() || (cell.pt0 && !cell.sum.empty()))
+            return false;
+        const auto& plan = plans_[std::size_t(cell.glb)];
+        return plan.steer[std::size_t(cell.slot)] == cell.slot && !plan.wide[std::size_t(cell.slot)] &&
+               int(cell.sum.size()) <= 5 - popcount(cell.controls);
+    }
+
+    // The clusters steered to the allocator of macrocell `slot`: its own
+    // first, then the others in order. A sum fills them in this order, so
+    // a sum that fits in its own cluster stays there.
+    static std::vector<int> clusters_to(const GlbPlan& plan, int slot)
+    {
+        std::vector<int> clusters;
+        if (plan.steer[std::size_t(slot)] == slot)
+            clusters.push_back(slot);
+        for (int k = 0; k < mcs; ++k)
+            if (k != slot && plan.steer[std::size_t(k)] == slot)
+                clusters.push_back(k);
+        return clusters;
     }
 
     // The clock pin of an input, or -1.
@@ -944,9 +1006,11 @@ class Fitter
     // ---- GLB allocation -----------------------------------------------
     // Steering of the clusters: for every cluster the macrocell its sum
     // goes to, -2, 0, +1 or -1 off, such that every allocator gets the
-    // terms `need` asks for, from clusters with `avail` terms each.
+    // terms `need` asks for, from clusters with `avail` terms each. The
+    // clusters `own` names stay with their own macrocell.
     static std::optional<std::array<int, mcs>> steer(const std::array<int, mcs>& need,
-                                                     const std::array<int, mcs>& avail)
+                                                     const std::array<int, mcs>& avail,
+                                                     const std::array<bool, mcs>& own)
     {
         for (int n : need)
             if (n > max_sum)
@@ -966,7 +1030,7 @@ class Fitter
             int rem[4] = {a, b, d, c + 1 < mcs ? need[std::size_t(c + 1)] : 0};
             for (int offset : offsets) {
                 const int target = c + offset;
-                if (target < 0 || target >= mcs)
+                if (target < 0 || target >= mcs || (offset != 0 && own[std::size_t(c)]))
                     continue;
                 int r[4]   = {rem[0], rem[1], rem[2], rem[3]};
                 auto& slot = r[target - (c - 2)];
@@ -1281,11 +1345,13 @@ class Fitter
                     const auto& cell = cells_[std::size_t(c)];
                     if (cell.fixed_slot >= 0)
                         return 0;
-                    if (helpers_for(c))
+                    if (cell.fast_path == 1)
                         return 1;
-                    if (cell.fixed_io >= 0)
+                    if (helpers_for(c))
                         return 2;
-                    return need_of(c) ? 3 : 4;
+                    if (cell.fixed_io >= 0)
+                        return 3;
+                    return need_of(c) ? 4 : 5;
                 };
                 return rank(a) < rank(b);
             });
@@ -1300,6 +1366,12 @@ class Fitter
                         return false;
                     return at[std::size_t(slot)] < 0 || need_of(at[std::size_t(slot)]) == 0;
                 };
+                // The fast path takes the macrocell of the output's I/O cell.
+                auto fast_slot = [&](int s) {
+                    const int io = mcs * g + s;
+                    return cell.fixed_io >= 0 ? io == cell.fixed_io
+                                              : std::find(free_io.begin(), free_io.end(), io) != free_io.end();
+                };
                 std::vector<int> slots;
                 for (int s = 0; s < mcs; ++s) {
                     if (at[std::size_t(s)] >= 0)
@@ -1307,6 +1379,8 @@ class Fitter
                     if (cell.fixed_slot >= 0 && s != cell.fixed_slot)
                         continue;
                     if (cell.fixed_io >= 0 && !reaches(s, cell.fixed_io))
+                        continue;
+                    if (cell.fast_path == 1 && !fast_slot(s))
                         continue;
                     if (reserved[std::size_t(s)] >= 0 && !no_sum)
                         continue;
@@ -1321,7 +1395,7 @@ class Fitter
                     for (int s = 0; s < mcs; ++s)
                         if (at[std::size_t(s)] < 0 && reserved[std::size_t(s)] < 0 &&
                             (cell.fixed_slot < 0 || s == cell.fixed_slot) &&
-                            (cell.fixed_io < 0 || reaches(s, cell.fixed_io)))
+                            (cell.fixed_io < 0 || reaches(s, cell.fixed_io)) && (cell.fast_path != 1 || fast_slot(s)))
                             slots.push_back(s);
                 }
                 if (slots.empty()) {
@@ -1374,6 +1448,11 @@ class Fitter
                 continue;
             if (!steer_glb(plan, at, reserved))
                 continue;
+            if (std::any_of(plan.cells.begin(), plan.cells.end(), [&](int c) {
+                    const auto& cell = cells_[std::size_t(c)];
+                    return cell.fast_path == 1 && !fast_path(cell);
+                }))
+                continue;
             plan.at = at;
             return true;
         }
@@ -1403,9 +1482,10 @@ class Fitter
         std::function<bool(int, std::set<int>&)> augment = [&](int c, std::set<int>& seen) -> bool {
             const auto& cell = cells_[std::size_t(c)];
             // The I/O cell of its own number first: it needs no routing.
+            // An output on the fast path takes no other.
             std::vector<int> options;
             for (int io : free_io)
-                if (reaches(cell.slot, io))
+                if (reaches(cell.slot, io) && (cell.fast_path != 1 || io == cell.index()))
                     options.push_back(io);
             std::stable_sort(options.begin(), options.end(),
                              [&](int a, int b) { return (a % mcs == cell.slot) > (b % mcs == cell.slot); });
@@ -1446,7 +1526,12 @@ class Fitter
             avail[std::size_t(s)] = 5 - popcount(cell.controls);
         }
         std::array<bool, mcs> wide{};
-        auto direct = steer(need, avail);
+        // Outputs the design forces onto the fast path keep their own
+        // cluster.
+        std::array<bool, mcs> own{};
+        for (int s = 0; s < mcs; ++s)
+            own[std::size_t(s)] = at[std::size_t(s)] >= 0 && cells_[std::size_t(at[std::size_t(s)])].fast_path == 1;
+        auto direct = steer(need, avail, own);
         if (!direct) {
             // SuperWIDE: an allocator whose macrocell has no sum passes its
             // terms on to the macrocell four on. Every sum with helper slots
@@ -1502,7 +1587,7 @@ class Fitter
                 if (k == chains.size()) {
                     if (--budget < 0)
                         return false;
-                    direct = steer(want, avail);
+                    direct = steer(want, avail, own);
                     return direct.has_value();
                 }
                 const auto& chain = chains[k];
@@ -1557,9 +1642,7 @@ class Fitter
                 allocators.push_back(h);
             std::size_t next = 0;
             for (int a : allocators)
-                for (int k = 0; k < mcs; ++k) {
-                    if (plan.steer[std::size_t(k)] != a)
-                        continue;
+                for (int k : clusters_to(plan, a)) {
                     const int owner         = at[std::size_t(k)];
                     const unsigned controls = owner >= 0 ? cells_[std::size_t(owner)].controls : 0;
                     for (int t = 0; t < 5 && next < sum.size(); ++t)
@@ -2158,7 +2241,8 @@ class Fitter
     {
         const auto* d = &die_;
         const int at  = cell.index();
-        lc4k_set_mc(f, d, LC4K_MF_PT0_XOR, at, cell.pt0 ? 0 : 1);
+        // On the fast path an XOR term alone joins the sum of the cluster.
+        lc4k_set_mc(f, d, LC4K_MF_PT0_XOR, at, cell.pt0 && !fast_path(cell) ? 0 : 1);
         lc4k_set_mc(f, d, LC4K_MF_INVERT, at, cell.invert ? 1 : 0);
         const int func = cell.storage == Storage::Combinatorial ? 0
                          : cell.storage == Storage::Latch       ? 1
@@ -2204,8 +2288,11 @@ class Fitter
         const auto& sig = signal(cell.signal);
         const int value = (cell.slot - int(die_.orp_base[io % mcs]) + 2 * mcs) % mcs;
         lc4k_set_io(f, d, LC4K_IF_ORP, io, value);
-        // The macrocell of the I/O cell's own number needs no output routing.
-        lc4k_set_io(f, d, LC4K_IF_ORP_MODE, io, cell.index() == io ? 3 : 2);
+        // The macrocell of the I/O cell's own number needs no output
+        // routing; the fast path takes the sum of its cluster, inverted
+        // with the macrocell's inversion.
+        const int mode = fast_path(cell) ? (cell.invert ? 1 : 0) : cell.index() == io ? 3 : 2;
+        lc4k_set_io(f, d, LC4K_IF_ORP_MODE, io, mode);
         int oe = 6;
         if (cell.goe >= 0)
             oe = cell.goe;
@@ -2254,9 +2341,7 @@ class Fitter
                  h     = (h + mcs - 4) % mcs)
                 allocators.push_back(h);
             for (std::size_t step = 0; step < allocators.size(); ++step)
-                for (int k = 0; k < mcs; ++k) {
-                    if (plan.steer[std::size_t(k)] != allocators[step])
-                        continue;
+                for (int k : clusters_to(plan, allocators[step])) {
                     const int owner         = plan.at[std::size_t(k)];
                     const unsigned controls = owner >= 0 ? cells_[std::size_t(owner)].controls : 0;
                     for (int term = 0; term < 5 && t.steps.size() < t.sum.size(); ++term)
@@ -2305,6 +2390,7 @@ class Fitter
                 t.io  = cell.io;
                 // The ZE parts route every output.
                 t.orp_bypass = cell.index() == cell.io && !die_.ze;
+                t.fast_path  = fast_path(cell);
                 if (cell.goe >= 0) {
                     t.output_enable = OutputEnableSource::Global;
                     t.goe           = cell.goe;
@@ -2351,6 +2437,7 @@ class Fitter
             s.nodes += cell.added;
             s.logic_terms += int(cell.sum.size()) + (cell.pt0 ? 1 : 0);
             s.control_terms += popcount(cell.controls & 30u);
+            s.fast_paths += fast_path(cell);
             used.insert(cell.glb);
         }
         s.glbs = int(used.size());
@@ -2373,7 +2460,8 @@ class Fitter
         out << "Control terms     " << s.control_terms << " in macrocells, " << s.shared_terms << " shared\n";
         out << "GLBs used         " << s.glbs << " of " << glbs() << "\n";
         out << "GLB inputs        " << s.glb_inputs << " of " << glbs() * max_inputs << "\n";
-        out << "SuperWIDE steps   " << s.wide << "\n\n";
+        out << "SuperWIDE steps   " << s.wide << "\n";
+        out << "5-PT fast paths   " << s.fast_paths << "\n\n";
         out << "GLB  Macrocells  Terms  Inputs\n";
         for (int g = 0; g < glbs(); ++g) {
             const auto& plan = plans_[std::size_t(g)];
