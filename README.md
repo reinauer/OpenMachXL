@@ -486,8 +486,8 @@ such as the reference design r11102; the native fitter fits them.
 
 ## ispMACH 4000 parts
 
-`machfitr` also fits designs to the Lattice ispMACH 4000 parts with 32, 64
-and 128 macrocells: LC4032, LC4064 and LC4128 in their V, B, C, ZC and ZE
+`machfitr` also fits designs to the Lattice ispMACH 4000 parts: LC4032,
+LC4064, LC4128, LC4256, LC4384 and LC4512 in their V, B, C, ZC and ZE
 versions, and the LA4032, LA4064 and LA4128 automotive parts.
 
 | Device | Packages |
@@ -505,9 +505,17 @@ versions, and the LA4032, LA4064 and LA4128 automotive parts.
 | LC4128ZC | 100 TQFP, 132 csBGA |
 | LC4128ZE | 100 TQFP, 144 TQFP, 132 ucBGA, 144 csBGA |
 | LA4128ZC | 100 TQFP |
+| LC4256V | 100 TQFP, 144 TQFP, 176 TQFP, 100 caBGA, 256 fpBGA and ftBGA (128 or 160 I/O) |
+| LC4256B, LC4256C | 100 TQFP, 176 TQFP, 256 fpBGA and ftBGA (128 or 160 I/O) |
+| LC4256ZC | 100 TQFP, 176 TQFP, 132 csBGA |
+| LC4256ZE | 100 TQFP, 144 TQFP, 144 csBGA |
+| LC4384V, LC4384B, LC4384C | 176 TQFP, 256 fpBGA and ftBGA |
+| LC4512V, LC4512B, LC4512C | 176 TQFP (128 I/O), 256 fpBGA and ftBGA (208 I/O) |
 
 A part is named as Lattice orders it, `LC4064ZE-7TN100C`, or by device
-and package, `lc4064ze-tq100`. The input is a `.tt4` PLA, or a fitter PLA
+and package, `lc4064ze-tq100`. The 256-ball LC4256 parts come with 128 or
+160 I/O cells: `LC4256V-75F256AC` and `lc4256v-fp256a` name the first,
+`LC4256V-75F256BC` and `lc4256v-fp256b` the second. The input is a `.tt4` PLA, or a fitter PLA
 whose `#AMD DEVICE` names an LC4000 part:
 
 ```sh
@@ -558,7 +566,9 @@ The fit runs in these steps:
    combinatorial node of its own.
 2. Partition. The macrocells are spread over the GLBs within their
    macrocells, I/O cells, terms, clusters and 36 inputs. Pins and nodes the
-   constraints fix stay in their GLB.
+   constraints fix stay in their GLB. Each macrocell first goes to the GLB
+   that suits it best; moves and swaps between GLBs then bring every GLB
+   within its inputs and lower the inputs in use.
 3. GLB allocation. For each GLB the fitter chooses the block clock
    polarities, the shared clock or clock enable term and the shared
    initialization term, then places the macrocells: every output must reach
@@ -577,8 +587,12 @@ The fit runs in these steps:
 When a step fails, the fitter moves the macrocell that caused it to
 another GLB and starts again. It reports the step that failed last.
 
-The LC4256, LC4384 and LC4512 parts, the global output enable pins and
-the GLB output enable bus, input registers, the five-term fast output
+The larger parts have fewer I/O cells than macrocells: 8 per GLB (10 on
+the 160-I/O LC4256, 4 in some GLBs of the 208-I/O LC4512), so their
+outputs take the macrocells that reach those I/O cells.
+
+The global output enable pins and the GLB output enable bus, input
+registers, the five-term fast output
 path, macrocells shared by outputs of the same function, and the
 oscillator and timer of the ZE parts are not supported yet.
 

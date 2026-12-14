@@ -5,7 +5,7 @@ and prove the fits equivalent with LinCUPL's jedcompare.
 lc4k_corpus.py MACHFITR LC4K_CHECK
 
 LC4K_CORPUS names a directory with pairs NAME.tt4 and NAME.jed (a fit of
-the same design to an LC4032, LC4064 or LC4128 part) and, if the project
+the same design to an ispMACH 4000 part) and, if the project
 has one, its NAME.lci; LC4K_JEDCOMPARE names the jedcompare program.
 Without them the test is skipped. The designs stay where they are; the
 fits go to a scratch directory. Every design is fitted with the pins its
@@ -29,7 +29,7 @@ corpus, jedcompare = os.environ.get('LC4K_CORPUS'), os.environ.get('LC4K_JEDCOMP
 if not corpus or not jedcompare:
     print('LC4K_CORPUS and LC4K_JEDCOMPARE are not set: skipped')
     sys.exit(77)
-SMALL = re.compile(r'^L[AC]40(32|64)|^L[AC]4128', re.I)
+LC4K = re.compile(r'^L[AC]4(032|064|128|256|384|512)', re.I)
 
 
 def run(args, cwd=None, timeout=1800):
@@ -45,10 +45,10 @@ for tt4 in sorted(Path(corpus).rglob('*')):
         continue
     text = jeds[0].read_text(errors='replace')
     device = re.search(r'NOTE DEVICE NAME\s*:\s*([^\s*]+)', text)
-    if device and SMALL.search(device.group(1)):
+    if device and LC4K.search(device.group(1)):
         pairs.append((tt4, jeds[0], device.group(1), text))
 if not pairs:
-    print(f'{corpus}: no LC4032, LC4064 or LC4128 designs: skipped')
+    print(f'{corpus}: no ispMACH 4000 designs: skipped')
     sys.exit(77)
 
 failures = []
