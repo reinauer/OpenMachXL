@@ -5,6 +5,9 @@
 // netlist of the fitted device with an SDF file of its delays for timing
 // simulation (lc4k_netlist.cpp).
 //
+// The outputs of the oscillator of the ZE parts start paths like input
+// pins, after tOSCOD (OSCOUT) or tTMRCO (TIMEROUT) and tFBK.
+//
 // The model follows the internal timing of the device: a signal enters at
 // an input buffer (tIN, or tGCLK_IN for a block clock, tGOE for a global
 // output enable), crosses the switch matrix to every GLB that reads it
@@ -163,6 +166,9 @@ struct TimedCell
     bool slow       = false;
     bool open_drain = false;
     std::string io_type;
+    // The macrocell of an output of the oscillator that drives no input
+    // of it: it holds no logic.
+    bool empty = false;
 };
 
 // A global output enable: from a GOE pin or the shared output enable term
@@ -183,6 +189,17 @@ struct TimedSignal
     int cell = -1;        // index into Netlist::cells, -1: an input
     std::string io_type;  // its I/O standard
     int pull = -1;        // enum Lc4kPull of its pin
+    // 0 OSCOUT, 1 TIMEROUT: an output of the oscillator (ZE), a start of
+    // paths like an input pin; -1 none.
+    int oscillator = -1;
+};
+
+// The oscillator and timer of the ZE parts, when the design uses them.
+struct TimedOscillator
+{
+    bool used    = false;
+    long divider = 128;
+    int disable = -1, reset = -1;  // the cells that drive DYNOSCDIS and TIMERRES, -1 none
 };
 
 // Where a GLB takes a net: the GLB input source (LC4K_SRC_*).
@@ -203,7 +220,12 @@ struct Netlist
     std::vector<TimedCell> cells;
     std::vector<TimedRoute> routes;
     std::vector<TimedGlobalEnable> enables;
+    TimedOscillator oscillator;
 };
+
+// The delay from the oscillator to its output k (0 OSCOUT: tOSCOD, 1
+// TIMEROUT: tTMRCO of the divider) at the speed grade, in units of 10 ps.
+int oscillator_delay(int k, long divider, const SpeedGrade& speed);
 
 // The path delay section of the fit report; with `all` every path, not
 // only the worst one of each output and register.

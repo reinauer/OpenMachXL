@@ -10,6 +10,9 @@ without it the test is skipped.
   must show the delays the fit report gives for tPD, tCO and tR, and the
   tPD of its combinatorial output on the 5-PT fast path and through its
   macrocell.
+- The oscillator and timer of an LC4064ZE: the registers they clock
+  must toggle at their rates, with the delay the fit report gives from
+  the oscillator, and stop with the oscillator.
 - Generated designs (combinatorial logic and nodes, D and T registers,
   latches, XOR halves, block and product term clocks, clock enables,
   resets and presets, output enables) fitted to several parts: the
@@ -342,6 +345,70 @@ endmodule
             fail(f'fast path ({name}): simulated tPD {got}, reported {y[5]} {err if out is None else ""}')
         else:
             print(f'tPD of y {"on the fast path" if path else "through its macrocell"}: {y[5]} ns')
+def check_oscillator(root):
+    """A register on OSCOUT and one on TIMEROUT, with TIMER_DIV 128."""
+    work = root / 'oscillator'
+    work.mkdir()
+    (work / 'blink.pla').write_text("""#$ PROPERTY LATTICE TIMER_DIV = 128
+#AMD TITLE  blink
+#AMD DEVICE  LC4064ZE-4TN100C
+#AMD PIN   4 fast:5 led:3 run:4 stop:6
+#AMD NODE  4 DYNOSCDIS:0 OSCOUT:0 TIMEROUT:0 TIMERRES:0
+.i 5
+.o 6
+.type f
+.ilb  OSCOUT TIMEROUT led run stop
+.ob   DYNOSCDIS TIMERRES fast.T fast.C led.REG led.C
+.phase 111111
+.p 6
+----1 100000
+---0- 010000
+----- 001000
+1---- 000100
+--0-- 000010
+-1--- 000001
+.e
+""")
+    result = run([fitter, 'blink.pla', '--fitter-reports', '.', '-str', 'Verilog_sim', 'sdf'], work)
+    if result.returncode or not (work / 'blink.vo').exists():
+        fail(f'oscillator: {result.stderr.strip()}')
+        return
+    report = (work / 'blink.rpt').read_text()
+    rows = {line.split()[1]: line.split() for line in report.split('\nOutputs\n')[1].split('\n\n')[0].splitlines()[1:]}
+    # The oscillator runs from the start: 403 rising edges of OSCOUT in
+    # 80.6 us, 202 of fast. The timer, held in reset until run rises
+    # after 3 cycles, counts from the fifth rising edge; TIMEROUT rises
+    # after 64, 192 and 320 more, and led toggles each time. Then
+    # nothing changes while the oscillator stops.
+    out, err = simulate(work, """`timescale 1ns/1ps
+module tb;
+    reg run = 0, stop = 0;
+    wire led, fast;
+    blink dut (.run(run), .stop(stop), .led(led), .fast(fast));
+    initial $sdf_annotate("blink.sdo", dut);
+    integer edges = 0, toggles = 0;
+    realtime t0 = 0;
+    always @(posedge dut.OSCTIMER.osc) t0 = $realtime;
+    always @(posedge fast) begin
+        edges = edges + 1;
+        if (edges == 10) $display("tCO %0.2f", $realtime - t0);
+    end
+    always @(led) if ($realtime > 1000) toggles = toggles + 1;
+    initial begin
+        #(200 * 3) run = 1;
+        #(200 * 400) $display("running %0d %0d", edges, toggles);
+        stop = 1;
+        #(200 * 400) $display("stopped %0d %0d", edges, toggles);
+        $finish;
+    end
+endmodule
+""", ['blink.vo'])
+    got = re.findall(r'^(\w+) (\S+)(?: (\S+))?$', out or '', re.M)
+    want = [('tCO', rows['fast'][7], ''), ('running', '202', '3'), ('stopped', '202', '3')]
+    if got != want:
+        fail(f'oscillator: simulated {got}, expected {want} {err if out is None else ""}')
+    else:
+        print(f'oscillator and timer in the netlist: tCO of fast {rows["fast"][7]} ns from OSCOUT')
 
 
 def check_designs(root):
@@ -386,6 +453,7 @@ with tempfile.TemporaryDirectory() as directory:
     root = Path(os.environ.get('LC4K_VERILOG_KEEP') or directory)
     check_delays(root)
     check_fast_path(root)
+    check_oscillator(root)
     check_designs(root)
 
 if failures:

@@ -4,6 +4,7 @@
 #include "pla_text.hpp"
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <set>
 #include <sstream>
 
@@ -303,11 +304,15 @@ Design read_tt4(const std::string& text, const std::string& name)
         else if (kind == "Q" || kind == "D")
             net_kind = NetKind::Feedback;
         else if (kind.empty())
-            net_kind =
-                has_logic[std::size_t(signal)] && !has_enable[std::size_t(signal)] ? NetKind::Feedback : NetKind::Pad;
+            net_kind = (has_logic[std::size_t(signal)] && !has_enable[std::size_t(signal)]) ||
+                               !design.signals[std::size_t(signal)].pin
+                           ? NetKind::Feedback
+                           : NetKind::Pad;
         else
             throw LogicError("input " + input + ": unknown function ." + kind);
-        if (net_kind == NetKind::Feedback && !has_logic[std::size_t(signal)])
+        // A node without logic may be an output of the oscillator
+        // (check_sources).
+        if (net_kind == NetKind::Feedback && !has_logic[std::size_t(signal)] && design.signals[std::size_t(signal)].pin)
             throw LogicError("input " + input + " reads a signal without logic");
         if (net_kind == NetKind::Pad && !design.signals[std::size_t(signal)].pin)
             throw LogicError("input " + input + " reads the pin of a node");
@@ -342,6 +347,10 @@ Design read_tt4(const std::string& text, const std::string& name)
         if (latch[s] && design.signals[s].storage != Storage::Latch)
             throw LogicError(design.signals[s].name + ": a latch enable without a D function");
     check(design);
+    name_oscillator(design);
+    for (const auto& [key, value] : records)
+        if (key == "PROPERTY")
+            apply_property(design, value);
     return design;
 }
 
@@ -416,12 +425,14 @@ Design design_from_pla(const MachfitrPla& input, const Part& part)
             throw LogicError("input " + name + " is not a declared pin or node");
         const auto s    = std::size_t(signal);
         const auto read = i < input.input_reads.size() ? input.input_reads[i] : InputRead::Signal;
-        auto kind       = has_logic[s] && (!has_enable[s] || !design.signals[s].pin) ? NetKind::Feedback : NetKind::Pad;
+        // A node without logic may be an output of the oscillator
+        // (check_sources).
+        auto kind = (has_logic[s] && !has_enable[s]) || !design.signals[s].pin ? NetKind::Feedback : NetKind::Pad;
         if (read != InputRead::Signal)
             kind = read == InputRead::Pin ? NetKind::Pad : NetKind::Feedback;
         if (kind == NetKind::Pad && !design.signals[s].pin)
             throw LogicError("input " + name + " reads a node without logic");
-        if (kind == NetKind::Feedback && !has_logic[s])
+        if (kind == NetKind::Feedback && !has_logic[s] && design.signals[s].pin)
             throw LogicError("input " + name + " reads the macrocell of a signal without logic");
         nets.push_back(design.net(signal, kind));
     }
@@ -493,7 +504,58 @@ Design design_from_pla(const MachfitrPla& input, const Part& part)
                     std::sort(product.begin(), product.end());
                 }
     check(design);
+    name_oscillator(design);
+    for (const auto& property : input.properties)
+        apply_property(design, property);
     return design;
+}
+
+// PROPERTY LATTICE { TIMER_DIV = 1024 }; as the PLA has it: "LATTICE
+// TIMER_DIV = 1024".
+void apply_property(Design& design, const std::string& property)
+{
+    std::istringstream words(property);
+    std::string vendor, key, equal, value;
+    words >> vendor >> key >> equal >> value;
+    if (upper(vendor) == "LATTICE" && upper(key) == "TIMER_DIV" && equal == "=")
+        design.oscillator.divider = std::atol(value.c_str());
+}
+
+void name_oscillator(Design& design)
+{
+    for (std::size_t s = 0; s < design.signals.size(); ++s) {
+        const auto& signal = design.signals[s];
+        if (signal.pin)
+            continue;
+        const auto name = upper(signal.name);
+        auto& o         = design.oscillator;
+        int* field      = name == "OSCOUT"      ? &o.oscout
+                          : name == "TIMEROUT"  ? &o.timerout
+                          : name == "DYNOSCDIS" ? &o.disable
+                          : name == "TIMERRES"  ? &o.reset
+                                                : nullptr;
+        if (field)
+            *field = int(s);
+    }
+}
+
+void check_sources(const Design& design)
+{
+    const auto& o = design.oscillator;
+    for (const auto& net : design.nets) {
+        const auto& signal = design.signals[std::size_t(net.signal)];
+        if (net.kind == NetKind::Feedback && !signal.has_logic() && net.signal != o.oscout && net.signal != o.timerout)
+            throw LogicError("input " + signal.name + " reads a node without logic");
+    }
+    for (int s : {o.oscout, o.timerout})
+        if (s >= 0 && (design.signals[std::size_t(s)].pin || design.signals[std::size_t(s)].has_logic()))
+            throw LogicError(design.signals[std::size_t(s)].name +
+                             ": an output of the oscillator is a node without logic");
+    for (int s : {o.disable, o.reset})
+        if (s >= 0 && !design.signals[std::size_t(s)].has_logic())
+            throw LogicError(design.signals[std::size_t(s)].name + ": an input of the oscillator needs logic");
+    if (o.divider != 128 && o.divider != 1024 && o.divider != 1048576)
+        throw LogicError("TIMER_DIV " + std::to_string(o.divider) + ": the timer divides by 128, 1024 or 1048576");
 }
 
 void apply_lci(Design& design, const std::string& text)
@@ -580,6 +642,17 @@ void apply_lci(Design& design, const std::string& text)
                 if (kind == "NODE")
                     signal.cell = 16 * block + std::stoi(mc);
             }
+        } else if (section == "OSCTIMER ASSIGNMENTS") {
+            if (ukey != "OSCTIMER")
+                continue;
+            // OSCTIMER = DYNOSCDIS, TIMERRES, OSCOUT, TIMEROUT, TIMER_DIV
+            if (fields.size() != 5)
+                throw LogicError("constraint line " + std::to_string(number) + ": malformed OSCTIMER");
+            auto& o         = design.oscillator;
+            int* signals[4] = {&o.disable, &o.reset, &o.oscout, &o.timerout};
+            for (std::size_t i = 0; i < 4; ++i)
+                *signals[i] = fields[i] == "-" ? -1 : design.find(fields[i]);
+            o.divider = std::atol(fields[4].c_str());
         } else if (section == "IO TYPES") {
             if (ukey == "LAYER" || fields.empty())
                 continue;

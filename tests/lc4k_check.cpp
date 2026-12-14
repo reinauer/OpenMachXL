@@ -128,6 +128,17 @@ struct Checker
     // The output of a macrocell.
     bool cell_out(int cell)
     {
+        // The oscillator and timer outputs replace a feedback each.
+        for (int k = 0; k < 2; ++k) {
+            const int at = k ? die.timer_cell : die.osc_cell;
+            if (cell != at || lc4k_global_value(fuses, &die, k ? LC4K_XF_OSC_TIMER_OUT : LC4K_XF_OSC_OUT) != 0)
+                continue;
+            const int out = k ? design.oscillator.timerout : design.oscillator.oscout;
+            if (out < 0)
+                throw LogicError(std::string("a GLB input reads ") + (k ? "TIMEROUT" : "OSCOUT") +
+                                 ", which the design does not use");
+            return feedback(out);
+        }
         const int s = cell_signal[std::size_t(cell)];
         if (s >= 0)
             return feedback(s);
@@ -395,8 +406,35 @@ struct Checker
         return live;
     }
 
+    // The oscillator and timer as the design uses them: the outputs it
+    // reads, the divider, and the inputs from the macrocells of the
+    // oscillator and the timer.
+    void check_oscillator()
+    {
+        if (die.osc_cell < 0)
+            return;
+        const auto& o = design.oscillator;
+        auto global   = [&](int field) { return lc4k_global_value(fuses, &die, field); };
+        const bool on = o.used();
+        if (global(LC4K_XF_OSC_OUT) != (on && o.oscout >= 0 ? 0 : 1) ||
+            global(LC4K_XF_OSC_TIMER_OUT) != (on && o.timerout >= 0 ? 0 : 1))
+            fail("the oscillator outputs differ");
+        static const long dividers[4] = {128, 1048576, 1024, 0};
+        if (on && o.timerout >= 0 && dividers[global(LC4K_XF_OSC_DIV) & 3] != o.divider)
+            fail("the timer divider differs");
+        for (int k = 0; k < 2; ++k) {
+            const int in = on ? (k ? o.reset : o.disable) : -1;
+            if (global(k ? LC4K_XF_OSC_RESET : LC4K_XF_OSC_ENABLE) != (in >= 0 ? 0 : 1))
+                fail(std::string(k ? "TIMERRES" : "DYNOSCDIS") + " differs");
+            else if (in >= 0 && signal_cell[std::size_t(in)] != (k ? die.timer_cell : die.osc_cell))
+                fail(design.signals[std::size_t(in)].name + " is not in the macrocell of the " +
+                     (k ? "timer" : "oscillator"));
+        }
+    }
+
     void check(int samples)
     {
+        check_oscillator();
         std::mt19937 random(1);
         const auto live = live_signals();
         for (std::size_t s = 0; s < design.signals.size(); ++s) {

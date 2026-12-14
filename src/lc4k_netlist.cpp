@@ -118,7 +118,8 @@ class Writer
     SimulationFiles write(const std::string& module, const std::string& version)
     {
         for (std::size_t c = 0; c < n_.cells.size(); ++c)
-            macrocell(int(c));
+            if (!n_.cells[c].empty)
+                macrocell(int(c));
         for (std::size_t c = 0; c < n_.cells.size(); ++c)
             if (n_.cells[c].pin >= 0)
                 output(int(c));
@@ -159,9 +160,15 @@ class Writer
         v << "\n";
         for (std::size_t c = 0; c < n_.cells.size(); ++c) {
             const auto name = ident(n_.cells[c].name);
-            if (!ports.count(name))
+            if (!ports.count(name) && !n_.cells[c].empty)
                 v << "    wire " << name << " = " << mc_out(int(c)) << ";   // " << cell_label(n_.cells[c].cell)
                   << "\n";
+        }
+        for (const auto& sig : n_.signals) {
+            const std::string out = sig.oscillator ? "OSCTIMER$timerout" : "OSCTIMER$oscout";
+            if (sig.oscillator >= 0 && made_.count(out))
+                v << "    wire " << ident(sig.name) << " = " << out << "_o;   // "
+                  << (sig.oscillator ? "TIMEROUT" : "OSCOUT") << "\n";
         }
         v << "\n" << body_.str();
         if (sdf_)
@@ -195,6 +202,7 @@ class Writer
     std::vector<bool> pin_in_, pin_out_;
     std::map<std::pair<int, int>, int> gi_;  // (GLB, net) -> GLB input
     std::set<std::string> made_;
+    std::string oscillator_;  // the instance of the oscillator, once made
 
     bool make(const std::string& name) { return made_.insert(name).second; }
 
@@ -271,6 +279,22 @@ class Writer
         return out;
     }
 
+    // Output k of the oscillator (0 OSCOUT, 1 TIMEROUT) after its delay.
+    // The oscillator runs at its nominal 5 MHz.
+    std::string oscillator_output(int k)
+    {
+        const auto& o = n_.oscillator;
+        if (oscillator_.empty()) {
+            oscillator_ = "OSCTIMER";
+            decl_ << "    wire OSCTIMER$osc, OSCTIMER$timer;\n";
+            body_ << "    lc4k_osctimer #(.DIV(" << o.divider << ")) OSCTIMER (.dis("
+                  << (o.disable >= 0 ? mc_out(o.disable) : "1'b0") << "), .res("
+                  << (o.reset >= 0 ? mc_out(o.reset) : "1'b0") << "), .osc(OSCTIMER$osc), .timer(OSCTIMER$timer));\n";
+        }
+        return simple("lc4k_route", "", k ? "OSCTIMER$timerout" : "OSCTIMER$oscout",
+                      k ? "OSCTIMER$timer" : "OSCTIMER$osc", oscillator_delay(k, o.divider, speed_));
+    }
+
     // Macrocells
     std::string mc_out(int c) const
     {
@@ -288,6 +312,9 @@ class Writer
         const auto found       = gi_.find({g, index});
         const std::string name = glb_label(g) + (found != gi_.end() ? "$gi" + std::to_string(found->second)
                                                                     : "$net" + std::to_string(index));
+        if (sig.oscillator >= 0)
+            return simple("lc4k_route", "", name, oscillator_output(sig.oscillator),
+                          route_[std::size_t(index)] + t_[T_FBK]);
         if (net.kind == NetKind::Feedback && sig.cell >= 0)
             return simple("lc4k_route", "", name, mc_out(sig.cell), route_[std::size_t(index)] + t_[T_FBK]);
         return simple("lc4k_route", "", name, input(net.signal, T_IN), route_[std::size_t(index)]);

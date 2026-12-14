@@ -108,6 +108,21 @@ struct Net
     NetKind kind = NetKind::Feedback;
 };
 
+// The oscillator and timer of the ZE parts (OSCTIMER): the nodes its
+// outputs drive, which the logic reads, and the signals whose logic drives
+// its inputs; -1 for none. A design names them in its constraints
+// ([OSCTIMER Assignments]) or by the node names OSCOUT, TIMEROUT,
+// DYNOSCDIS and TIMERRES.
+struct Oscillator
+{
+    int oscout   = -1;   // the oscillator, 5 MHz nominal
+    int timerout = -1;   // the oscillator divided by `divider`
+    int disable  = -1;   // DYNOSCDIS: high stops the oscillator and resets the timer
+    int reset    = -1;   // TIMERRES: high resets the timer
+    long divider = 128;  // TIMER_DIV: 128, 1024 or 1048576
+    bool used() const { return oscout >= 0 || timerout >= 0; }
+};
+
 struct Design
 {
     std::string name;
@@ -118,6 +133,7 @@ struct Design
     std::string speed;            // the speed grade the constraints name ("-10"), if any
     std::vector<Signal> signals;
     std::vector<Net> nets;
+    Oscillator oscillator;
     std::map<std::string, int> index;
     // The net of a signal; added when it is new.
     int net(int signal, NetKind kind);
@@ -127,17 +143,33 @@ struct Design
 
 // Reads a .tt4 PLA: a PLA of the functions D, T, C, CE, AR, AP, LH, OE
 // and the XOR halves X1, X2 of a design, with the pins and nodes in "#$
-// PINS" and "#$ NODES" lines.
+// PINS" and "#$ NODES" lines and properties in "#$ PROPERTY" lines.
 Design read_tt4(const std::string& text, const std::string& name);
 
 // The design of a fitter PLA (#AMD records) for an LC4000 part.
 Design design_from_pla(const MachfitrPla& input, const Part& part);
 
+// Takes the nodes OSCOUT, TIMEROUT, DYNOSCDIS and TIMERRES (in any case)
+// for the oscillator, where the design has them. The readers call it.
+void name_oscillator(Design& design);
+
+// A PROPERTY statement of the source without its keyword: "LATTICE
+// TIMER_DIV = 1024" sets the timer divider; others have no effect.
+void apply_property(Design& design, const std::string& property);
+
+// Checks that the logic reads a node without logic only as an output of
+// the oscillator, and the oscillator: its outputs are nodes without logic,
+// its inputs signals with logic, the divider one of the three. Throws
+// LogicError. The fitter calls it once the constraints are applied.
+void check_sources(const Design& design);
+
 // Applies a constraint file: the part and speed grade ([Device]
 // PartNumber, Speed, Default_Device_IO_Types), the places of pins and
 // nodes ([Location Assignments]), I/O standards, slew rates, pull-ups and
 // the outputs that must or must not take the 5-PT fast path ([Fast
-// Bypass] FORCED = ..., NONE = ...).
+// Bypass] FORCED = ..., NONE = ...) and the oscillator ([OSCTIMER
+// Assignments]: OSCTIMER = DYNOSCDIS, TIMERRES, OSCOUT, TIMEROUT,
+// TIMER_DIV, with '-' for an unused signal).
 // Constraints of signals the design does not have are ignored.
 void apply_lci(Design& design, const std::string& text);
 

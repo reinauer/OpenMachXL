@@ -322,7 +322,9 @@ MachfitrPla read_machfitr_pla(const std::string& text)
         if (!line.empty() && line.back() == '\r')
             line.pop_back();
         if (line.compare(0, 5, "#AMD ") != 0) {
-            if (line.empty() || line[0] != '#')
+            if (line.compare(0, 12, "#$ PROPERTY ") == 0)
+                result.properties.push_back(trimmed(line.substr(12)));
+            else if (line.empty() || line[0] != '#')
                 body += line + '\n';
             continue;
         }

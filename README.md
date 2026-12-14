@@ -557,11 +557,35 @@ A register or latch on an active-low pin (`q-:15`) powers up with its pin
 high: its macrocell holds the complement, with the reset and preset
 exchanged, and logic that reads the signal reads its complement.
 
+The ZE parts have an oscillator (nominally 5 MHz) and a timer that
+divides it by 128, 1024 or 1048576 (TIMER_DIV). Their outputs OSCOUT and
+TIMEROUT replace the feedback of two macrocells, whose outputs drive the
+inputs DYNOSCDIS (high stops the oscillator and resets the timer) and
+TIMERRES (high resets the timer): A15 and B15 of the LC4032ZE, A15 and
+D15 of the LC4064ZE, A15 and G15 of the LC4128ZE, C15 and F15 of the
+LC4256ZE. A design uses them through four nodes:
+
+- In a fitter PLA, the nodes `OSCOUT` and `TIMEROUT` (in any case),
+  which have no logic and are read like other signals, and `DYNOSCDIS`
+  and `TIMERRES`, which have logic. The divider is the property
+  `#$ PROPERTY LATTICE TIMER_DIV = 1024` (cupl: `PROPERTY LATTICE {
+  TIMER_DIV = 1024 };`); the default is 128. A `.tt4` input can name the
+  nodes the same way.
+- In an `.lci` file, `OSCTIMER = DYNOSCDIS, TIMERRES, OSCOUT, TIMEROUT,
+  TIMER_DIV;` in the section `[OSCTIMER Assignments]` names the signals
+  of the design, `-` for one it does not use; for example
+  `OSCTIMER = -, tmr_reset, -, tmr_clk, 1048576;`.
+
+The fitter places the logic of DYNOSCDIS and TIMERRES in the macrocells
+of the oscillator and timer, keeps these macrocells for them when only
+the outputs are used, and leaves the oscillator off when the design does
+not use it. The report lists them under `Oscillator`.
+
 | Option | Meaning |
 | --- | --- |
 | `-dev PART` | The part. It overrides the part of the `.lci` file and of the PLA. |
 | `-lci FILE` | Constraints: `[Device]` `PartNumber`, `Speed` and `Default_Device_IO_Types`; `[Location Assignments]` with `Pin` (pin number or ball) and `Node` (GLB and macrocell) entries; `[IO Types]` (`_OD` types are open drain; LVTTL, LVCMOS33 and PCI set the high input threshold); `[Slewrate]` `SLOW` or `FAST` and `[Pullup]` `UP`, `DOWN`, `HOLD` or `OFF` per signal, or as the `Default` of the signals without one, and `SLOW = a, b, ...;` lists; `[Fast Bypass]` `FORCED = a, b, ...;` puts outputs on the 5-PT fast path, `NONE = ...;` keeps them off it. Constraints of signals the design does not have are ignored. |
-| `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, the pin and macrocell of every signal, the global output enables and the path delays. |
+| `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, the pin and macrocell of every signal, the global output enables, the oscillator and the path delays. |
 | `-str tPD N` | Time the fit at speed grade -N (`7`, `-7`, `7.5` or `75`). Default: the grade of the part number, else the `Speed` of the `.lci` file, else the fastest grade of the device. |
 | `-str timing_driven ON\|OFF` | Timing-driven fitting, `ON` by default: the fitter also fits the design for speed and keeps that fit when its longest path at the speed grade is shorter (or as long, with shorter paths elsewhere) and it takes no more macrocells, product terms or GLB inputs. `OFF` fits for density only. The report says which fit it kept (`Placement`). |
 | `-str timing_report ON\|OFF\|ALL` | The path delays in the report: `ON` (the default) the worst path of each output and register, `ALL` also every path, `OFF` none. |
@@ -594,6 +618,10 @@ latch, tCES and tCEH for a clock enable). I/O standards add tIOI at the
 input and tIOO at the output; the default is LVCMOS 1.8 V, which adds
 nothing. The 5 V tolerant types (`LVTTL_5V`, `LVCMOS33_5V`) have the
 adders of their standard. A slow slew rate adds tSLW to tBUF and tEN.
+The oscillator outputs start their paths like input pins: OSCOUT after
+tOSCOD (4.0 ns), TIMEROUT after tTMRCO (6.0, 7.5 or 12.5 ns for the
+dividers 128, 1024 and 1048576; 2.0 ns more at -7), each with tFBK into
+the switch matrix.
 
 The speed grades are: V, B and C parts -2.5, -2.7, -3, -3.5, -5, -7.5
 and -10 (the fastest one by device size); ZC parts -3.5, -3.7, -4.2,
@@ -620,8 +648,11 @@ input buffer of a pin (with its pull-up, pull-down or bus keeper), each
 GLB input of the switch matrix, each product term, the sum and XOR gate,
 the macrocell's register, latch or combinatorial output, the polarity of
 a control, the output enable and the output buffer (open drain where the
-I/O type says so). The instance names give the macrocell (`A12$reg`), the
-GLB (`A$gi3` is input 3 of GLB A) or the pin (`P12$obuf`) of each one.
+I/O type says so), and the oscillator and timer of a ZE part
+(`lc4k_osctimer`, instance `OSCTIMER`, at its nominal 5 MHz; the instances
+`OSCTIMER$oscout` and `OSCTIMER$timerout` carry the output delays). The
+instance names give the macrocell (`A12$reg`), the GLB (`A$gi3` is input
+3 of GLB A) or the pin (`P12$obuf`) of each one.
 
 The cells have no delays of their own. The SDF file gives each instance
 the delay the path delay report counts for it, so the delays along a
