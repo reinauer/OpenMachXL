@@ -205,7 +205,7 @@ std::string lower_extension(const std::string& path)
 // LC4000 part. `options` are the arguments after the input.
 int run_lc4k(const std::string& input_path, const std::vector<std::string>& options)
 {
-    std::string part_name, constraints, reports, speed, timing = "ON";
+    std::string part_name, constraints, reports, speed, timing = "ON", netlist = "OFF";
     machxl::lc4k::FitOptions fit_options;
     for (std::size_t i = 0; i < options.size(); ++i) {
         const auto& option = options[i];
@@ -233,6 +233,10 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
                 speed = setting;
             else if (name == "timing_report" && (setting == "ON" || setting == "OFF" || setting == "ALL"))
                 timing = setting;
+            else if (name == "Verilog_sim" && (setting == "SDF" || setting == "VERILOG" || setting == "OFF"))
+                netlist = setting;
+            else if (name == "timing_netlist" && (setting == "ON" || setting == "OFF"))
+                netlist = setting == "ON" ? "SDF" : "OFF";
             else
                 throw machxl::LogicError("-str " + name + " " + options[i] +
                                          " is not supported for an ispMACH 4000 fit");
@@ -278,6 +282,21 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
     auto jedec_path = std::filesystem::path(input_path);
     jedec_path.replace_extension(".jed");
     write_jedec_last(jedec_path, machxl::lc4k::jedec_text(result.image, unsigned(part->die().cols)), [&] {
+        if (netlist != "OFF") {
+            // The Verilog netlist and its SDF file beside the input.
+            const auto files =
+                machxl::lc4k::simulation_files(result.netlist, grade, stem, netlist == "SDF", MACHXL_VERSION);
+            auto base = std::filesystem::path(input_path);
+            for (const auto& [extension, text] :
+                 {std::make_pair(".vo", &files.verilog), std::make_pair(".sdo", &files.sdf)}) {
+                if (extension == std::string(".sdo") && netlist != "SDF")
+                    continue;
+                base.replace_extension(extension);
+                std::ofstream out(base, std::ios::binary);
+                if (!(out << *text) || !out.flush())
+                    throw machxl::LogicError("Cannot write " + base.string());
+            }
+        }
         if (reports.empty())
             return;
         std::filesystem::create_directories(reports);

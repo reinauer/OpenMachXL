@@ -2325,7 +2325,7 @@ class Fitter
             for (int gi = 0; gi < max_inputs; ++gi)
                 if (plans_[std::size_t(g)].gi_net[std::size_t(gi)] >= 0)
                     n.routes.push_back({g, plans_[std::size_t(g)].gi_net[std::size_t(gi)],
-                                        plans_[std::size_t(g)].gi_source[std::size_t(gi)]});
+                                        plans_[std::size_t(g)].gi_source[std::size_t(gi)], gi});
         for (const auto& enable : enables_) {
             if (enable.line < 0)
                 continue;

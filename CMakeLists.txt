@@ -68,7 +68,7 @@ add_library(machxl_frontend src/logic.cpp src/frontend.cpp src/jedec.cpp src/sig
   src/device_mach111.cpp src/device_mach5.cpp src/fitter.cpp src/fitter_metadata.cpp src/fitter_budget.cpp src/pla_text.cpp src/pla_input.cpp src/fitter_route.cpp src/fitter_inputs.cpp src/fitter_order.cpp
   src/fitter_partition.cpp src/fitter_place.cpp src/device_family.cpp src/fitter_family.cpp src/fitter_family_place.cpp src/fitter_modern_place.cpp src/fitter_modern.cpp src/fitter_mach5.cpp src/fitter_mach5_simulation.cpp src/fitter_mach5_alloc.cpp src/fitter_mach5_route.cpp src/fitter_mach5_place.cpp src/fitter_mach5_report.cpp src/fitter_mach5_place_report.cpp src/fitter_mach5_timing_report.cpp
   src/optimizer.cpp src/optimizer_bridge.c
-  src/lc4k_design.cpp src/lc4k_timing.cpp src/fitter_lc4k.cpp src/lc4k/lc4k_dev.c src/lc4k/lc4k_tables.c)
+  src/lc4k_design.cpp src/lc4k_timing.cpp src/lc4k_netlist.cpp src/fitter_lc4k.cpp src/lc4k/lc4k_dev.c src/lc4k/lc4k_tables.c)
 target_link_libraries(machxl_frontend PRIVATE machxl_espresso)
 target_include_directories(machxl_frontend PUBLIC src ${CMAKE_CURRENT_BINARY_DIR}/generated)
 if(MSVC)
@@ -82,8 +82,11 @@ target_link_libraries(machxl PRIVATE machxl_frontend)
 # The same program under MACHFITR's name takes MACHFITR's command line.
 add_executable(machfitr src/main.cpp)
 target_link_libraries(machfitr PRIVATE machxl_frontend)
+# The cell library of the Verilog netlists of ispMACH 4000 fits.
+set(MACHXL_LC4K_CELLS "${CMAKE_CURRENT_SOURCE_DIR}/src/lc4k_cells.v" CACHE INTERNAL "")
 if(MACHXL_INSTALL)
   install(TARGETS machxl machfitr RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+  install(FILES ${MACHXL_LC4K_CELLS} DESTINATION ${CMAKE_INSTALL_DATADIR}/machxl/verilog)
   install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/machxl)
   install(FILES third_party/espresso/COPYRIGHT
     DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/machxl
@@ -258,6 +261,11 @@ if(MACHXL_TESTS AND BUILD_TESTING)
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/lc4k_fitter.py $<TARGET_FILE:machfitr> $<TARGET_FILE:lc4k_check>)
     add_test(NAME lc4k_timing
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/lc4k_timing.py $<TARGET_FILE:machfitr>)
+    # Timing simulation of the netlists with Icarus Verilog, where installed.
+    add_test(NAME lc4k_verilog
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/lc4k_verilog.py $<TARGET_FILE:machfitr>
+        ${MACHXL_LC4K_CELLS})
+    set_tests_properties(lc4k_verilog PROPERTIES SKIP_RETURN_CODE 77)
     # Local designs and the fuse maps they came with: LC4K_CORPUS and LC4K_JEDCOMPARE.
     add_test(NAME lc4k_corpus
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/lc4k_corpus.py $<TARGET_FILE:machfitr> $<TARGET_FILE:lc4k_check>)

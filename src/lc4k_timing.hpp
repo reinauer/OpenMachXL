@@ -1,8 +1,9 @@
 #pragma once
 // Timing of an ispMACH 4000 (LC4000) fit: the delays of the device
 // elements per speed grade, the fitted design as the elements it uses,
-// the path delays of the fit report, and a Verilog netlist of the fitted
-// device with an SDF file of its delays for timing simulation.
+// the path delays of the fit report (lc4k_timing.cpp), and a Verilog
+// netlist of the fitted device with an SDF file of its delays for timing
+// simulation (lc4k_netlist.cpp).
 //
 // The model follows the internal timing of the device: a signal enters at
 // an input buffer (tIN, or tGCLK_IN for a block clock, tGOE for a global
@@ -185,6 +186,7 @@ struct TimedRoute
     int glb    = -1;
     int net    = -1;
     int source = LC4K_SRC_NONE;
+    int gi     = -1;  // the GLB input
 };
 
 struct Netlist
@@ -205,5 +207,15 @@ std::string timing_report(const Netlist& netlist, const SpeedGrade& speed, bool 
 // The longest path in units of 10 ps: input to output, clock to output,
 // input to register or register to register; -1 for none.
 int worst_delay(const Netlist& netlist, const SpeedGrade& speed);
+
+// The Verilog netlist (NAME.vo) of a fit with the cells of lc4k_cells.v,
+// and with `sdf` its SDF file (NAME.sdo), which gives every instance its
+// delays at the speed grade. `module` names the module and the files.
+struct SimulationFiles
+{
+    std::string verilog, sdf;
+};
+SimulationFiles simulation_files(const Netlist& netlist, const SpeedGrade& speed, const std::string& module, bool sdf,
+                                 const std::string& version);
 }  // namespace lc4k
 }  // namespace machxl
