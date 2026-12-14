@@ -11,7 +11,17 @@
 namespace machxl {
 namespace {
 
-unsigned count_mux_candidates(const RouteProblem& p, unsigned signal)
+// A retry changes only the signal list. Borrow the block's candidate
+// tables and alternate flags for both the initial and subsequent sweeps.
+struct RouteView
+{
+    unsigned mux_count;
+    const std::vector<RouteCandidates>& sources;
+    const std::vector<unsigned>& signal_sources;
+    const std::vector<bool>& allow_alternates;
+};
+
+unsigned count_mux_candidates(const RouteView& p, unsigned signal)
 {
     const auto& source = p.sources[p.signal_sources[signal]];
     return p.allow_alternates[signal] ? static_cast<unsigned>(source.muxes.size()) : source.primary_count;
@@ -19,7 +29,7 @@ unsigned count_mux_candidates(const RouteProblem& p, unsigned signal)
 
 // The original keeps cursors on source records, not signals. Keep that detail
 // even though normal placed designs use each physical source at most once.
-bool reroute_augmenting_path(const RouteProblem& p, RouteResult& r, unsigned start)
+bool reroute_augmenting_path(const RouteView& p, RouteResult& r, unsigned start)
 {
     std::vector<int> predecessor(p.mux_count, -1);
     std::vector<unsigned> cursor(p.sources.size(), 0);
@@ -58,7 +68,7 @@ bool reroute_augmenting_path(const RouteProblem& p, RouteResult& r, unsigned sta
     }
 }
 
-void validate_route_problem(const RouteProblem& p)
+void validate_route_problem(const RouteView& p)
 {
     // Result arrays use signed indices so that -1 can denote an empty slot.
     if (p.mux_count > unsigned(std::numeric_limits<int>::max()))
@@ -84,9 +94,8 @@ void validate_route_problem(const RouteProblem& p)
                 throw std::invalid_argument("routing candidate mux out of range");
     }
 }
-}  // namespace
 
-RouteResult route_ordered(const RouteProblem& p)
+RouteResult route_signals(const RouteView& p)
 {
     validate_route_problem(p);
     RouteResult r;
@@ -113,6 +122,17 @@ RouteResult route_ordered(const RouteProblem& p)
     return r;
 }
 
+RouteResult route_block(const RouteProblem& p, const std::vector<unsigned>& signals)
+{
+    return route_signals({p.mux_count, p.sources, signals, p.allow_alternates});
+}
+}  // namespace
+
+RouteResult route_ordered(const RouteProblem& p)
+{
+    return route_block(p, p.signal_sources);
+}
+
 RouteChoiceResult route_source_choices(const std::vector<RouteProblem>& blocks,
                                        const std::vector<RouteSourceChoice>& choices, unsigned limit)
 {
@@ -132,18 +152,20 @@ RouteChoiceResult route_source_choices(const std::vector<RouteProblem>& blocks,
     result.selected.assign(choices.size(), 0);
     result.blocks.resize(blocks.size());
     result.signal_sources.resize(blocks.size());
+    std::vector<unsigned> wrapped;
     for (;;) {
         check_fitting_budget();
         ++result.attempts;
         int failed = -1;
         for (unsigned b = 0; b < blocks.size(); ++b) {
-            auto problem = blocks[b];
-            for (unsigned signal = 0; signal < problem.signal_sources.size(); ++signal)
+            const auto& original = blocks[b].signal_sources;
+            auto& signals        = result.signal_sources[b];
+            signals              = original;
+            for (unsigned signal = 0; signal < original.size(); ++signal)
                 for (unsigned group = 0; group < choices.size(); ++group)
-                    if (blocks[b].signal_sources[signal] == choices[group].source)
-                        problem.signal_sources[signal] = choices[group].alternatives[result.selected[group]];
-            result.signal_sources[b] = problem.signal_sources;
-            result.blocks[b]         = route_ordered(problem);
+                    if (original[signal] == choices[group].source)
+                        signals[signal] = choices[group].alternatives[result.selected[group]];
+            result.blocks[b] = route_block(blocks[b], signals);
             record_fitting_route(b, result.blocks[b].unrouted);
             if (failed < 0 && result.blocks[b].unrouted)
                 failed = int(b);
@@ -155,7 +177,8 @@ RouteChoiceResult route_source_choices(const std::vector<RouteProblem>& blocks,
         ++result.failed_sweeps;
         if (result.attempts >= limit)
             return result;
-        const auto old = result.selected;
+        // Keep the last attempted selection intact if no group advances.
+        wrapped.clear();
         bool advanced  = false;
         for (unsigned group = 0; group < choices.size(); ++group) {
             const auto& choice = choices[group];
@@ -173,16 +196,16 @@ RouteChoiceResult route_source_choices(const std::vector<RouteProblem>& blocks,
             if (!relevant)
                 continue;
             if (result.selected[group] + 1 < choice.alternatives.size()) {
+                for (auto previous : wrapped)
+                    result.selected[previous] = 0;
                 ++result.selected[group];
                 advanced = true;
                 break;
             }
-            result.selected[group] = 0;
+            wrapped.push_back(group);
         }
-        if (!advanced) {
-            result.selected = old;
+        if (!advanced)
             return result;
-        }
     }
 }
 
