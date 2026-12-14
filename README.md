@@ -596,10 +596,11 @@ not use it. The report lists them under `Oscillator`.
 | Option | Meaning |
 | --- | --- |
 | `-dev PART` | The part. It overrides the part of the `.lci` file and of the PLA. |
-| `-lci FILE` | Constraints: `[Device]` `PartNumber`, `Speed` and `Default_Device_IO_Types`; `[Location Assignments]` with `Pin` (pin number or ball) and `Node` (GLB and macrocell) entries; `[IO Types]` (`_OD` types are open drain; LVTTL, LVCMOS33 and PCI set the high input threshold); `[Slewrate]` `SLOW` or `FAST` and `[Pullup]` `UP`, `DOWN`, `HOLD` or `OFF` per signal, or as the `Default` of the signals without one, and `SLOW = a, b, ...;` lists; `[Fast Bypass]` `FORCED = a, b, ...;` puts outputs on the 5-PT fast path, `NONE = ...;` keeps them off it. Constraints of signals the design does not have are ignored. |
+| `-lci FILE` | Constraints: `[Device]` `PartNumber`, `Speed` and `Default_Device_IO_Types`; `[Location Assignments]` with `Pin` (pin number or ball) and `Node` (GLB and macrocell) entries; `[IO Types]` (`_OD` types are open drain; LVTTL, LVCMOS33 and PCI set the high input threshold); `[Slewrate]` `SLOW` or `FAST` and `[Pullup]` `UP`, `DOWN`, `HOLD` or `OFF` per signal, or as the `Default` of the signals without one, and `SLOW = a, b, ...;` lists; `[Fast Bypass]` `FORCED = a, b, ...;` puts outputs on the 5-PT fast path, `NONE = ...;` keeps them off it; `[Timing Constraints]` the [timing targets](#timing-targets). Constraints of signals the design does not have are ignored. |
 | `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, the pin and macrocell of every signal, the global output enables, the oscillator and the path delays. |
 | `-str tPD N` | Time the fit at speed grade -N (`7`, `-7`, `7.5` or `75`). Default: the grade of the part number, else the `Speed` of the `.lci` file, else the fastest grade of the device. |
 | `-str timing_driven ON\|OFF` | [Timing-driven fitting](#timing-driven-fitting), `ON` by default: the fitter also fits the design for speed and keeps that fit when its longest path at the speed grade is shorter (or as long, with shorter paths elsewhere) and it takes no more macrocells, product terms or GLB inputs. `OFF` fits for density only. The report says which fit it kept (`Placement`). |
+| `-str tpd_target NS`, `-str tco_target NS`, `-str tsu_target NS`, `-str fmax_target MHZ` | A [timing target](#timing-targets) for all paths of its kind: tPD, tCO and tSU in ns, fMAX in MHz. |
 | `-str timing_report ON\|OFF\|ALL` | The path delays in the report: `ON` (the default) the worst path of each output and register, `ALL` also every path, `OFF` none. |
 | `-str Verilog_sim SDF\|VERILOG\|OFF` | Write the [Verilog netlist](#timing-simulation) of the fit beside the input (`NAME.vo`), with `SDF` also its delays (`NAME.sdo`). Default: `OFF`. |
 | `-str timing_netlist ON\|OFF` | The same as `-str Verilog_sim SDF` or `OFF`. |
@@ -662,8 +663,9 @@ and moves macrocells between GLBs only where that lowers the GLB inputs
 or, with as many inputs, the GLBs that read critical signals: every
 further GLB that reads a signal adds tBLA to all paths through it. A
 signal is critical by its slack in the fit for density, the time by which
-the longest path through it is shorter than the longest path of the fit:
-it counts fully on the longest path and not at all from 2 ns of slack on.
+the longest path through it is shorter than the longest path of the fit
+(or its [target](#timing-targets)): it counts fully on the longest path
+and not at all from 2 ns of slack on.
 The fitter does not copy logic into more GLBs to save tBLA: a copy takes
 a macrocell and its product terms, which a fit for speed may not take
 beyond the fit for density, and saves at most tBLA, 0.04 or 0.05 ns, for
@@ -677,6 +679,36 @@ sum between the allocators of its chain the fitter tries first the one
 whose terms settle at the macrocell first, each step adding tEXP. The
 timing model charges tEXP for each SuperWIDE step only: clusters steered
 to the next macrocells add no delay.
+
+### Timing targets
+
+Timing targets bound the paths of a design. In the `.lci` file they are
+the entries of the section `[Timing Constraints]`: a kind (`tPD`, `tCO`,
+`tSU`, `fMAX`, each with any suffix, such as `fMAX_1`), its limit in ns
+(fMAX in MHz) and the signals of the paths, the one they start from and
+the one they end at; `*` or no name is any signal:
+
+```
+[Timing Constraints]
+tPD_0 = 7.5, *, y;       // from any input pin to the output y
+tCO_0 = 6, clk;          // from the clock pin clk to any output
+tSU_0 = 4, d, q;         // from the input d to the register q
+fMAX_0 = 100, clk, clk;  // registers clocked by clk: period 10 ns
+```
+
+tPD runs from an input pin to an output, tCO from a clock pin to an
+output, tSU from an input to a register (its setup time against the
+clock), fMAX between the registers of a clock. `-str tpd_target`,
+`tco_target`, `tsu_target` and `fmax_target` set a target for all paths of
+their kind. Timing-driven fitting measures the slack of the signals
+against the targets of the paths through them (paths without a target
+against the longest path without one), fits once more with the slack as
+without targets, and keeps the fit for speed that misses its targets by
+least: the most it misses one by first, then the sum of the misses, then
+the longest path. The fit is thus never further from the targets than
+the one made without them. The report lists each target
+with its limit, the longest path it bounds and the slack (`Timing
+targets`). A target missed is a warning: the fit is written all the same.
 
 When the environment variable `LINCUPL_FIT_SUMMARY` names a file,
 `machfitr` writes the longest path of the fit to it (`delay 10.450`, in
