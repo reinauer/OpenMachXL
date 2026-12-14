@@ -222,6 +222,10 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
             reports = value();
         else if (option == "--spread")
             fit_options.spread = true;
+        else if (option == "-t")
+            fit_options.input_registers = false;
+        else if (option == "-sh" || option == "+sh")
+            fit_options.zero_hold = option == "-sh";
         else if (option == "-log")
             value();
         else if (option == "-str" || option == "-strategy") {

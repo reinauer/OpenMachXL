@@ -13,6 +13,8 @@ without it the test is skipped.
 - The oscillator and timer of an LC4064ZE: the registers they clock
   must toggle at their rates, with the delay the fit report gives from
   the oscillator, and stop with the oscillator.
+- An input register: its setup and hold times in the netlist must be
+  those of the fit report.
 - Generated designs (combinatorial logic and nodes, D and T registers,
   latches, XOR halves, block and product term clocks, clock enables,
   resets and presets, output enables) fitted to several parts: the
@@ -411,6 +413,63 @@ endmodule
         print(f'oscillator and timer in the netlist: tCO of fast {rows["fast"][7]} ns from OSCOUT')
 
 
+def check_input_register(root):
+    """The setup and hold times of an input register against the report."""
+    work = root / 'inreg'
+    work.mkdir()
+    (work / 'sample.pla').write_text("""#AMD TITLE  sample
+#AMD DEVICE  LC4032V-75T44C
+#AMD PIN   4 clk:39 b:3 c:4 qb:14
+#AMD NODE  1 na:0
+.i 4
+.o 3
+.type f
+.ilb  clk b c na
+.ob   na.REG na.C qb
+.phase 111
+.p 3
+-1-- 100
+1--- 010
+--11 001
+.e
+""")
+    result = run([fitter, 'sample.pla', '--fitter-reports', '.', '-str', 'Verilog_sim', 'sdf'], work)
+    if result.returncode or not (work / 'sample.vo').exists():
+        fail(f'input register: {result.stderr.strip()}')
+        return
+    report = (work / 'sample.rpt').read_text()
+    registers = report.split('\nRegisters\n')[1].split('\n\n')[0].splitlines()[1:]
+    row = next((line.split() for line in registers if line.split()[1] == 'na'), None)
+    if not row or row[2] != 'D-in':
+        fail(f'input register: na is not one: {row}')
+        return
+    cell, setup, hold = row[0], float(row[5]), float(row[6])
+    # b changes `before` ns before the rising clock edge and back `after`
+    # ns after it.
+    for before, after, check, violations in ((setup, 50, 'setup', 0), (setup - 0.01, 50, 'setup', 1),
+                                             (50, hold, 'hold', 0), (50, hold - 0.01, 'hold', 1)):
+        out, err = simulate(work, f"""`timescale 1ns/1ps
+module tb;
+    reg b = 0, c = 1, clk = 0;
+    wire qb;
+    sample dut (.b(b), .c(c), .clk(clk), .qb(qb));
+    initial $sdf_annotate("sample.sdo", dut);
+    initial begin
+        #100 b = 1;
+        #{before:.2f} clk = 1;
+        #{after:.2f} b = 0;
+        #100 $finish;
+    end
+endmodule
+""", ['sample.vo'], ['LINCUPL_TIMING_CHECKS'])
+        found = [v for v in re.findall(rf'^LINCUPL_TIMING_VIOLATION\t\d+\t(\S+)\t{check}\td\t', out or '', re.M)
+                 if f'.{cell}$reg' in v]
+        if out is None or len(found) != violations:
+            fail(f'input register {check} check at {before:.2f}/{after:.2f} ns: {len(found)} violations, '
+                 f'expected {violations}\n{out or err}')
+    print(f'input register {cell}: setup {setup:.2f} ns, hold {hold:.2f} ns')
+
+
 def check_designs(root):
     rng = random.Random(4064)
     parts = ['LC4032V-75T44C', 'LC4064ZE-7TN100C', 'LC4128V-75T100C', 'LC4256ZC-75T100C']
@@ -454,6 +513,7 @@ with tempfile.TemporaryDirectory() as directory:
     check_delays(root)
     check_fast_path(root)
     check_oscillator(root)
+    check_input_register(root)
     check_designs(root)
 
 if failures:

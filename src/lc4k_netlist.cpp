@@ -356,6 +356,13 @@ class Writer
         const auto& cell = n_.cells[std::size_t(c)];
         const int g      = cell.cell / 16;
         const auto mc    = cell_label(cell.cell);
+        if (cell.input >= 0) {
+            // An input register: its data from the pad, through tINREG.
+            const auto data = simple("lc4k_route", "", mc + "$inreg", input(cell.input, T_IN),
+                                     t_[T_INREG] + (n_.zero_hold ? t_[T_INDIO] : 0));
+            storage(c, data);
+            return;
+        }
         // The sum and the XOR gate.
         std::string terms;
         for (std::size_t i = cell.sum.size(); i-- > 0;) {
@@ -390,6 +397,15 @@ class Writer
             simple("lc4k_comb", "", mc + "$comb", data, t_[T_PDI]);
             return;
         }
+        storage(c, data);
+    }
+
+    // The register or latch of macrocell c with its data and controls.
+    void storage(int c, const std::string& data)
+    {
+        const auto& cell = n_.cells[std::size_t(c)];
+        const int g      = cell.cell / 16;
+        const auto mc    = cell_label(cell.cell);
         // The clock, clock enable, initialization and asynchronous control.
         const auto glb    = glb_label(g);
         std::string clock = "1'b0", enable = "1'b1", reset = "1'b0", preset = "1'b0";
@@ -424,10 +440,14 @@ class Writer
         const char* d    = cell.storage == Storage::TRegister ? "t" : "d";
         const auto name  = mc + (latch ? "$latch" : "$reg");
         const bool block = cell.clock == ClockSource::Block;
-        const int setup  = t_[cell.storage == Storage::TRegister ? (block ? T_ST : T_ST_PT)
-                              : latch                            ? (block ? T_SL : T_SL_PT)
-                                                                 : (block ? T_S : T_S_PT)];
-        const int hold   = t_[cell.storage == Storage::TRegister ? T_HT : latch ? T_HL : T_H];
+        const int setup                  = t_[cell.input >= 0                      ? (block ? T_SIR : T_SIR_PT)
+                                              : cell.storage == Storage::TRegister ? (block ? T_ST : T_ST_PT)
+                                              : latch                              ? (block ? T_SL : T_SL_PT)
+                                                                                   : (block ? T_S : T_S_PT)];
+        const int hold                   = t_[cell.input >= 0                      ? (block ? T_HIR : T_HIR_PT)
+                                              : cell.storage == Storage::TRegister ? T_HT
+                                              : latch                              ? T_HL
+                                                                                   : T_H];
         decl_ << "    wire " << name << "_o;\n";
         // The limits of the procedural timing checks, in ps.
         body_ << "    " << type << " #(.INIT(1'b" << cell.power_up << "), .TIMING_CHECKS(" << (sdf_ ? 1 : 0)

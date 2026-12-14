@@ -124,6 +124,9 @@ struct Cell
     // output drives DYNOSCDIS or TIMERRES and whose feedback carries
     // OSCOUT or TIMEROUT; the cell of an unused input has no logic.
     int oscillator = -1;
+    // An input register: the register takes its data from the pad of
+    // the I/O cell of its own macrocell, the pin of this input.
+    int input_register = -1;
     // Choices of the fit.
     int glb = -1, slot = -1, io = -1;
     ClockKind clock_kind   = ClockKind::Ground;
@@ -191,6 +194,7 @@ class Fitter
         map_cells();
         prune();
         lock_pins();
+        pair_inputs();
         plan_enables();
         check_fast_paths();
         std::string failure;
@@ -226,6 +230,12 @@ class Fitter
         result.report  = report(result.stats);
         result.netlist = netlist();
         return result;
+    }
+
+    // Whether the fit uses an input register.
+    bool paired() const
+    {
+        return std::any_of(cells_.begin(), cells_.end(), [](const Cell& c) { return c.input_register >= 0; });
     }
 
    private:
@@ -619,6 +629,42 @@ class Fitter
                     take_pin(s, i);
                     break;
                 }
+        }
+    }
+
+    // A D register clocked by a block clock whose data is an input pin
+    // takes its data straight from the pad of the pin, when the pin is
+    // fixed and the macrocell of its I/O cell is free for the register:
+    // the input register of the I/O cell. It needs no product term and no
+    // GLB input for the data, and its setup time at the pin is shorter.
+    // One register per pin.
+    void pair_inputs()
+    {
+        if (!options_.input_registers)
+            return;
+        std::set<int> taken;  // macrocells fixed to a cell
+        for (const auto& cell : cells_)
+            if (cell.fixed_glb >= 0 && cell.fixed_slot >= 0)
+                taken.insert(cell.fixed_glb * mcs + cell.fixed_slot);
+        for (auto& cell : cells_) {
+            if (cell.storage != Storage::DRegister || cell.clock_input < 0 || cell.invert || !cell.sum.empty() ||
+                !cell.pt0 || cell.pt0->size() != 1 || (*cell.pt0)[0].negated)
+                continue;
+            const auto& net = work_.nets[std::size_t((*cell.pt0)[0].net)];
+            const int index = pin_of_[std::size_t(net.signal)];
+            if (net.kind != NetKind::Pad || signal(net.signal).has_logic() || index < 0 ||
+                pin(index).kind != LC4K_PAD_IO)
+                continue;
+            const int at = int(pin(index).index), g = at / mcs, slot = at % mcs;
+            if (taken.count(at) || (cell.fixed_glb >= 0 && cell.fixed_glb != g) ||
+                (cell.fixed_slot >= 0 && cell.fixed_slot != slot) ||
+                (cell.fixed_io >= 0 && !reaches(slot, cell.fixed_io)))
+                continue;
+            taken.insert(at);
+            cell.input_register = net.signal;
+            cell.pt0.reset();
+            cell.fixed_glb  = g;
+            cell.fixed_slot = slot;
         }
     }
 
@@ -2492,6 +2538,8 @@ class Fitter
             lc4k_set_global(f, d, LC4K_XF_OSC_ENABLE, oscillator_input(0) >= 0 ? 0 : 1);
             lc4k_set_global(f, d, LC4K_XF_OSC_RESET, oscillator_input(1) >= 0 ? 0 : 1);
         }
+        if (options_.zero_hold)
+            lc4k_set_global(f, d, LC4K_XF_ZERO_HOLD, 0);
         FuseImage image;
         image.device       = part_.part_name();
         image.design       = work_.name.empty() ? "design" : work_.name;
@@ -2590,7 +2638,7 @@ class Fitter
         lc4k_set_mc(f, d, LC4K_MF_INIT_SOURCE, at, pt3 ? 0 : 1);
         lc4k_set_mc(f, d, LC4K_MF_ASYNC, at, cell.async_term ? 0 : 1);
         lc4k_set_mc(f, d, LC4K_MF_PT4_OE, at, cell.controls & 16u ? 0 : 1);
-        lc4k_set_mc(f, d, LC4K_MF_INPUT_REG, at, 1);
+        lc4k_set_mc(f, d, LC4K_MF_INPUT_REG, at, cell.input_register >= 0 ? 0 : 1);
     }
 
     void encode_output(std::uint8_t* f, const Cell& cell) const
@@ -2621,6 +2669,7 @@ class Fitter
     Netlist netlist() const
     {
         Netlist n;
+        n.zero_hold = options_.zero_hold;
         n.part   = part_;
         n.design = work_.name.empty() ? "design" : work_.name;
         n.nets   = work_.nets;
@@ -2659,6 +2708,7 @@ class Fitter
             t.pt0     = cell.pt0;
             t.invert  = cell.invert;
             t.empty   = !sig.has_logic();
+            t.input   = cell.input_register;
             // The SuperWIDE steps of each sum term: the terms fill the
             // allocator of the macrocell first, then those of its helpers.
             std::vector<int> allocators{cell.slot};
@@ -2790,6 +2840,10 @@ class Fitter
         out << "GLB inputs        " << s.glb_inputs << " of " << glbs() * max_inputs << "\n";
         out << "SuperWIDE steps   " << s.wide << "\n";
         out << "5-PT fast paths   " << s.fast_paths << "\n";
+        const auto inputs =
+            std::count_if(cells_.begin(), cells_.end(), [](const Cell& c) { return c.input_register >= 0; });
+        if (inputs)
+            out << "Input registers   " << inputs << "\n";
         out << "Placement         for " << (s.for_speed ? "speed" : "density") << "\n\n";
         out << "GLB  Macrocells  Terms  Inputs\n";
         for (int g = 0; g < glbs(); ++g) {
@@ -2807,6 +2861,7 @@ class Fitter
             const auto& sig  = signal(cell.signal);
             const int index  = pin_of_[std::size_t(cell.signal)];
             const char* kind = !sig.has_logic()                         ? (cell.oscillator ? "timer" : "osc")
+                               : cell.input_register >= 0               ? "D-in"
                                : cell.storage == Storage::Combinatorial ? "comb"
                                : cell.storage == Storage::Latch         ? "latch"
                                : cell.storage == Storage::TRegister     ? "T"
@@ -2855,18 +2910,45 @@ FitResult fit(const Design& design, const Part& part, const FitOptions& options)
 {
     // Two partitions: one by the GLB inputs alone, one that also groups the
     // registers that share controls. The second fit is taken when it needs
-    // no more product terms and no more GLB inputs than the first.
+    // no more product terms and no more GLB inputs than the first. Each is
+    // made with input registers, whose macrocells are fixed, and again
+    // without them when it uses any: the fit with them is taken when it
+    // succeeds and needs no more product terms and GLB inputs.
+    auto attempt = [&](bool grouped) {
+        Fitter fitter(design, part, options, grouped);
+        std::optional<FitResult> with;
+        try {
+            with = fitter.run();
+        } catch (const LogicError&) {
+            if (!fitter.paired())
+                throw;
+        }
+        if (with && !fitter.paired())
+            return *with;
+        auto plain            = options;
+        plain.input_registers = false;
+        if (!with)
+            return Fitter(design, part, plain, grouped).run();
+        try {
+            auto without  = Fitter(design, part, plain, grouped).run();
+            const auto& a = with->stats;
+            if (a.product_terms > without.stats.product_terms || a.glb_inputs > without.stats.glb_inputs)
+                return without;
+        } catch (const LogicError&) {
+        }
+        return *with;
+    };
     std::optional<FitResult> plain;
     std::exception_ptr failure;
     bool share_controls = false;
     try {
-        plain = Fitter(design, part, options, false).run();
+        plain = attempt(false);
     } catch (const LogicError&) {
         failure = std::current_exception();
     }
     std::optional<FitResult> chosen;
     try {
-        auto grouped = Fitter(design, part, options, true).run();
+        auto grouped  = attempt(true);
         const auto& b = grouped.stats;
         if (!plain || (b.product_terms <= plain->stats.product_terms && b.glb_inputs <= plain->stats.glb_inputs)) {
             chosen = std::move(grouped);
@@ -2882,26 +2964,38 @@ FitResult fit(const Design& design, const Part& part, const FitOptions& options)
 
     // A placement for speed with the same partition rule is taken when it
     // uses no more macrocells, product terms or GLB inputs and shortens the
-    // longest path (or, at an equal longest path, the sum of the paths).
+    // longest path (or, at an equal longest path, the sum of the paths). It
+    // is made with input registers and, when it uses any, without them.
     if (!options.timing_driven || !options.speed)
         return result;
-    std::optional<FitResult> fast;
-    try {
-        fast = Fitter(design, part, options, share_controls, true).run();
-    } catch (const LogicError&) {
-        return result;
+    const auto& a         = result.stats;
+    const auto terms      = [](const FitStats& s) { return s.logic_terms + s.control_terms + s.shared_terms; };
+    const FitResult* best = &result;
+    auto best_time        = timing_summary(result.netlist, *options.speed);
+    std::vector<FitResult> fast;
+    fast.reserve(2);
+    for (bool input_registers : {true, false}) {
+        auto speed            = options;
+        speed.input_registers = input_registers && options.input_registers;
+        Fitter fitter(design, part, speed, share_controls, true);
+        try {
+            fast.push_back(fitter.run());
+        } catch (const LogicError&) {
+        }
+        if (!fitter.paired())
+            break;
     }
-    const auto& a = result.stats;
-    const auto& b = fast->stats;
-    if (b.macrocells > a.macrocells ||
-        b.logic_terms + b.control_terms + b.shared_terms > a.logic_terms + a.control_terms + a.shared_terms ||
-        b.glb_inputs > a.glb_inputs)
-        return result;
-    const auto before = timing_summary(result.netlist, *options.speed);
-    const auto after  = timing_summary(fast->netlist, *options.speed);
-    if (after.worst > before.worst || (after.worst == before.worst && after.total >= before.total))
-        return result;
-    return *fast;
+    for (const auto& candidate : fast) {
+        const auto& b = candidate.stats;
+        if (b.macrocells > a.macrocells || terms(b) > terms(a) || b.glb_inputs > a.glb_inputs)
+            continue;
+        const auto time = timing_summary(candidate.netlist, *options.speed);
+        if (time.worst < best_time.worst || (time.worst == best_time.worst && time.total < best_time.total)) {
+            best      = &candidate;
+            best_time = time;
+        }
+    }
+    return *best;
 }
 
 std::string jedec_text(const FuseImage& image, unsigned row_width)

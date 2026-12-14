@@ -470,6 +470,57 @@ OSCTIMER = -, tmr_reset, -, tmr, 1048576;
         else:
             print('.tt4 design with the timer of the LC4256ZE fitted and checked')
 
+    # Input registers: a D register on a block clock whose data is a fixed
+    # input pin takes the pad of the pin, in the macrocell of its I/O cell
+    # (na from b, one of nd1 and nd2 from e). qc reads its pin inverted,
+    # qf has its pin in the other GLB; qa cannot reach its pin from the
+    # macrocell of a. -t keeps every register on its product terms; -sh
+    # gives the input registers zero hold time.
+    inreg = """#AMD TITLE  inreg
+#AMD DEVICE  LC4032V-75T44C
+#AMD PIN   11 clk:39 a:2 b:3 c:4 e:7 f:8 qa:13 qb:14 qc:15 qe:16 qf:18
+#AMD NODE  3 na:0 nd1:0 nd2:0
+.i 9
+.o 14
+.type f
+.ilb  clk a b c e f na nd1 nd2
+.ob   qa.REG qa.C na.REG na.C qb qc.REG qc.C nd1.REG nd1.C nd2.REG nd2.C qe qf.REG qf.C
+.phase 11111111111111
+.p 14
+-1------- 10000000000000
+1-------- 01000000000000
+--1------ 00100000000000
+1-------- 00010000000000
+---1--1-- 00001000000000
+---0----- 00000100000000
+1-------- 00000010000000
+----1---- 00000001000000
+1-------- 00000000100000
+----1---- 00000000010000
+1-------- 00000000001000
+-------11 00000000000100
+-----1--- 00000000000010
+-1------- 00000000000001
+.e
+"""
+    for options, expected in (([], {'na': 'A6', 'nd': 'A8'}), (['-t'], {}), (['-sh'], {'na': 'A6', 'nd': 'A8'})):
+        label = 'input registers' + (' with ' + ' '.join(options) if options else '')
+        work = root / ('inreg' + ''.join(options))
+        _, error = fit_and_check(work, 'inreg.pla', inreg, options)
+        if error:
+            failures.append(f'{label}: {error}')
+            continue
+        report = (work / 'inreg.rpt').read_text()
+        # nd1 or nd2: the same register.
+        found = {re.sub(r'^nd\d$', 'nd', name): cell
+                 for name, cell in re.findall(r'^(\S+)\s+-\s+(\S+)\s+D-in\s', report, re.M)}
+        if found != expected:
+            failures.append(f'{label}: input registers {found}, expected {expected}')
+        elif options == ['-sh'] and not re.search(r'^A6 +na +D-in +clk +block +\S+ +0\.00 ', report, re.M):
+            failures.append(f'{label}: the hold time of na is not 0')
+        else:
+            print(f'{label}: fitted and checked, input registers {found or "none"}')
+
     # Designs that cannot fit: no map, an error.
     too_many = Design(random.Random(1), 4, 40, 0, {}).build().tt4()
     rejects = [

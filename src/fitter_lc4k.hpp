@@ -10,6 +10,11 @@ struct FitOptions
 {
     // Spread the logic over the GLBs instead of filling as few as it needs.
     bool spread = false;
+    // Registers that only sample a pin use the input register of its I/O
+    // cell, where the pin is fixed (-t: off).
+    bool input_registers = true;
+    // Zero hold time for the input registers (-sh): tINDIO more delay.
+    bool zero_hold = false;
     // Timing-driven fitting: besides the fit for density, fit for speed
     // (outputs on the 5-PT fast path and in the macrocells of their I/O
     // cells) and keep that fit when its longest path at `speed` is
