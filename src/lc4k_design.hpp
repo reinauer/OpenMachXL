@@ -85,6 +85,7 @@ struct Signal
     int open_drain = -1;  // 1 open drain
     int pull       = -1;  // enum Lc4kPull
     int threshold  = -1;  // 0 high (2.5 V, 3.3 V), 1 low (1.5 V, 1.8 V)
+    std::string io_type;  // the I/O standard (LVCMOS33, LVTTL_OD, ...), empty: the default
     // The state of a register or latch at power-up: 0 low, 1 high, -1 the
     // fitter chooses (the state its reset, else its preset, drives).
     int power_up = -1;
@@ -110,6 +111,8 @@ struct Design
     std::string part;  // the part the input names, if any
     int default_slew = -1;  // of outputs without a slew rate of their own
     int default_pull = -1;  // of pins without a pull of their own
+    std::string default_io_type;  // of pins without an I/O standard of their own
+    std::string speed;            // the speed grade the constraints name ("-10"), if any
     std::vector<Signal> signals;
     std::vector<Net> nets;
     std::map<std::string, int> index;
@@ -127,9 +130,10 @@ Design read_tt4(const std::string& text, const std::string& name);
 // The design of a fitter PLA (#AMD records) for an LC4000 part.
 Design design_from_pla(const MachfitrPla& input, const Part& part);
 
-// Applies a constraint file: the part ([Device] PartNumber), the places
-// of pins and nodes ([Location Assignments]), I/O standards, slew rates
-// and pull-ups. Throws LogicError for a signal the design does not have.
+// Applies a constraint file: the part and speed grade ([Device]
+// PartNumber, Speed, Default_Device_IO_Types), the places of pins and
+// nodes ([Location Assignments]), I/O standards, slew rates and pull-ups.
+// Constraints of signals the design does not have are ignored.
 void apply_lci(Design& design, const std::string& text);
 
 // The I/O cell, clock or input pin a package pin is: -1 when the package

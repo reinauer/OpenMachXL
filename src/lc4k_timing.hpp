@@ -1,0 +1,209 @@
+#pragma once
+// Timing of an ispMACH 4000 (LC4000) fit: the delays of the device
+// elements per speed grade, the fitted design as the elements it uses,
+// the path delays of the fit report, and a Verilog netlist of the fitted
+// device with an SDF file of its delays for timing simulation.
+//
+// The model follows the internal timing of the device: a signal enters at
+// an input buffer (tIN, or tGCLK_IN for a block clock, tGOE for a global
+// output enable), crosses the switch matrix to every GLB that reads it
+// (tROUTE, and tBLA for each further GLB it loads), passes a product term
+// into the sum of its macrocell (tMCELL, tEXP for each SuperWIDE step) or
+// into a control (tPTCLK, tBCLK, tPTSR, tBSR, tPTOE, tGPTOE), the
+// macrocell (tPDi combinatorial, tCOi from the clock, tGOi and tPDLi for a
+// latch, tSRi from a set or reset) and the output routing (tORP, unless
+// the macrocell drives the I/O cell of its own number) to the output
+// buffer (tBUF; tEN and tDIS for its enable). I/O standards add tIOI to an
+// input and tIOO to an output, a slow slew rate tSLW. Register outputs and
+// combinatorial nodes feed the switch matrix again (tFBK). The setup and
+// hold times of a register (tS, tH; tS_PT with a product term clock; tST,
+// tHT of a T register; tSL, tHL of a latch; tCES, tCEH of its clock
+// enable) and the recovery time after a set or reset (tSRR) count at the
+// macrocell.
+#include "lc4k_design.hpp"
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace machxl {
+namespace lc4k {
+// Delay parameters, in units of 10 ps.
+enum TimingParameter
+{
+    T_IN,
+    T_GCLK_IN,
+    T_GOE,
+    T_BUF,
+    T_EN,
+    T_DIS,
+    T_ROUTE,
+    T_PDB,
+    T_PDI,
+    T_MCELL,
+    T_FBK,
+    T_S,
+    T_S_PT,
+    T_ST,
+    T_ST_PT,
+    T_H,
+    T_HT,
+    T_SL,
+    T_SL_PT,
+    T_HL,
+    T_COI,
+    T_CES,
+    T_CEH,
+    T_GOI,
+    T_PDLI,
+    T_SRI,
+    T_SRR,
+    T_BCLK,
+    T_PTCLK,
+    T_BSR,
+    T_PTSR,
+    T_PTOE,
+    T_GPTOE,
+    T_ORP,
+    T_EXP,
+    T_BLA,
+    T_SLW,
+    T_COUNT
+};
+
+struct SpeedGrade
+{
+    const char* name;  // as in the part number: "75" for -7.5 ns
+    const char* ns;    // the grade in ns: "7.5"
+    int t[T_COUNT];
+};
+
+// The speed grade of a part: `grade` (an option such as "-7", "7", "75",
+// "7.5" or "-10"), else the grade of the part number (LC4064ZE-7TN100C),
+// else `fallback` (the grade of the constraints), else the fastest grade.
+// Throws LogicError for a grade the device has not.
+const SpeedGrade& speed_grade(const Part& part, const std::string& grade, const std::string& fallback = {});
+// The grades of a device, fastest first: "-25 -27 ... -10".
+std::string speed_grades(const Part& part);
+
+// The input (tIOI) and output (tIOO) adders of an I/O standard. Unknown
+// standards and the default have none (LVCMOS 1.8 V).
+int input_adder(const Part& part, const std::string& io_type);
+int output_adder(const Part& part, const std::string& io_type);
+
+// The fitted design as the timing sees it: the macrocells the fit uses,
+// their product terms over the nets of the design, their controls and
+// outputs, the pins, and where each GLB takes each net it reads.
+struct TimedTerm
+{
+    Product product;  // literals over Netlist::nets
+    bool negated = false;
+};
+
+enum class ClockSource
+{
+    None,
+    Block,  // a block clock: the clock pin of `clock_signal`, inverted or not
+    Term,   // term 1 of the cluster
+    Shared  // the shared clock term of the GLB
+};
+enum class EnableSource
+{
+    Always,
+    Term,
+    Shared
+};
+enum class InitSource
+{
+    None,
+    Term,   // term 3
+    Shared  // the shared initialization term of the GLB
+};
+enum class OutputEnableSource
+{
+    Always,
+    Off,
+    Term,   // term 4
+    Global  // one of the four global output enables
+};
+
+struct TimedCell
+{
+    int signal = -1;
+    std::string name;
+    int cell        = -1;  // 16 * GLB + macrocell
+    Storage storage = Storage::Combinatorial;
+    // The data: OR of `sum` XOR `pt0` (when present) XOR `invert`.
+    std::vector<Product> sum;
+    std::vector<int> steps;  // per sum term: the SuperWIDE steps it takes
+    std::optional<Product> pt0;
+    bool invert       = false;
+    ClockSource clock = ClockSource::None;
+    int clock_signal  = -1;  // the input at the clock pin of a block clock
+    bool clock_low    = false;
+    std::optional<TimedTerm> clock_term;  // of a term clock or the shared one
+    EnableSource enable = EnableSource::Always;
+    std::optional<TimedTerm> enable_term;
+    InitSource init = InitSource::None;
+    bool init_set   = false;                         // the initialization sets the register
+    std::optional<TimedTerm> init_term, async_term;  // async_term drives the opposite state
+    bool power_up = false;                           // the state at power-up
+    // Output.
+    int pin                          = -1;  // the package pin it drives, -1 none
+    int io                           = -1;  // its I/O cell
+    bool orp_bypass                  = false;
+    OutputEnableSource output_enable = OutputEnableSource::Always;
+    int goe                          = -1;  // the global output enable
+    std::optional<TimedTerm> enable_out;    // the term of the enable (term 4 or the global one)
+    bool slow       = false;
+    bool open_drain = false;
+    std::string io_type;
+};
+
+// A global output enable: from a GOE pin or the shared output enable term
+// of a GLB, through the OE bus.
+struct TimedGlobalEnable
+{
+    int line   = -1;
+    int signal = -1;  // the input at the GOE pin, -1: the OE bus
+    bool low   = false;
+    int host   = -1;  // the GLB whose shared term drives the bus line
+    std::optional<TimedTerm> term;
+};
+
+struct TimedSignal
+{
+    std::string name;
+    int pin  = -1;        // package pin, -1 none
+    int cell = -1;        // index into Netlist::cells, -1: an input
+    std::string io_type;  // its I/O standard
+    int pull = -1;        // enum Lc4kPull of its pin
+};
+
+// Where a GLB takes a net: the GLB input source (LC4K_SRC_*).
+struct TimedRoute
+{
+    int glb    = -1;
+    int net    = -1;
+    int source = LC4K_SRC_NONE;
+};
+
+struct Netlist
+{
+    Part part;
+    std::string design;
+    std::vector<TimedSignal> signals;
+    std::vector<Net> nets;
+    std::vector<TimedCell> cells;
+    std::vector<TimedRoute> routes;
+    std::vector<TimedGlobalEnable> enables;
+};
+
+// The path delay section of the fit report; with `all` every path, not
+// only the worst one of each output and register.
+std::string timing_report(const Netlist& netlist, const SpeedGrade& speed, bool all = false);
+
+// The longest path in units of 10 ps: input to output, clock to output,
+// input to register or register to register; -1 for none.
+int worst_delay(const Netlist& netlist, const SpeedGrade& speed);
+}  // namespace lc4k
+}  // namespace machxl

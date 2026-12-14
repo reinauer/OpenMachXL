@@ -1,6 +1,7 @@
 #pragma once
 #include "jedec.hpp"
 #include "lc4k_design.hpp"
+#include "lc4k_timing.hpp"
 #include <string>
 
 namespace machxl {
@@ -29,6 +30,7 @@ struct FitResult
     FuseImage image;
     std::string report;
     FitStats stats;
+    Netlist netlist;  // the fitted design, for its timing
 };
 
 // Fits a design to an ispMACH 4000 part: partitions the macrocells over
