@@ -256,6 +256,19 @@ struct TimingSummary
 };
 TimingSummary timing_summary(const Netlist& netlist, const SpeedGrade& speed);
 
+// How critical the nets of a fit are, for a fit for speed: per net
+// (Netlist::nets) the slack of the longest data path through it against
+// the longest path of the fit, in units of 10 ps (0: on the longest path).
+// A net on no path has the slack `no_path`. The paths are those of
+// timing_summary through the data of the macrocells: product terms that
+// serve controls are not followed.
+struct Criticality
+{
+    static constexpr int no_path = 1 << 28;
+    std::vector<int> slack;
+};
+Criticality criticality(const Netlist& netlist, const SpeedGrade& speed);
+
 // The Verilog netlist (NAME.vo) of a fit with the cells of lc4k_cells.v,
 // and with `sdf` its SDF file (NAME.sdo), which gives every instance its
 // delays at the speed grade. `module` names the module and the files.

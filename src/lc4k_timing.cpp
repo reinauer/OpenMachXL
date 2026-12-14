@@ -1,6 +1,7 @@
 #include "lc4k_timing.hpp"
 #include "logic.hpp"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <functional>
 #include <set>
@@ -911,6 +912,142 @@ TimingSummary timing_summary(const Netlist& netlist, const SpeedGrade& speed)
 int worst_delay(const Netlist& netlist, const SpeedGrade& speed)
 {
     return timing_summary(netlist, speed).worst;
+}
+
+Criticality criticality(const Netlist& n, const SpeedGrade& speed)
+{
+    constexpr int none = Criticality::no_path;
+    const auto nets    = n.nets.size();
+    const auto nsig    = n.signals.size();
+    const auto ncells  = n.cells.size();
+    Criticality result;
+    result.slack.assign(nets, none);
+    const int reference = timing_summary(n, speed).worst;
+    if (reference < 0)
+        return result;
+    Analysis a(n, speed);
+    const auto* t = speed.t;
+    // Paths start at the input pins (class 0) or at register outputs
+    // (class 1), which count from the clock pins of their registers.
+    std::vector<int> offset(ncells, 0), clock_min(ncells, -1);
+    for (std::size_t c = 0; c < ncells; ++c) {
+        const auto& cell = n.cells[c];
+        if (cell.storage == Storage::Combinatorial)
+            continue;
+        const auto& k = a.pin_clock(int(c));
+        int latest    = 0;
+        for (std::size_t p = 0; p < nsig; ++p)
+            if (k.max[p] >= 0) {
+                latest       = std::max(latest, k.max[p]);
+                clock_min[c] = clock_min[c] < 0 ? k.min[p] : std::min(clock_min[c], k.min[p]);
+            }
+        offset[c] = latest + a.clock_to_out(cell);
+    }
+    std::vector<std::array<int, 2>> arrive(nets, {-1, -1});
+    for (std::size_t i = 0; i < nets; ++i) {
+        const auto& x = a.net(int(i));
+        for (std::size_t s = 0; s < a.starts(); ++s) {
+            if (x.max[s] < 0)
+                continue;
+            if (a.register_start(s))
+                arrive[i][1] = std::max(arrive[i][1], x.max[s] + offset[std::size_t(a.start_cell(s))]);
+            else
+                arrive[i][0] = std::max(arrive[i][0], x.max[s]);
+        }
+    }
+    // The readers of each net: the data of a macrocell after the delay of
+    // its product term, or on the 5-PT fast path the pin.
+    struct Use
+    {
+        int cell, delay;
+        bool pin;
+    };
+    std::vector<std::vector<Use>> users(nets);
+    for (std::size_t c = 0; c < ncells; ++c) {
+        const auto& cell = n.cells[c];
+        auto add         = [&](const Product& p, int steps) {
+            for (const auto& l : p) {
+                users[std::size_t(l.net)].push_back({int(c), t[T_MCELL] + steps * t[T_EXP], false});
+                if (cell.fast_path)
+                    users[std::size_t(l.net)].push_back({int(c), t[T_PDB], true});
+            }
+        };
+        for (std::size_t i = 0; i < cell.sum.size(); ++i)
+            add(cell.sum[i], i < cell.steps.size() ? cell.steps[i] : 0);
+        if (cell.pt0)
+            add(*cell.pt0, 0);
+    }
+    std::vector<std::vector<int>> feedback(ncells);
+    for (std::size_t i = 0; i < nets; ++i) {
+        const auto& net = n.nets[i];
+        if (net.kind == NetKind::Feedback && n.signals[std::size_t(net.signal)].cell >= 0)
+            feedback[std::size_t(n.signals[std::size_t(net.signal)].cell)].push_back(int(i));
+    }
+    // The time a signal must arrive by for its paths to take no longer
+    // than the longest path, per class, backwards from the end points.
+    using Required = std::array<int, 2>;
+    const Required open{none, none};
+    auto earlier = [](Required& r, const Required& other, int d) {
+        for (int k = 0; k < 2; ++k)
+            if (other[std::size_t(k)] < none)
+                r[std::size_t(k)] = std::min(r[std::size_t(k)], other[std::size_t(k)] - d);
+    };
+    const Required end{reference, reference};
+    std::vector<Required> at_net(nets, open), at_out(ncells, open);
+    std::vector<char> net_state(nets, 0), out_state(ncells, 0);
+    std::function<const Required&(int)> net_required;
+    std::function<Required(int)> out_required = [&](int c) -> Required {
+        auto& state = out_state[std::size_t(c)];
+        if (state == 1)
+            return open;  // a loop of combinatorial logic
+        if (state == 2)
+            return at_out[std::size_t(c)];
+        state            = 1;
+        const auto& cell = n.cells[std::size_t(c)];
+        Required r       = open;
+        if (cell.pin >= 0 && !cell.fast_path)
+            earlier(r, end, a.output_buffer(cell));
+        for (int f : feedback[std::size_t(c)])
+            earlier(r, net_required(f), t[T_FBK] + a.route_[std::size_t(f)]);
+        state                  = 2;
+        at_out[std::size_t(c)] = r;
+        return r;
+    };
+    auto data_required = [&](int c) {
+        const auto& cell = n.cells[std::size_t(c)];
+        Required r       = open;
+        if (cell.storage == Storage::Combinatorial || cell.storage == Storage::Latch)
+            earlier(r, out_required(c), t[cell.storage == Storage::Latch ? T_PDLI : T_PDI]);
+        if (cell.storage != Storage::Combinatorial && clock_min[std::size_t(c)] >= 0)
+            earlier(r, end, a.setup(cell) - clock_min[std::size_t(c)]);
+        return r;
+    };
+    net_required = [&](int i) -> const Required& {
+        auto& state = net_state[std::size_t(i)];
+        if (state == 1)
+            return open;
+        if (state == 2)
+            return at_net[std::size_t(i)];
+        state      = 1;
+        Required r = open;
+        for (const auto& use : users[std::size_t(i)]) {
+            const auto& cell = n.cells[std::size_t(use.cell)];
+            if (use.pin)
+                earlier(r, end, a.output_buffer(cell) + use.delay);
+            else
+                earlier(r, data_required(use.cell), use.delay);
+        }
+        state                  = 2;
+        at_net[std::size_t(i)] = r;
+        return at_net[std::size_t(i)];
+    };
+    for (std::size_t i = 0; i < nets; ++i) {
+        const auto& r = net_required(int(i));
+        for (std::size_t k = 0; k < 2; ++k)
+            if (arrive[i][k] >= 0 && r[k] < none)
+                result.slack[i] = std::min(result.slack[i], r[k] - arrive[i][k]);
+    }
+    return result;
 }
 }  // namespace lc4k
 }  // namespace machxl

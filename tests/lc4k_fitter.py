@@ -7,7 +7,10 @@ Random .tt4 designs (seeded, so every run fits the same designs) cover
 combinational, D, T and latch storage, XOR halves, block and term clocks,
 clock enables, resets and presets, output enables and wide sums. Each is
 fitted free and then again with its pins and nodes moved by constraints;
-lc4k_check decodes every fuse map and compares it with the design. A few
+lc4k_check decodes every fuse map and compares it with the design. Every
+fourth design is also fitted for density only (-str timing_driven OFF):
+the timing-driven fit, the default, must not take more macrocells, terms
+or GLB inputs, nor have a longer longest path. A few
 fitter PLAs that name an LC4000 part, and designs that cannot fit, check
 the input path and the errors.
 """
@@ -154,8 +157,23 @@ class Design:
         return '\n'.join(lines) + '\n'
 
 
-def run(args, cwd):
-    return subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True, timeout=600)
+def run(args, cwd, env=None):
+    return subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True, timeout=600, env=env)
+
+
+def fit_summary(work, name, text, options):
+    """The resources and the longest path of a fit, or None."""
+    work.mkdir(parents=True)
+    (work / name).write_text(text)
+    env = dict(os.environ, LINCUPL_FIT_SUMMARY=str(work / 'summary.txt'))
+    if run([fitter, name, *options, '--fitter-reports', '.'], work, env).returncode:
+        return None
+    report = (work / Path(name).with_suffix('.rpt')).read_text()
+    number = lambda pattern: [int(n) for n in re.search(pattern, report, re.M).groups()]
+    terms = number(r'^Logic terms +(\d+)') + number(r'^Control terms +(\d+) in macrocells, (\d+) shared')
+    resources = number(r'^Macrocells +(\d+)') + [sum(terms)] + number(r'^GLB inputs +(\d+)')
+    delay = (work / 'summary.txt').read_text().split()
+    return resources, float(delay[1]) if delay else 0.0
 
 
 def fit_and_check(work, name, text, options, check_options=()):
@@ -219,6 +237,13 @@ with tempfile.TemporaryDirectory() as directory:
                 failures.append(f'{label}: {error}')
             continue
         fitted += 1
+        if index % 4 == 0:
+            speed = fit_summary(root / str(index) / 'speed', 'design.tt4', text, ['-dev', part])
+            density = fit_summary(root / str(index) / 'density', 'design.tt4', text,
+                                  ['-dev', part, '-str', 'timing_driven', 'OFF'])
+            if not speed or not density or any(a > b for a, b in zip(*(fit[0] for fit in (speed, density)))) \
+                    or speed[1] > density[1]:
+                failures.append(f'{label}: the fit for speed {speed} against the fit for density {density}')
         # Fit again with pins and nodes swapped by constraints.
         pins, placed = assignments(jedec)
         glb_of = glbs((root / str(index) / 'free' / 'design.rpt').read_text())

@@ -181,10 +181,21 @@ class Fitter
     // the 5-PT fast path go to the macrocells of free I/O cells and keep
     // their clusters, other outputs take the macrocell of their I/O cell
     // where they can.
+    //
+    // `critical`, the criticality of the nets in an earlier fit of the
+    // design, lets the partition for speed keep the readers of the nets on
+    // the longest paths in fewer GLBs: every further GLB that reads a net
+    // adds tBLA to the paths through it.
     Fitter(const Design& design, const Part& part, const FitOptions& options, bool share_controls,
-           bool for_speed = false)
-        : design_(design), part_(part), die_(part.die()), options_(options), share_controls_(share_controls),
-          for_speed_(for_speed)
+           bool for_speed = false, const Criticality* critical = nullptr, const Netlist* earlier = nullptr)
+        : design_(design),
+          part_(part),
+          die_(part.die()),
+          options_(options),
+          share_controls_(share_controls),
+          for_speed_(for_speed),
+          critical_(critical),
+          earlier_(earlier)
     {
     }
 
@@ -193,6 +204,7 @@ class Fitter
         check_part();
         map_cells();
         prune();
+        weigh_nets();
         lock_pins();
         pair_inputs();
         plan_enables();
@@ -246,6 +258,9 @@ class Fitter
     FitOptions options_;
     const bool share_controls_;
     const bool for_speed_;
+    const Criticality* critical_;
+    const Netlist* earlier_;   // the fit `critical_` comes from
+    std::vector<int> weight_;  // per net: how critical it is, 0 (not) to 8 (on the longest path)
     std::vector<Cell> cells_;
     std::vector<int> cell_of_;  // per signal: its cell or -1
     std::vector<int> pin_of_;   // per signal: its package pin or -1
@@ -534,6 +549,36 @@ class Fitter
         if (int(cells_.size()) > cells_total())
             throw LogicError("the design needs " + std::to_string(cells_.size()) + " macrocells, " + part_.part_name() +
                              " has " + std::to_string(cells_total()) + ": the design does not fit");
+    }
+
+    // The weight of each net for a partition for speed: 8 for a net on the
+    // longest path of the earlier fit, one less for every 0.25 ns of
+    // slack, 0 for a net with 2 ns or more or on no path.
+    void weigh_nets()
+    {
+        weight_.assign(work_.nets.size(), 0);
+        if (!for_speed_ || !critical_ || critical_->slack.size() != work_.nets.size())
+            return;
+        for (std::size_t i = 0; i < weight_.size(); ++i) {
+            const int slack = critical_->slack[i];
+            if (slack < Criticality::no_path)
+                weight_[i] = std::clamp(8 - std::max(slack, 0) / 25, 0, 8);
+        }
+    }
+
+    // Whether the partition can start from that of the earlier fit: it has
+    // the same macrocells, and each in a GLB the design allows.
+    bool earlier_partition() const
+    {
+        if (!for_speed_ || !critical_ || !earlier_ || earlier_->cells.size() != cells_.size())
+            return false;
+        for (std::size_t c = 0; c < cells_.size(); ++c) {
+            const int g = earlier_->cells[c].cell / mcs;
+            if (earlier_->cells[c].signal != cells_[c].signal || g < 0 || g >= glbs() ||
+                (cells_[c].fixed_glb >= 0 && cells_[c].fixed_glb != g))
+                return false;
+        }
+        return true;
     }
 
     // ---- pins ---------------------------------------------------------
@@ -933,6 +978,7 @@ class Fitter
             std::vector<int> count;  // per net: the cells that read it
             std::vector<int> members;
             int controls = 0;  // control terms before sharing
+            int weight   = 0;  // the weights of the nets with a reader
             std::map<int, int> clock_uses, init_uses;  // per key: its cells
             // The most cells one shared clock term serves, with the clock
             // keys `more` of one more cell.
@@ -995,10 +1041,13 @@ class Fitter
             load.clusters += sign * clusters[std::size_t(c)];
             for (int net : needs[std::size_t(c)]) {
                 auto& count = load.count[std::size_t(net)];
-                if (sign > 0 && count++ == 0)
+                if (sign > 0 && count++ == 0) {
                     ++load.inputs;
-                else if (sign < 0 && --count == 0)
+                    load.weight += weight_[std::size_t(net)];
+                } else if (sign < 0 && --count == 0) {
                     --load.inputs;
+                    load.weight -= weight_[std::size_t(net)];
+                }
             }
             auto uses = [&](std::map<int, int>& map, const std::vector<int>& keys) {
                 for (int k : keys) {
@@ -1061,6 +1110,14 @@ class Fitter
                                     : added * 1000 - (load.cells ? 50 : 0) + load.terms + load.cells;
             return over * 10000000 + (steals ? 1000000 : 0) + base;
         };
+        // For speed with the criticality of an earlier fit, the first
+        // attempt starts from the partition of that fit: the moves below
+        // then only take what lowers the cost, the inputs first.
+        if (attempt == 0 && earlier_partition()) {
+            for (int c : order)
+                place(c, earlier_->cells[std::size_t(c)].cell / mcs, 1);
+            order.clear();
+        }
         // Each cell in turn to the GLB that suits it best; inputs may run
         // over, the moves below repair that.
         for (int c : order) {
@@ -1122,15 +1179,19 @@ class Fitter
         }
         // Moves and swaps of cells between GLBs that lower the inputs beyond
         // what the GLBs have, then the inputs in use and the control terms.
+        // For speed, at the same cost, the GLBs read the critical nets: the
+        // fewer GLBs read a critical net, the shorter its paths. The sum of
+        // the weights of all GLBs counts every reader GLB of every net.
         auto glb_cost = [&](int g) {
             const auto& load = loads[std::size_t(g)];
-            return overflow(g) * 1000 + load.inputs + (share_controls_ ? load.control_terms() : 0);
+            return (overflow(g) * 1000LL + load.inputs + (share_controls_ ? load.control_terms() : 0)) * 1024 +
+                   load.weight;
         };
         auto try_move = [&](int c, int to) {
             const int from   = cells_[std::size_t(c)].glb;
-            const int before = glb_cost(from) + glb_cost(to);
+            const long long before = glb_cost(from) + glb_cost(to);
             place(c, from, -1);
-            int gain = 0;
+            long long gain = 0;
             if (room(c, to)) {
                 place(c, to, 1);
                 gain = before - glb_cost(from) - glb_cost(to);
@@ -1141,10 +1202,10 @@ class Fitter
         };
         auto try_swap = [&](int c, int d) {
             const int a = cells_[std::size_t(c)].glb, b = cells_[std::size_t(d)].glb;
-            const int before = glb_cost(a) + glb_cost(b);
+            const long long before = glb_cost(a) + glb_cost(b);
             place(c, a, -1);
             place(d, b, -1);
-            int gain = 0;
+            long long gain = 0;
             if (room(c, b) && room(d, a)) {
                 place(c, b, 1);
                 place(d, a, 1);
@@ -1171,8 +1232,8 @@ class Fitter
                 }
             }
             if (moving.empty())
-                return std::make_pair(0, moving);
-            int before = 0;
+                return std::make_pair(0LL, moving);
+            long long before = 0;
             for (int g : touched)
                 before += glb_cost(g);
             std::vector<int> origin;
@@ -1183,9 +1244,9 @@ class Fitter
             std::size_t placed = 0;
             while (placed < moving.size() && room(moving[placed], to))
                 place(moving[placed++], to, 1);
-            int gain = 0;
+            long long gain = 0;
             if (placed == moving.size()) {
-                int after = 0;
+                long long after = 0;
                 for (int g : touched)
                     after += glb_cost(g);
                 gain = before - after;
@@ -1206,12 +1267,13 @@ class Fitter
                     held.insert(cells_[std::size_t(c)].glb);
                 if (held.size() < 2)
                     continue;
-                int best_gain = 0, best_from = -1, best_to = -1;
+                long long best_gain = 0;
+                int best_from = -1, best_to = -1;
                 for (int to = 0; to < glbs(); ++to)
                     for (int from = -1; from < glbs(); ++from) {
                         if (from == to || (from >= 0 && !held.count(from)) || budget-- <= 0)
                             continue;
-                        const int gain = try_group(group, from, to).first;
+                        const long long gain = try_group(group, from, to).first;
                         if (gain > best_gain) {
                             best_gain = gain;
                             best_from = from;
@@ -1230,6 +1292,10 @@ class Fitter
             return improved;
         };
         std::vector<int> movable = order;
+        if (movable.empty())
+            for (int c = 0; c < n; ++c)
+                if (cells_[std::size_t(c)].fixed_glb < 0)
+                    movable.push_back(c);
         for (int pass = 0; pass < 12 && budget > 0; ++pass) {
             bool improved = share_controls_ && group_moves();
             for (int c : movable) {
@@ -1242,12 +1308,13 @@ class Fitter
                 if (!unique && !overflow(from) &&
                     (!share_controls_ || (clock_keys[std::size_t(c)].empty() && init_keys[std::size_t(c)].empty())))
                     continue;
-                int best_gain = 0, best_g = -1, best_d = -1;
+                long long best_gain = 0;
+                int best_g = -1, best_d = -1;
                 for (int g = 0; g < glbs(); ++g) {
                     if (g == from || (!spread && loads[std::size_t(g)].cells == 0))
                         continue;
                     --budget;
-                    const int gain = try_move(c, g);
+                    const long long gain = try_move(c, g);
                     if (gain > best_gain) {
                         best_gain = gain;
                         best_g    = g;
@@ -1257,7 +1324,7 @@ class Fitter
                         if (cells_[std::size_t(d)].fixed_glb >= 0)
                             continue;
                         --budget;
-                        const int swap_gain = try_swap(c, d);
+                        const long long swap_gain = try_swap(c, d);
                         if (swap_gain > best_gain) {
                             best_gain = swap_gain;
                             best_g    = g;
@@ -2962,40 +3029,46 @@ FitResult fit(const Design& design, const Part& part, const FitOptions& options)
         chosen = std::move(plain);
     const FitResult& result = *chosen;
 
-    // A placement for speed with the same partition rule is taken when it
-    // uses no more macrocells, product terms or GLB inputs and shortens the
-    // longest path (or, at an equal longest path, the sum of the paths). It
-    // is made with input registers and, when it uses any, without them.
+    // Placements for speed with the same partition rule: one as above, and
+    // one whose partition also keeps the critical nets of the fit for
+    // density in fewer GLBs, each made with input registers and, when it
+    // uses any, without them. The fastest of them is taken when it uses no
+    // more macrocells, product terms or GLB inputs and shortens the longest
+    // path (or, at an equal longest path, the sum of the paths).
     if (!options.timing_driven || !options.speed)
         return result;
-    const auto& a         = result.stats;
-    const auto terms      = [](const FitStats& s) { return s.logic_terms + s.control_terms + s.shared_terms; };
-    const FitResult* best = &result;
-    auto best_time        = timing_summary(result.netlist, *options.speed);
-    std::vector<FitResult> fast;
-    fast.reserve(2);
-    for (bool input_registers : {true, false}) {
-        auto speed            = options;
-        speed.input_registers = input_registers && options.input_registers;
-        Fitter fitter(design, part, speed, share_controls, true);
-        try {
-            fast.push_back(fitter.run());
-        } catch (const LogicError&) {
+    const auto& speed = *options.speed;
+    std::optional<FitResult> best;
+    auto best_timing = timing_summary(result.netlist, speed);
+    auto consider    = [&](FitResult&& fast) {
+        const auto& a = result.stats;
+        const auto& b = fast.stats;
+        if (b.macrocells > a.macrocells ||
+            b.logic_terms + b.control_terms + b.shared_terms > a.logic_terms + a.control_terms + a.shared_terms ||
+            b.glb_inputs > a.glb_inputs)
+            return;
+        const auto timing = timing_summary(fast.netlist, speed);
+        if (timing.worst > best_timing.worst ||
+            (timing.worst == best_timing.worst && timing.total >= best_timing.total))
+            return;
+        best_timing = timing;
+        best        = std::move(fast);
+    };
+    const auto critical = criticality(result.netlist, speed);
+    for (const auto* earlier : {static_cast<const Netlist*>(nullptr), &result.netlist}) {
+        for (bool input_registers : {true, false}) {
+            auto fast_options            = options;
+            fast_options.input_registers = input_registers && options.input_registers;
+            Fitter fitter(design, part, fast_options, share_controls, true, earlier ? &critical : nullptr, earlier);
+            try {
+                consider(fitter.run());
+            } catch (const LogicError&) {
+            }
+            if (!fitter.paired())
+                break;
         }
-        if (!fitter.paired())
-            break;
     }
-    for (const auto& candidate : fast) {
-        const auto& b = candidate.stats;
-        if (b.macrocells > a.macrocells || terms(b) > terms(a) || b.glb_inputs > a.glb_inputs)
-            continue;
-        const auto time = timing_summary(candidate.netlist, *options.speed);
-        if (time.worst < best_time.worst || (time.worst == best_time.worst && time.total < best_time.total)) {
-            best      = &candidate;
-            best_time = time;
-        }
-    }
-    return *best;
+    return best ? std::move(*best) : result;
 }
 
 std::string jedec_text(const FuseImage& image, unsigned row_width)
