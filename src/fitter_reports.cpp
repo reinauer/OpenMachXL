@@ -47,7 +47,7 @@ std::string report_heading(const std::string& title)
 {
     return std::string(title.size() + 4, '*') + "\n* " + title + " *\n" + std::string(title.size() + 4, '*') + "\n";
 }
-std::string pin_type(const FitterReportPin& pin)
+const char* pin_type(const FitterReportPin& pin)
 {
     if (!pin.input && !pin.output)
         return "..";
@@ -58,13 +58,13 @@ std::string pin_type(const FitterReportPin& pin)
 // A pin that drives out and is read back is reported as an I/O pin: one with
 // an output enable whose signal some equation reads, or one that feeds its
 // input register. An enabled pin that nothing reads is an output.
-std::string pin_kind(const FitterReportPin& pin, const std::set<std::string>& read_signals)
+const char* pin_kind(const FitterReportPin& pin, const std::set<std::string>& read_signals)
 {
     const bool read =
         read_signals.count(pin.name) || (!pin.output_signal.empty() && read_signals.count(pin.output_signal));
     return (!pin.enable.empty() && read) || (pin.output && pin.input_node >= 0) ? "i/o pin" : pin_type(pin);
 }
-std::string node_type(const FitterReportNode& node)
+const char* node_type(const FitterReportNode& node)
 {
     return node.input_register ? "ipair" : node.implied ? "implied" : node.paired ? "opair" : "buried";
 }
@@ -171,11 +171,11 @@ void FitterReport::apply_display_aliases()
 {
     if (data.optimized_design) {
         const auto aliases = pla_signal_aliases(*data.optimized_design);
-        const auto display = [&](std::string& name) {
+        const auto display_name = [&](const std::string& name) -> const std::string& {
             const auto found = aliases.find(name);
-            if (found != aliases.end())
-                name = found->second;
+            return found == aliases.end() ? name : found->second;
         };
+        const auto display = [&](std::string& name) { name = display_name(name); };
         for (auto& node : data.nodes) {
             display(node.name);
             for (auto& name : node.fanins)
@@ -194,18 +194,19 @@ void FitterReport::apply_display_aliases()
             for (auto& clock : block.clocks)
                 display(clock.signal);
         }
-        auto pins = data.optimized_design->pins;
-        std::stable_sort(pins.begin(), pins.end(), [](const auto& a, const auto& b) {
+        std::vector<const Pin*> pins;
+        for (const auto& pin : data.optimized_design->pins)
+            pins.push_back(&pin);
+        std::stable_sort(pins.begin(), pins.end(), [](const auto* left, const auto* right) {
+            const auto& a    = *left;
+            const auto& b    = *right;
             const auto group = [](const auto& p) { return p.number ? (p.node ? 2 : 0) : (p.node ? 3 : 1); };
             if (group(a) != group(b))
                 return group(a) < group(b);
             return a.number && b.number ? a.number < b.number : false;
         });
-        for (const auto& pin : pins) {
-            auto name = pin.name;
-            display(name);
-            logical_order[name] = 2 * unsigned(logical_order.size()) + 2;
-        }
+        for (const auto* pin : pins)
+            logical_order[display_name(pin->name)] = 2 * unsigned(logical_order.size()) + 2;
         route_order = logical_order;
         for (const auto& node : data.nodes)
             if (node.paired || node.input_register)
@@ -220,9 +221,8 @@ void FitterReport::apply_display_aliases()
         for (const auto& pad : data.optimized_design->pins) {
             if (!pairless || pad.node || pad.pair.empty())
                 continue;
-            auto node = pad.pair, name = pad.name;
-            display(node);
-            display(name);
+            const auto& node  = display_name(pad.pair);
+            const auto& name  = display_name(pad.name);
             const auto fitted = std::find_if(data.nodes.begin(), data.nodes.end(),
                                              [&](const auto& candidate) { return candidate.name == node; });
             if (fitted != data.nodes.end() && !fitted->input_register && !fitted->paired && logical_order.count(name))
@@ -510,7 +510,7 @@ void FitterReport::write_signal_summary()
     out += line;
     struct Summary
     {
-        std::string name;
+        const std::string& name() const { return node ? node->name : pin->name; }
         const FitterReportPin* pin   = nullptr;
         const FitterReportNode* node = nullptr;
     };
@@ -526,14 +526,14 @@ void FitterReport::write_signal_summary()
                                                                    pin.number) == layout.io_pins.end())
                 : ordinary;
         if (visible)
-            summary.push_back({pin.name, &pin, nullptr});
+            summary.push_back({&pin, nullptr});
     }
     for (const auto& node : data.nodes)
-        summary.push_back({node.name, nullptr, &node});
+        summary.push_back({nullptr, &node});
     std::stable_sort(summary.begin(), summary.end(), [](const auto& a, const auto& b) {
         if (bool(a.node) != bool(b.node))
             return !a.node;
-        return a.name < b.name;
+        return a.name() < b.name();
     });
     for (const auto& row : summary) {
         const auto node = row.node ? row.node : [&]() -> const FitterReportNode* {
@@ -557,17 +557,17 @@ void FitterReport::write_signal_summary()
         const auto fans  = format_fanout(blocks, row.node ? row.node->fanout_blocks : row.pin->fanout_blocks);
         out +=
             format_fields(row.node && modern && row.node->input_register ? "%14s   %c %5s %2s" : "%14s   %c  %4s %2s",
-                          row.name.c_str(), block < 0 ? '?' : char('A' + block), loc.c_str(), terms.c_str());
+                          row.name().c_str(), block < 0 ? '?' : char('A' + block), loc.c_str(), terms.c_str());
         if (modern) {
-            out += format_fields("   %c %8s   %3s   %s", row.node ? xor_type(*node) : '.', kind.c_str(), logic.c_str(),
+            out += format_fields("   %c %8s   %3s   %s", row.node ? xor_type(*node) : '.', kind, logic.c_str(),
                                  fans.c_str());
             if (power_column)
                 out += format_fields(" %5s", node ? format_text(node->power_annotation).c_str() : ".");
             out += '\n';
         } else if (device == "MACH215")
-            out += format_fields(" %8s   %3s   %s\n", kind.c_str(), logic.c_str(), fans.c_str());
+            out += format_fields(" %8s   %3s   %s\n", kind, logic.c_str(), fans.c_str());
         else {
-            out += format_fields(" %8s   %3s   %3s    %3s   %3s    %s", kind.c_str(), logic.c_str(),
+            out += format_fields(" %8s   %3s   %3s    %3s   %3s    %s", kind, logic.c_str(),
                                  row.node && data.successful ? format_text(node->preset, "...").c_str() : "...",
                                  row.node && data.successful ? format_text(node->reset, "...").c_str() : "...",
                                  row.node && data.successful ? format_text(node->oe_expression, "...").c_str() : "...",
@@ -605,7 +605,9 @@ void FitterReport::write_dedicated_pins()
 {
     out += report_heading("TABULAR INFORMATION");
     out += '\n';
-    auto dedicated_pins = layout.dedicated_pins;
+    std::vector<unsigned> dedicated_pins;
+    dedicated_pins.reserve(layout.dedicated_pins.size() + layout.clock_pins.size());
+    dedicated_pins.insert(dedicated_pins.end(), layout.dedicated_pins.begin(), layout.dedicated_pins.end());
     for (auto p : layout.clock_pins)
         if (std::find(dedicated_pins.begin(), dedicated_pins.end(), p) == dedicated_pins.end())
             dedicated_pins.push_back(p);
@@ -804,13 +806,13 @@ void FitterReport::write_block_macrocells(unsigned b)
                node->clock == "Ck0";
     };
     const auto node_row = [&](const FitterReportNode* node, unsigned c, bool input_register) {
-        std::string location     = std::string(1, char('A' + b)) + std::to_string(c);
-        const auto cell_location = location;
-        if (input_register)
-            location = modern ? std::string(1, char('A' + b)) + "ir-" + std::to_string(c) : location + "-ir";
         const bool unknown = node && node->cell < 0;
-        if (unknown)
-            location = std::string(1, char('A' + b)) + (input_register && modern ? "ir-?" : "?");
+        std::string location(1, char('A' + b));
+        if (input_register && modern)
+            location += "ir-";
+        location += unknown ? "?" : std::to_string(c);
+        if (input_register && !modern && !unknown)
+            location += "-ir";
         const unsigned node_number = input_register && modern ? blocks * cells + 2 + b * ios + c : 2 + b * cells + c;
         const auto available       = unknown                         ? std::string(".")
                                      : node && node->available_terms ? std::to_string(*node->available_terms)
@@ -831,7 +833,7 @@ void FitterReport::write_block_macrocells(unsigned b)
             node ? (node->negative ? 'L' : 'H') : '.',
             node ? (modern && input_register ? (data.successful ? location : ".")
                     : first_clock_defect(node)
-                        ? cell_location
+                        ? std::string(1, char('A' + b)) + std::to_string(c)
                         : format_text(node->clock, device == "MACH215" && node->logic != 'C' ? ".." : "."))
                        .c_str()
             : modern || device != "MACH215" ? "."
@@ -897,7 +899,7 @@ void FitterReport::write_block_pins(unsigned b)
             out += format_fields("    %3s ", pin && data.successful ? format_text(pin->enable, "...").c_str() : "...");
         out +=
             format_fields("  %16s  %8s  %s\n", pin ? pin->name.c_str() : "................",
-                          pin ? pin_kind(*pin, read_signals).c_str() : "..",
+                          pin ? pin_kind(*pin, read_signals) : "..",
                           pin ? format_fanout(blocks, pin->fanout_blocks).c_str() : std::string(blocks, '.').c_str());
     }
     std::vector<const FitterReportPin*> unknown_pins;
@@ -924,7 +926,7 @@ void FitterReport::write_block_pins(unsigned b)
             out += "      ";
         if (!modern)
             out += "    ... ";
-        out += format_fields("  %16s  %8s  %s\n", pin->name.c_str(), pin_type(*pin).c_str(),
+        out += format_fields("  %16s  %8s  %s\n", pin->name.c_str(), pin_type(*pin),
                              format_fanout(blocks, pin->fanout_blocks).c_str());
     }
 }

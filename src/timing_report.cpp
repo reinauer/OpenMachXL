@@ -223,10 +223,11 @@ void TimingAnalysis::order_signals()
                 }
             if (alias.empty() && s.reg && used.count(name)) {
                 alias     = "RN_" + name;
-                auto copy = s;
-                copy.name = alias;
-                copy.pad  = false;
-                signals.emplace(alias, std::move(copy));
+                auto inserted = signals.try_emplace(alias, s);
+                if (inserted.second) {
+                    inserted.first->second.name = alias;
+                    inserted.first->second.pad  = false;
+                }
                 dependencies[alias] = dependencies[name];
                 primary.insert(alias);
             }

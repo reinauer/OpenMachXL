@@ -115,8 +115,8 @@ void prepare_place_data(FitterReportData& data, std::map<std::string, std::strin
 // report to `out`, in the order render_fitter_place_report() calls them.
 struct PlaceReport
 {
-    PlaceReport(const FuseImage& image, FitterReportData prepared_data,
-                std::map<std::string, std::string> prepared_feedback_names, const CompilerSettings& settings);
+    PlaceReport(const FuseImage& image, const FitterReportData& prepared_data,
+                const std::map<std::string, std::string>& prepared_feedback_names, const CompilerSettings& settings);
     const char* pin_type(const FitterReportPin* p) const
     {
         return !modern && p && p->input_node >= 0 ? "in2" : signal_type(p);
@@ -157,8 +157,8 @@ struct PlaceReport
 
     const FuseImage& image;
     const CompilerSettings& settings;
-    FitterReportData data;
-    std::map<std::string, std::string> feedback_names;
+    const FitterReportData& data;
+    const std::map<std::string, std::string>& feedback_names;
     const MachDeviceLayout& d;
     const bool modern;
     const unsigned ios;
@@ -168,12 +168,13 @@ struct PlaceReport
     std::map<std::string, const FitterReportNode*> byname;
     std::string out;
 };
-PlaceReport::PlaceReport(const FuseImage& image, FitterReportData prepared_data,
-                         std::map<std::string, std::string> prepared_feedback_names, const CompilerSettings& settings)
+PlaceReport::PlaceReport(const FuseImage& image, const FitterReportData& prepared_data,
+                         const std::map<std::string, std::string>& prepared_feedback_names,
+                         const CompilerSettings& settings)
     : image(image),
       settings(settings),
-      data(std::move(prepared_data)),
-      feedback_names(std::move(prepared_feedback_names)),
+      data(prepared_data),
+      feedback_names(prepared_feedback_names),
       d(mach_device_layout(image.device)),
       modern(d.one_hot),
       ios(unsigned(d.io_pins.size()) / d.blocks)
@@ -725,7 +726,7 @@ std::string render_fitter_place_report(const FuseImage& image, const FitterRepor
     prepare_place_data(data, feedback_names);
     if (!data.complete || (!data.successful && !data.retained_image))
         throw std::runtime_error("Place report requires retained physical metadata");
-    PlaceReport report(image, std::move(data), std::move(feedback_names), settings);
+    PlaceReport report(image, data, feedback_names, settings);
     report.number_products();
     report.index_signals();
     report.write_header(filename, start, end, elapsed);

@@ -321,10 +321,13 @@ class PlaceReport
             if (entry.clock_line < 0 && entry.clock_term < 0 && entry.enable_term < 0 && entry.latch_term < 0 &&
                 entry.set_reset < 0 && entry.output_term < 0)
                 continue;
-            const auto clock = entry.clock_line >= 0   ? "Line " + std::to_string(entry.clock_line)
-                               : entry.clock_term >= 0 ? "CK" + std::to_string(entry.clock_term)
-                               : entry.latch_term >= 0 ? std::string("RI2")
-                                                       : std::string("-");
+            std::string clock;
+            if (entry.clock_line >= 0)
+                clock = "Line " + std::to_string(entry.clock_line);
+            else if (entry.clock_term >= 0)
+                clock = "CK" + std::to_string(entry.clock_term);
+            else
+                clock = entry.latch_term >= 0 ? "RI2" : "-";
             served.push_back(right(cell, 2) + "|" + right(entry.name, 14) + "|" + type(entry) + "| " + left(clock, 7) +
                              "| " + term("CK", entry.enable_term) + "| " + term("RI", entry.set_reset) + "| " +
                              term("OE", entry.output_term));
