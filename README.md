@@ -669,6 +669,15 @@ a macrocell and its product terms, which a fit for speed may not take
 beyond the fit for density, and saves at most tBLA, 0.04 or 0.05 ns, for
 each GLB.
 
+The second fit for speed also orders the terms of each sum by the time
+they settle in the fit for density, the latest first. A sum that needs a
+SuperWIDE chain fills the allocator of its own macrocell first, so its
+latest terms do not take the tEXP of the chain; of the ways to split a
+sum between the allocators of its chain the fitter tries first the one
+whose terms settle at the macrocell first, each step adding tEXP. The
+timing model charges tEXP for each SuperWIDE step only: clusters steered
+to the next macrocells add no delay.
+
 When the environment variable `LINCUPL_FIT_SUMMARY` names a file,
 `machfitr` writes the longest path of the fit to it (`delay 10.450`, in
 ns): LinCUPL chooses between two fits of a design by it.

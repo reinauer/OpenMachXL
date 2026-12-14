@@ -922,6 +922,7 @@ Criticality criticality(const Netlist& n, const SpeedGrade& speed)
     const auto ncells  = n.cells.size();
     Criticality result;
     result.slack.assign(nets, none);
+    result.arrival.assign(nets, -1);
     const int reference = timing_summary(n, speed).worst;
     if (reference < 0)
         return result;
@@ -1046,6 +1047,7 @@ Criticality criticality(const Netlist& n, const SpeedGrade& speed)
         for (std::size_t k = 0; k < 2; ++k)
             if (arrive[i][k] >= 0 && r[k] < none)
                 result.slack[i] = std::min(result.slack[i], r[k] - arrive[i][k]);
+        result.arrival[i] = std::max(arrive[i][0], arrive[i][1]);
     }
     return result;
 }
