@@ -213,7 +213,7 @@ struct Worst
 class Analysis
 {
    public:
-    Analysis(const Netlist& n, const SpeedGrade& speed) : n_(n), t_(speed.t)
+    Analysis(const Netlist& n, const SpeedGrade& speed) : n_(n), speed_(speed), t_(speed.t)
     {
         const auto nets = n_.nets.size();
         route_.assign(nets, t_[T_ROUTE]);
@@ -263,7 +263,12 @@ class Analysis
         Arrival a(starts());
         const auto& net = n_.nets[std::size_t(index)];
         const auto& sig = n_.signals[std::size_t(net.signal)];
-        if (net.kind == NetKind::Feedback && sig.cell >= 0) {
+        if (sig.oscillator >= 0) {
+            const int d =
+                oscillator_delay(sig.oscillator, n_.oscillator.divider, speed_) + t_[T_FBK] + route_[std::size_t(index)];
+            a.max[std::size_t(net.signal)] = d;
+            a.min[std::size_t(net.signal)] = d;
+        } else if (net.kind == NetKind::Feedback && sig.cell >= 0) {
             a = out(sig.cell).plus(t_[T_FBK] + route_[std::size_t(index)]);
         } else if (sig.pin >= 0) {
             const int d                    = data_buffer(net.signal) + route_[std::size_t(index)];
@@ -494,6 +499,7 @@ class Analysis
     }
 
     const Netlist& n_;
+    const SpeedGrade& speed_;
     const int* t_;
     std::vector<int> route_;
     std::vector<std::optional<Arrival>> net_, out_, pin_clock_;
@@ -537,6 +543,15 @@ std::string speed_grades(const Part& part)
     for (const auto* g : grades_of(part))
         text += (text.empty() ? "-" : " -") + std::string(g->name);
     return text;
+}
+
+int oscillator_delay(int k, long divider, const SpeedGrade& speed)
+{
+    // tOSCOD 4.0 ns; tTMRCO 6.0, 7.5, 12.5 ns for 7, 10, 20 divider bits,
+    // 2.0 ns more at -7.
+    if (!k)
+        return 400;
+    return (divider == 128 ? 600 : divider == 1024 ? 750 : 1250) + (std::string(speed.name) == "7" ? 200 : 0);
 }
 
 int input_adder(const Part& part, const std::string& io_type)
@@ -827,6 +842,10 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, int& wo
            "setup or hold time is shown as 0.  A derived clock comes from register\n"
            "outputs; its times count from the clock pins of those registers.  - :\n"
            "no such path.\n";
+    if (n.oscillator.used)
+        out << "OSCOUT and TIMEROUT start at the oscillator, as inputs do at their\n"
+               "pins: the output delay of the oscillator (tOSCOD) or the timer (tTMRCO)\n"
+               "and the feedback into the switch matrix.\n";
     if (all) {
         out << "\nPaths\n";
         for (const auto& p : paths)

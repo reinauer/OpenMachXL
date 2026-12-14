@@ -5,7 +5,8 @@
 // GLB input of the switch matrix, a product term, the sum, the XOR gate
 // with the output polarity, the combinatorial output, the D and T
 // registers, the latch, the polarity of a control, the enable of an
-// output buffer and the output buffer.
+// output buffer and the output buffer, and the oscillator and timer of
+// the ZE parts.
 //
 // Every path delay of a specify block is 0 here.  Without an SDF file the
 // netlist simulates the logic only; the .sdo file machfitr writes beside
@@ -334,3 +335,35 @@ module lc4k_obuf (i, oe, pad);
 endmodule
 
 `endcelldefine
+
+// The oscillator and timer of the ZE parts (OSCTIMER).  osc runs with
+// PERIOD (ns; 200 is the nominal 5 MHz) while dis is low.  The timer
+// counts the rising edges of osc: timer is high from DIV/2 to DIV of
+// them.  res, taken in at a rising edge, holds the count at 0, so that
+// the count starts one cycle after res goes low; dis stops the
+// oscillator and resets the timer.  The netlist gives the output delays
+// to cells of their own.
+module lc4k_osctimer (dis, res, osc, timer);
+    parameter DIV = 128;
+    parameter real PERIOD = 200.0;
+    input dis, res;
+    output reg osc = 1'b0, timer = 1'b0;
+    reg held = 1'b0;
+    integer count = 0;
+    always begin
+        #(PERIOD / 2.0);
+        if (dis === 1'b1) begin
+            osc = 1'b0;
+            timer = 1'b0;
+            count = 0;
+            held = 1'b0;
+        end else begin
+            osc = !osc;
+            if (osc) begin
+                count = held ? 0 : (count + 1) % DIV;
+                held = res === 1'b1;
+                timer = count >= DIV / 2;
+            end
+        end
+    end
+endmodule

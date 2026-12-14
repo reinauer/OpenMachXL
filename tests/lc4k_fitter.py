@@ -393,17 +393,98 @@ with tempfile.TemporaryDirectory() as directory:
         else:
             print(f'registers sharing controls in GLB {held.pop()}: {controls.group(0)}')
 
+    # The oscillator and timer of a ZE part, as a cupl source declares them:
+    # nodes OSCOUT and TIMEROUT read as clocks, DYNOSCDIS and TIMERRES
+    # driven by logic, and the divider as a property.
+    pla = """#$ PROPERTY LATTICE TIMER_DIV = 1024
+#AMD TITLE  blink
+#AMD DEVICE  lc4064ze-tq100
+#AMD PIN   4 fast:5 led:3 run:4 stop:6
+#AMD NODE  4 DYNOSCDIS:0 OSCOUT:0 TIMEROUT:0 TIMERRES:0
+.i 5
+.o 6
+.type f
+.ilb  OSCOUT TIMEROUT led run stop
+.ob   DYNOSCDIS TIMERRES fast.T fast.C led.REG led.C
+.phase 111111
+.p 6
+----1 100000
+---0- 010000
+----- 001000
+1---- 000100
+--0-- 000010
+-1--- 000001
+.e
+"""
+    _, error = fit_and_check(root / 'osc', 'blink.pla', pla, [])
+    if error:
+        failures.append(f'oscillator PLA: {error}')
+    else:
+        _, nodes = assignments((root / 'osc' / 'blink.jed').read_text())
+        report = (root / 'osc' / 'blink.rpt').read_text()
+        if nodes.get('DYNOSCDIS') != ('A', 15) or nodes.get('TIMERRES') != ('D', 15):
+            failures.append(f'oscillator PLA: inputs not in the oscillator macrocells: {nodes}')
+        elif not re.search(r'^TIMER_DIV +1024$', report, re.M) or 'TIMEROUT to led' not in report:
+            failures.append('oscillator PLA: the report lacks the timer')
+        else:
+            print('fitter PLA with the oscillator and timer of the LC4064ZE fitted and checked')
+
+    # A .tt4 design names the signals of the oscillator in the .lci: here
+    # the timer with the largest divider, which rst holds in reset.
+    tt4 = """#$ MODULE tick
+#$ PINS 2 rst q
+#$ NODES 2 tmr tmr_reset
+.type f
+.i 3
+.o 3
+.ilb tmr rst q.Q
+.ob q.D q.C tmr_reset
+.phase 111
+.p 3
+--0 100
+1-- 010
+-1- 001
+.end
+"""
+    lci = """[Device]
+PartNumber = LC4256ZE-5TN144C;
+
+[Location Assignments]
+layer = OFF;
+rst = Pin, 130, -, -, -;
+
+[OSCTIMER Assignments]
+OSCTIMER = -, tmr_reset, -, tmr, 1048576;
+"""
+    work = root / 'osc-tt4'
+    work.mkdir(parents=True)
+    (work / 'tick.lci').write_text(lci)
+    _, error = fit_and_check(work / 'fit', 'tick.tt4', tt4, ['-lci', work / 'tick.lci'], ['-lci', work / 'tick.lci'])
+    if error:
+        failures.append(f'oscillator .tt4: {error}')
+    else:
+        report = (work / 'fit' / 'tick.rpt').read_text()
+        if not re.search(r'^TIMEROUT +F15 +tmr$', report, re.M) or not re.search(
+                r'^TIMERRES +F15 +tmr_reset$', report, re.M):
+            failures.append('oscillator .tt4: the timer is not in F15')
+        else:
+            print('.tt4 design with the timer of the LC4256ZE fitted and checked')
+
     # Designs that cannot fit: no map, an error.
     too_many = Design(random.Random(1), 4, 40, 0, {}).build().tt4()
     rejects = [
-        ('too many outputs', too_many, ['-dev', 'LC4032V-75T44C'], 'macrocells'),
-        ('unknown package', too_many, ['-dev', 'LC4032V-75T999C'], 'package'),
+        ('too many outputs', too_many, ['-dev', 'LC4032V-75T44C'], 'macrocells', 'design.tt4'),
+        ('unknown package', too_many, ['-dev', 'LC4032V-75T999C'], 'package', 'design.tt4'),
+        ('oscillator of a part without one', pla.replace('lc4064ze-tq100', 'LC4064V-75T100C'), [], 'no oscillator',
+         'design.pla'),
+        ('oscillator output with logic', pla.replace('.ob   DYNOSCDIS', '.ob   OSCOUT'), [], 'OSCOUT',
+         'design.pla'),
     ]
-    for label, text, options, expected in rejects:
+    for label, text, options, expected, name in rejects:
         work = root / 'reject' / label.replace(' ', '_')
         work.mkdir(parents=True)
-        (work / 'design.tt4').write_text(text)
-        result = run([fitter, 'design.tt4', *options], work)
+        (work / name).write_text(text)
+        result = run([fitter, name, *options], work)
         if result.returncode == 0 or (work / 'design.jed').exists():
             failures.append(f'{label}: fitted')
         elif expected.lower() not in result.stderr.lower():

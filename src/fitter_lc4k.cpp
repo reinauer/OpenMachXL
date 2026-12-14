@@ -120,6 +120,10 @@ struct Cell
     int power_up         = -1;  // the state the design asks for at power-up, -1 any
     int goe              = -1;  // the global output enable of an output, or -1: term 4
     int fast_path        = -1;  // the design's 5-PT fast path: 1 the pin takes it, 0 not, -1 any
+    // 0 or 1: the macrocell of the oscillator or of the timer (ZE), whose
+    // output drives DYNOSCDIS or TIMERRES and whose feedback carries
+    // OSCOUT or TIMEROUT; the cell of an unused input has no logic.
+    int oscillator = -1;
     // Choices of the fit.
     int glb = -1, slot = -1, io = -1;
     ClockKind clock_kind   = ClockKind::Ground;
@@ -266,6 +270,63 @@ class Fitter
         pin_of_.assign(work_.signals.size(), -1);
         pin_signal_.assign(std::size_t(part_.package->n_pins), -1);
         io_signal_.assign(std::size_t(cells_total()), -1);
+        check_sources(work_);
+        if (work_.oscillator.used() && die_.osc_cell < 0)
+            throw LogicError(part_.part_name() + " has no oscillator; the ispMACH 4000ZE parts have one");
+    }
+
+    // ---- oscillator ---------------------------------------------------
+    // The signal of output k of the oscillator (0 OSCOUT, 1 TIMEROUT) and
+    // of input k (0 DYNOSCDIS, 1 TIMERRES), -1 for none. Without an
+    // output in use the oscillator is off and its inputs are plain logic.
+    int oscillator_output(int k) const { return k ? work_.oscillator.timerout : work_.oscillator.oscout; }
+
+    int oscillator_input(int k) const
+    {
+        if (!work_.oscillator.used())
+            return -1;
+        return k ? work_.oscillator.reset : work_.oscillator.disable;
+    }
+
+    // The macrocell of the oscillator or timer.
+    int oscillator_cell(int k) const { return k ? die_.timer_cell : die_.osc_cell; }
+
+    // The cells of the oscillator and the timer: the logic of the input,
+    // else a cell without logic, when the output is in use.
+    void map_oscillator()
+    {
+        for (int k = 0; k < 2 && work_.oscillator.used(); ++k) {
+            const int out = oscillator_output(k), in = oscillator_input(k);
+            int c = in >= 0 ? cell_of_[std::size_t(in)] : -1;
+            if (c < 0 && out >= 0) {
+                Cell cell;
+                cell.signal                = out;
+                cell_of_[std::size_t(out)] = c = int(cells_.size());
+                cells_.push_back(cell);
+            }
+            if (c < 0)
+                continue;
+            cells_[std::size_t(c)].oscillator = k;
+            if (out < 0 || in < 0)
+                continue;
+            // The output takes the feedback of the macrocell: the logic
+            // may read the input only at its pin.
+            for (const auto& net : work_.nets)
+                if (net.signal == in && net.kind == NetKind::Feedback)
+                    throw LogicError(signal(in).name + ": the logic reads it, but " + signal(out).name +
+                                     " takes the feedback of its macrocell; read it at its pin or from a copy");
+        }
+    }
+
+    // After prune: an output of the oscillator reads the feedback of the
+    // cell that drives the input.
+    void alias_oscillator()
+    {
+        for (int c = 0; c < int(cells_.size()); ++c) {
+            const int k = cells_[std::size_t(c)].oscillator;
+            if (k >= 0 && oscillator_output(k) >= 0)
+                cell_of_[std::size_t(oscillator_output(k))] = c;
+        }
     }
 
     // ---- logic --------------------------------------------------------
@@ -404,6 +465,7 @@ class Fitter
                 cell.output_enable.reset();
             cells_[i] = std::move(cell);
         }
+        map_oscillator();
     }
 
     // The nets a cell reads.
@@ -437,7 +499,7 @@ class Fitter
                     for (int net : reads(cell))
                         read.insert(work_.nets[std::size_t(net)].signal);
             for (auto& cell : cells_) {
-                if (cell.signal < 0 || cell.output || read.count(cell.signal))
+                if (cell.signal < 0 || cell.output || read.count(cell.signal) || cell.oscillator >= 0)
                     continue;
                 cell_of_[std::size_t(cell.signal)] = -1;
                 cell.signal                        = -1;
@@ -451,6 +513,7 @@ class Fitter
                 kept.push_back(std::move(cell));
             }
         cells_ = std::move(kept);
+        alias_oscillator();
         if (int(cells_.size()) > cells_total())
             throw LogicError("the design needs " + std::to_string(cells_.size()) + " macrocells, " + part_.part_name() +
                              " has " + std::to_string(cells_total()) + ": the design does not fit");
@@ -519,6 +582,18 @@ class Fitter
                     throw LogicError(sig.name + ": two GLBs");
                 cell.fixed_glb = sig.glb;
             }
+        }
+        // The cells of the oscillator and the timer have their macrocells.
+        for (auto& cell : cells_) {
+            if (cell.oscillator < 0)
+                continue;
+            const int at = oscillator_cell(cell.oscillator);
+            if ((cell.fixed_glb >= 0 && cell.fixed_glb != at / mcs) ||
+                (cell.fixed_slot >= 0 && cell.fixed_slot != at % mcs))
+                throw LogicError(signal(cell.signal).name + ": the " + (cell.oscillator ? "timer" : "oscillator") +
+                                 " takes it from macrocell " + cell_name(at));
+            cell.fixed_glb  = at / mcs;
+            cell.fixed_slot = at % mcs;
         }
         // Inputs that clock registers alone get the clock pins first.
         std::map<int, int> clocks;
@@ -1892,7 +1967,7 @@ class Fitter
             // An output always enabled, not open drain, also gives its value
             // at its pin.
             const auto& sig = signal(s);
-            if (cell.output && !cell.output_enable && sig.open_drain != 1 && cell.io >= 0)
+            if (cell.output && !cell.output_enable && sig.open_drain != 1 && cell.io >= 0 && cell.signal == s)
                 result.push_back(LC4K_SRC_IO | cell.io);
             return result;
         }
@@ -2359,6 +2434,17 @@ class Fitter
             pull = work_.default_pull;
         if (!die_.ze && pull >= 0)
             lc4k_set_global(f, d, LC4K_XF_PULL, pull_value(pull));
+        // The oscillator and timer: the outputs in use replace the feedback
+        // of their macrocells, whose outputs drive the inputs in use. A
+        // timer that is not read divides by 1048576.
+        if (const auto& o = work_.oscillator; o.used()) {
+            lc4k_set_global(f, d, LC4K_XF_OSC_OUT, o.oscout >= 0 ? 0 : 1);
+            lc4k_set_global(f, d, LC4K_XF_OSC_TIMER_OUT, o.timerout >= 0 ? 0 : 1);
+            const long divider = o.timerout >= 0 ? o.divider : 1048576;
+            lc4k_set_global(f, d, LC4K_XF_OSC_DIV, divider == 128 ? 0 : divider == 1024 ? 2 : 1);
+            lc4k_set_global(f, d, LC4K_XF_OSC_ENABLE, oscillator_input(0) >= 0 ? 0 : 1);
+            lc4k_set_global(f, d, LC4K_XF_OSC_RESET, oscillator_input(1) >= 0 ? 0 : 1);
+        }
         FuseImage image;
         image.device       = part_.part_name();
         image.design       = work_.name.empty() ? "design" : work_.name;
@@ -2499,7 +2585,19 @@ class Fitter
             t.cell    = cell_of_[s];
             t.io_type = sig.io_type.empty() ? work_.default_io_type : sig.io_type;
             t.pull    = sig.pull >= 0 ? sig.pull : work_.default_pull;
+            for (int k = 0; k < 2; ++k)
+                if (int(s) == oscillator_output(k)) {
+                    t.oscillator = k;
+                    t.cell       = -1;
+                }
             n.signals.push_back(std::move(t));
+        }
+        if (work_.oscillator.used()) {
+            n.oscillator.used    = true;
+            n.oscillator.divider = work_.oscillator.divider;
+            for (int k = 0; k < 2; ++k)
+                if (oscillator_input(k) >= 0)
+                    (k ? n.oscillator.reset : n.oscillator.disable) = cell_of_[std::size_t(oscillator_input(k))];
         }
         auto timed = [](const Term& term) { return TimedTerm{term.product, term.negated}; };
         for (const auto& cell : cells_) {
@@ -2513,6 +2611,7 @@ class Fitter
             t.sum     = cell.sum;
             t.pt0     = cell.pt0;
             t.invert  = cell.invert;
+            t.empty   = !sig.has_logic();
             // The SuperWIDE steps of each sum term: the terms fill the
             // allocator of the macrocell first, then those of its helpers.
             std::vector<int> allocators{cell.slot};
@@ -2658,10 +2757,11 @@ class Fitter
         for (const auto& cell : cells_) {
             const auto& sig  = signal(cell.signal);
             const int index  = pin_of_[std::size_t(cell.signal)];
-            const char* kind = cell.storage == Storage::Combinatorial ? "comb"
-                               : cell.storage == Storage::Latch       ? "latch"
-                               : cell.storage == Storage::TRegister   ? "T"
-                                                                      : "D";
+            const char* kind = !sig.has_logic()                         ? (cell.oscillator ? "timer" : "osc")
+                               : cell.storage == Storage::Combinatorial ? "comb"
+                               : cell.storage == Storage::Latch         ? "latch"
+                               : cell.storage == Storage::TRegister     ? "T"
+                                                                        : "D";
             out << std::left << std::setw(22) << sig.name << std::setw(7) << (index >= 0 ? pin(index).name : "-")
                 << std::setw(11) << cell_name(cell.index()) << std::setw(7) << kind << std::right
                 << cell.sum.size() + (cell.pt0 ? 1 : 0) << "\n";
@@ -2678,6 +2778,21 @@ class Fitter
                 out << std::left << std::setw(22) << ("GOE" + std::to_string(enable.line)) << std::setw(17) << source
                     << std::right << enable.cells.size() << "\n";
             }
+        if (work_.oscillator.used()) {
+            // The macrocell of the oscillator gives up its feedback to OSCOUT
+            // and drives DYNOSCDIS; that of the timer, TIMEROUT and TIMERRES.
+            out << "\nOscillator            Macrocell  Signal\n";
+            static const char* const names[2][2] = {{"OSCOUT", "DYNOSCDIS"}, {"TIMEROUT", "TIMERRES"}};
+            for (int k = 0; k < 2; ++k)
+                for (int io = 0; io < 2; ++io) {
+                    const int s = io ? oscillator_input(k) : oscillator_output(k);
+                    if (s >= 0)
+                        out << std::left << std::setw(22) << names[k][io] << std::setw(11)
+                            << cell_name(oscillator_cell(k)) << std::right << signal(s).name << "\n";
+                }
+            if (oscillator_output(1) >= 0)
+                out << "TIMER_DIV             " << work_.oscillator.divider << "\n";
+        }
         out << "\nInput                 Pin\n";
         for (std::size_t s = 0; s < work_.signals.size(); ++s)
             if (!work_.signals[s].has_logic() && pin_of_[s] >= 0)

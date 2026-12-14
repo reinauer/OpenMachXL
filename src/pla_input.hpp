@@ -42,6 +42,9 @@ struct MachfitrPla
     std::string device_label;
     // JED_FILE, when the header names one.
     std::string jedec_file;
+    // The PROPERTY statements of the source ("#$ PROPERTY LATTICE
+    // TIMER_DIV = 1024"), each without "#$ PROPERTY".
+    std::vector<std::string> properties;
 };
 
 // Throws LogicError for malformed or unsupported input. Supported output
