@@ -17,10 +17,17 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 namespace machxl {
 namespace {
+const std::string& control_product(const std::vector<std::string>& terms)
+{
+    static const std::string empty;
+    return terms.empty() ? empty : terms.front();
+}
+
 [[noreturn]] void unsupported(const std::string& reason)
 {
     throw LogicError("MACH111 fixed-pin fitter: " + reason);
@@ -232,8 +239,7 @@ void Mach111Fit::merge_output_pairs(const std::set<std::string>& reachable,
 {
     std::map<std::string, unsigned> primary_columns;
     for (unsigned out = 0; out < pla.outputs.size(); ++out) {
-        auto name = pla.outputs[out];
-        name = strip_pla_phase(name);
+        auto name           = strip_pla_phase(pla.outputs[out]);
         const auto dot      = name.find('.');
         const auto function = dot == std::string::npos ? "COM" : name.substr(dot + 1);
         if (function == "COM" || function == "REG" || function == "T")
@@ -265,8 +271,7 @@ void Mach111Fit::merge_output_pairs(const std::set<std::string>& reachable,
             alias_phases[pin.name] = pla.outputs[node].back() == '-';
         }
     for (unsigned out = 0; out < pla.outputs.size();) {
-        auto name = pla.outputs[out];
-        name = strip_pla_phase(name);
+        auto name        = strip_pla_phase(pla.outputs[out]);
         const auto dot   = name.find('.');
         const auto alias = output_aliases.find(name.substr(0, dot));
         if (alias != output_aliases.end()) {
@@ -330,12 +335,12 @@ void Mach111Fit::build_signals()
     std::set<std::string> clocks, clocked_outputs;
     std::map<std::string, std::pair<std::uint16_t, bool>> report_clock_inputs;
     for (unsigned out = 0; out < pla.outputs.size(); ++out) {
-        auto name           = pla.outputs[out];
-        name                = strip_pla_phase(name);
+        auto name           = strip_pla_phase(pla.outputs[out]);
         const auto dot      = name.find('.');
-        const auto function = dot == std::string::npos ? "COM" : name.substr(dot + 1);
-        name.resize(dot == std::string::npos ? name.size() : dot);
-        if (function == "C") {
+        const bool clock    = dot != std::string::npos && name.compare(dot, std::string::npos, ".C") == 0;
+        if (dot != std::string::npos)
+            name.resize(dot);
+        if (clock) {
             clocked_outputs.insert(name);
             if (pla.terms[out].size() == 1) {
                 const auto& term   = pla.terms[out][0];
@@ -394,7 +399,7 @@ void Mach111Fit::build_signals()
                 if (function == "RE" || function == "PR") {
                     if (pla.terms[out].size() > 1)
                         unsupported("reset/preset requires more than one product");
-                    const auto term = pla.terms[out].empty() ? std::string{} : pla.terms[out][0];
+                    const auto& term = control_product(pla.terms[out]);
                     const auto id =
                         control_ids.emplace(term, static_cast<std::uint16_t>(control_ids.size())).first->second;
                     (function == "RE" ? signal.reset : signal.preset)                 = id;
@@ -650,7 +655,7 @@ void Mach111Candidate::collect_controls()
                 unsupported("reset/preset on nonregistered signal " + signal);
             if (pla.terms[out].size() > 1)
                 unsupported("reset/preset must contain at most one product term");
-            const auto term = pla.terms[out].empty() ? std::string{} : pla.terms[out][0];
+            const auto& term = control_product(pla.terms[out]);
             const auto pin  = pins.find(signal);
             if (pin == pins.end())
                 unsupported("unmapped control output " + signal);
@@ -713,16 +718,15 @@ void Mach111Candidate::configure_outputs()
     assigned_clocks.fill(-1);
     mode_words.fill(0x2c);
     for (unsigned out = 0; out < pla.outputs.size(); ++out) {
-        std::string signal  = pla.outputs[out];
-        const bool inverted = !signal.empty() && signal.back() == '-';
+        std::string_view label = pla.outputs[out];
+        const bool inverted    = !label.empty() && label.back() == '-';
         if (inverted)
-            signal.pop_back();
-        const auto dot      = signal.find('.');
-        const auto function = dot == std::string::npos ? "COM" : signal.substr(dot + 1);
-        if (dot != std::string::npos)
-            signal.resize(dot);
+            label.remove_suffix(1);
+        const auto dot                  = label.find('.');
+        const std::string_view function = dot == std::string_view::npos ? "COM" : label.substr(dot + 1);
+        const std::string signal(label.substr(0, dot));
         if (function != "COM" && function != "REG" && function != "T")
-            unsupported("synthesized function " + function);
+            unsupported("synthesized function " + std::string(function));
         const auto pin = pins.find(signal);
         if (pin == pins.end() || !equations.count(signal))
             unsupported("unmapped synthesized output " + signal);

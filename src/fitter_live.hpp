@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <utility>
 
 namespace machxl {
 // Position of the literal in a product term that has exactly one, else npos.
@@ -50,8 +51,7 @@ inline void validate_storage_control_products(const std::vector<std::string>& ou
                                               const std::vector<std::vector<std::string>>& terms)
 {
     for (std::size_t column = 0; column < outputs.size(); ++column) {
-        auto label = outputs[column];
-        label = strip_pla_phase(label);
+        auto label     = strip_pla_phase(outputs[column]);
         const auto dot = label.find('.');
         if (dot == std::string::npos || terms[column].size() <= 1)
             continue;
@@ -70,8 +70,8 @@ inline void validate_node_output_enables(const Design& design, const std::vector
     for (const auto& pin : design.pins)
         if (pin.node && pin.pair.empty())
             independent_nodes.insert(pin.name);
-    for (auto label : outputs) {
-        label = strip_pla_phase(label);
+    for (const auto& output : outputs) {
+        auto label     = strip_pla_phase(output);
         const auto dot = label.find('.');
         if (dot != std::string::npos && label.substr(dot) == ".OE" && independent_nodes.count(label.substr(0, dot)))
             throw LogicError("z5045: node " + label.substr(0, dot) + " cannot have an output enable equation");
@@ -97,14 +97,10 @@ inline void expand_global_node(Design& design, const std::vector<std::string>& i
                                      [](const Pin& pin) { return pin.node && pin.number == 1; });
     if (global == design.pins.end())
         return;
-    const auto name = global->name;
-    const auto base = [](std::string label) {
-        label = strip_pla_phase(label);
-        return label;
-    };
+    const auto& name = global->name;
     // MACHFITR z5040/z5041: only set and reset equations, and no readers.
     for (const auto& output : outputs) {
-        const auto label = base(output);
+        const auto label = strip_pla_phase(output);
         if (label.substr(0, label.find('.')) == name && label != name + ".RE" && label != name + ".PR")
             throw LogicError("z5040: Invalid global node defining equation.");
     }
@@ -119,15 +115,17 @@ inline void expand_global_node(Design& design, const std::vector<std::string>& i
                         "hand side of equations).");
     }
     for (const char* function : {"RE", "PR"}) {
-        const auto column = std::find_if(outputs.begin(), outputs.end(),
-                                         [&](const auto& label) { return base(label) == name + "." + function; });
+        const auto column = std::find_if(outputs.begin(), outputs.end(), [&](const auto& label) {
+            return strip_pla_phase(label) == name + "." + function;
+        });
         if (column == outputs.end())
             continue;
-        const auto control = terms[std::size_t(column - outputs.begin())];
+        // The global column is removed below. Keep its products across insertions.
+        const auto control = std::move(terms[std::size_t(column - outputs.begin())]);
         std::vector<std::string> registers;
         std::set<std::string> controlled;
         for (const auto& output : outputs) {
-            const auto label = base(output);
+            const auto label = strip_pla_phase(output);
             const auto dot   = label.find('.');
             if (dot == std::string::npos)
                 continue;
@@ -149,7 +147,7 @@ inline void expand_global_node(Design& design, const std::vector<std::string>& i
                 (std::string(function) == "RE" ? use->reset : use->preset).insert(signal);
             std::size_t last = 0;
             for (std::size_t i = 0; i < outputs.size(); ++i) {
-                const auto label = base(outputs[i]);
+                const auto label = strip_pla_phase(outputs[i]);
                 if (label.substr(0, label.find('.')) == signal)
                     last = i;
             }
@@ -158,7 +156,7 @@ inline void expand_global_node(Design& design, const std::vector<std::string>& i
         }
     }
     for (std::size_t i = outputs.size(); i-- > 0;) {
-        const auto label = base(outputs[i]);
+        const auto label = strip_pla_phase(outputs[i]);
         if (label.substr(0, label.find('.')) == name) {
             outputs.erase(outputs.begin() + std::ptrdiff_t(i));
             terms.erase(terms.begin() + std::ptrdiff_t(i));
@@ -167,8 +165,9 @@ inline void expand_global_node(Design& design, const std::vector<std::string>& i
     design.equations.erase(std::remove_if(design.equations.begin(), design.equations.end(),
                                           [&](const Equation& e) { return e.signal == name; }),
                            design.equations.end());
+    // Removing pins can overwrite the element that owns name.
     design.pins.erase(
-        std::remove_if(design.pins.begin(), design.pins.end(), [&](const Pin& pin) { return pin.name == name; }),
+        std::remove_if(design.pins.begin(), design.pins.end(), [name](const Pin& pin) { return pin.name == name; }),
         design.pins.end());
 }
 
@@ -226,8 +225,7 @@ inline void report_fitter_notices(const Design& source, const std::vector<std::s
     std::map<std::string, std::set<std::string>> functions;
     std::set<std::string> grounded_enable;
     for (unsigned column = 0; column < outputs.size(); ++column) {
-        auto label = outputs[column];
-        label = strip_pla_phase(label);
+        auto label          = strip_pla_phase(outputs[column]);
         const auto dot      = label.find('.');
         const auto name     = label.substr(0, dot);
         const auto function = dot == std::string::npos ? std::string("COM") : label.substr(dot + 1);
@@ -374,8 +372,8 @@ inline std::vector<std::string> unreferenced_pins(const Design& design, const st
                                                   const std::set<std::string>& kept = {})
 {
     std::set<std::string> used(inputs.begin(), inputs.end());
-    for (auto label : output_labels) {
-        label = strip_pla_phase(label);
+    for (const auto& output : output_labels) {
+        auto label = strip_pla_phase(output);
         used.insert(label.substr(0, label.find('.')));
     }
     std::vector<std::string> result;
@@ -392,8 +390,8 @@ inline void validate_node_equations(const Design& design, const std::vector<std:
                                     std::vector<std::string>* unreferenced = nullptr)
 {
     std::set<std::string> driven;
-    for (auto label : outputs) {
-        label = strip_pla_phase(label);
+    for (const auto& output : outputs) {
+        auto label = strip_pla_phase(output);
         driven.insert(label.substr(0, label.find('.')));
     }
     const std::set<std::string> read(inputs.begin(), inputs.end());
@@ -433,8 +431,8 @@ inline void ground_implicit_set_reset(std::vector<std::string>& outputs, std::ve
 {
     std::map<std::string, std::set<std::string>> functions;
     std::vector<std::string> storage;
-    for (auto label : outputs) {
-        label = strip_pla_phase(label);
+    for (const auto& output : outputs) {
+        auto label     = strip_pla_phase(output);
         const auto dot = label.find('.');
         if (dot == std::string::npos)
             continue;
@@ -492,8 +490,7 @@ std::vector<std::string> preplaced_fanin_warnings(const std::vector<std::string>
 {
     std::map<int, std::set<std::size_t>> fanin;
     for (std::size_t column = 0; column < outputs.size(); ++column) {
-        auto label = outputs[column];
-        label = strip_pla_phase(label);
+        auto label     = strip_pla_phase(outputs[column]);
         const auto dot = label.find('.');
         if (dot != std::string::npos && label.substr(dot) == ".C")
             continue;
@@ -525,8 +522,7 @@ inline void validate_equation_fanin(const std::vector<std::string>& inputs, cons
     std::map<std::string, std::set<std::size_t>> fanin;
     std::vector<std::string> order;
     for (std::size_t column = 0; column < outputs.size(); ++column) {
-        auto label = outputs[column];
-        label = strip_pla_phase(label);
+        auto label     = strip_pla_phase(outputs[column]);
         const auto dot = label.find('.');
         if (dot != std::string::npos && label.substr(dot) == ".C")
             continue;
@@ -552,15 +548,14 @@ inline void discard_combinatorial_storage_controls(std::vector<std::string>& out
                                                    std::vector<std::vector<std::string>>& terms)
 {
     std::set<std::string> combinatorial;
-    for (auto label : outputs) {
-        label = strip_pla_phase(label);
+    for (const auto& output : outputs) {
+        auto label     = strip_pla_phase(output);
         const auto dot = label.find('.');
         if (dot == std::string::npos || label.substr(dot) == ".XORR")
             combinatorial.insert(label.substr(0, dot));
     }
     for (std::size_t column = outputs.size(); column-- > 0;) {
-        auto label = outputs[column];
-        label = strip_pla_phase(label);
+        auto label     = strip_pla_phase(outputs[column]);
         const auto dot = label.find('.');
         if (dot != std::string::npos &&
             (label.substr(dot) == ".C" || label.substr(dot) == ".RE" || label.substr(dot) == ".PR") &&
@@ -610,8 +605,7 @@ inline std::set<std::string> retain_reachable_equations(const Design& design, st
     std::set<std::string> primary;
     std::vector<std::string> names;
     for (unsigned column = 0; column < outputs.size(); ++column) {
-        auto label = outputs[column];
-        label = strip_pla_phase(label);
+        auto label          = strip_pla_phase(outputs[column]);
         const auto dot      = label.find('.');
         const auto name     = label.substr(0, dot);
         const auto function = dot == std::string::npos ? "COM" : label.substr(dot + 1);

@@ -123,13 +123,13 @@ std::vector<Record> read_records(const std::string& text)
             continue;
         for (std::string field; words >> field;)
             record.fields.push_back(std::move(field));
-        const auto original = record.kind;
-        record.kind         = upper(record.kind);
-        const auto kind     = record_kinds().find(record.kind);
+        auto canonical  = upper(record.kind);
+        const auto kind = record_kinds().find(canonical);
         if (kind == record_kinds().end())
-            record.fail("unknown placement record " + original);
+            record.fail("unknown placement record " + record.kind);
         if (record.fields.size() < kind->second.first || record.fields.size() > kind->second.second)
-            record.fail("malformed " + original + " record");
+            record.fail("malformed " + record.kind + " record");
+        record.kind = std::move(canonical);
         records.push_back(std::move(record));
     }
     return records;
