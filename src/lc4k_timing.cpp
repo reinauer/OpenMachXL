@@ -567,8 +567,9 @@ int output_adder(const Part& part, const std::string& io_type)
 namespace {
 // The path delay section, and in `worst` the longest of tPD, tCO, tSU and
 // the register to register paths.
-std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, int& worst)
+std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingSummary& summary)
 {
+    long long total = 0;
     Analysis a(n, speed);
     const auto* t     = speed.t;
     const auto nsig   = n.signals.size();
@@ -661,6 +662,7 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, int& wo
         if (pd.delay > worst_pd.delay)
             worst_pd_to = cell.name;
         worst_pd.add(pd.delay, pd.from);
+        total += std::max({pd.delay, co.delay, re.delay, 0});
         if (co.delay > worst_co.delay)
             worst_co_to = cell.name;
         worst_co.add(co.delay, co.from);
@@ -732,6 +734,7 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, int& wo
         if (su.delay > worst_su.delay)
             worst_su_to = cell.name;
         worst_su.add(su.delay, su.from);
+        total += std::max(su.delay, 0);
         const char* kind = cell.clock == ClockSource::Block    ? "block"
                            : cell.clock == ClockSource::Shared ? (der ? "derived" : "shared")
                            : cell.clock == ClockSource::Term   ? (der ? "derived" : "PT")
@@ -790,6 +793,7 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, int& wo
             std::snprintf(mhz, sizeof mhz, "%.1f", 1e5 / path);
             out << "register to register " << ns(path) << " ns (" << n.cells[std::size_t(from)].name << " to "
                 << n.cells[std::size_t(to)].name << "), fMAX " << mhz << " MHz\n";
+            total += path;
             if (path > worst_freq) {
                 worst_freq  = path;
                 worst_clock = n.signals[p].name;
@@ -833,22 +837,28 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, int& wo
             out << pad(p.kind, 8) << rpad(ns(p.delay), 7) << "  " << p.from << " -> " << p.to
                 << (p.via.empty() ? "" : " (" + p.via + ")") << "\n";
     }
-    worst = std::max({worst_pd.delay, worst_co.delay, worst_su.delay, worst_freq});
+    summary.worst = std::max({worst_pd.delay, worst_co.delay, worst_su.delay, worst_freq});
+    summary.total = total;
     return out.str();
 }
 }  // namespace
 
 std::string timing_report(const Netlist& netlist, const SpeedGrade& speed, bool all)
 {
-    int worst = -1;
-    return analyse(netlist, speed, all, worst);
+    TimingSummary summary;
+    return analyse(netlist, speed, all, summary);
+}
+
+TimingSummary timing_summary(const Netlist& netlist, const SpeedGrade& speed)
+{
+    TimingSummary summary;
+    analyse(netlist, speed, false, summary);
+    return summary;
 }
 
 int worst_delay(const Netlist& netlist, const SpeedGrade& speed)
 {
-    int worst = -1;
-    analyse(netlist, speed, false, worst);
-    return worst;
+    return timing_summary(netlist, speed).worst;
 }
 }  // namespace lc4k
 }  // namespace machxl

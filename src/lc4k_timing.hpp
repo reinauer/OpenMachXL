@@ -213,6 +213,17 @@ std::string timing_report(const Netlist& netlist, const SpeedGrade& speed, bool 
 // input to register or register to register; -1 for none.
 int worst_delay(const Netlist& netlist, const SpeedGrade& speed);
 
+// The longest path (as worst_delay) and the sum of the longest path of
+// every output, every register's setup time and every clock's register to
+// register path, in units of 10 ps: of two fits, the one with the shorter
+// longest path is faster, with equal ones the one with the smaller sum.
+struct TimingSummary
+{
+    int worst       = -1;
+    long long total = 0;
+};
+TimingSummary timing_summary(const Netlist& netlist, const SpeedGrade& speed);
+
 // The Verilog netlist (NAME.vo) of a fit with the cells of lc4k_cells.v,
 // and with `sdf` its SDF file (NAME.sdo), which gives every instance its
 // delays at the speed grade. `module` names the module and the files.

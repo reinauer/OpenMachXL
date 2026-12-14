@@ -237,6 +237,8 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
                 netlist = setting;
             else if (name == "timing_netlist" && (setting == "ON" || setting == "OFF"))
                 netlist = setting == "ON" ? "SDF" : "OFF";
+            else if (name == "timing_driven" && (setting == "ON" || setting == "OFF"))
+                fit_options.timing_driven = setting == "ON";
             else
                 throw machxl::LogicError("-str " + name + " " + options[i] +
                                          " is not supported for an ispMACH 4000 fit");
@@ -268,6 +270,7 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
             throw machxl::LogicError("unknown ispMACH 4000 part " + design.part);
     }
     const auto& grade = machxl::lc4k::speed_grade(*part, speed, design.speed);
+    fit_options.speed = &grade;
     auto result       = machxl::lc4k::fit(design, *part, fit_options);
     if (timing != "OFF")
         result.report += machxl::lc4k::timing_report(result.netlist, grade, timing == "ALL");
