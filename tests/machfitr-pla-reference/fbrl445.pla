@@ -1,0 +1,31 @@
+# Berkeley PLA format generated using LinCUPL 2.0.0
+# Created  Mon Dec 14 09:22:10 2026
+#
+#    Name        fbrl445
+#    Partno      1
+#    Revision    1
+#    Date        1/1/26
+#    Designer    x
+#    Company     x
+#    Assembly    x
+#    Location    x
+#
+#AMD TITLE  fbrl445
+#AMD MODULE  fbrl445
+#AMD JEDECFILE  fbrl445
+#AMD DEVICE  mach445
+#AMD PIN   7 clk:0 d:0 e-:0 en:0 r:0 rs:0 s:0 
+.i 6
+.o 6
+.type f
+.ilb  clk d e.FB e.PIN en rs 
+.ob   e.REG e.AR e.C e.OE r s 
+.phase 111111
+.p 6
+-1---- 100000
+-----1 010000
+1----- 001000
+----1- 000100
+-1-1-- 000010
+--1--- 000001
+.e

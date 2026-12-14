@@ -405,15 +405,24 @@ Design design_from_pla(const MachfitrPla& input, const Part& part)
         if (function == "OE")
             has_enable[std::size_t(signal)] = true;
     }
+    // The bare name of an output with an output enable reads its pin, of
+    // another signal with logic its macrocell; x.io reads the pin, x.reg
+    // the macrocell.
     std::vector<int> nets;
-    for (const auto& name : pla.inputs) {
+    for (std::size_t i = 0; i < pla.inputs.size(); ++i) {
+        const auto& name = pla.inputs[i];
         const int signal = design.find(name);
         if (signal < 0)
             throw LogicError("input " + name + " is not a declared pin or node");
         const auto s    = std::size_t(signal);
-        const auto kind = has_logic[s] && (!has_enable[s] || !design.signals[s].pin) ? NetKind::Feedback : NetKind::Pad;
+        const auto read = i < input.input_reads.size() ? input.input_reads[i] : InputRead::Signal;
+        auto kind       = has_logic[s] && (!has_enable[s] || !design.signals[s].pin) ? NetKind::Feedback : NetKind::Pad;
+        if (read != InputRead::Signal)
+            kind = read == InputRead::Pin ? NetKind::Pad : NetKind::Feedback;
         if (kind == NetKind::Pad && !design.signals[s].pin)
             throw LogicError("input " + name + " reads a node without logic");
+        if (kind == NetKind::Feedback && !has_logic[s])
+            throw LogicError("input " + name + " reads the macrocell of a signal without logic");
         nets.push_back(design.net(signal, kind));
     }
     for (std::size_t column = 0; column < outputs.size(); ++column) {

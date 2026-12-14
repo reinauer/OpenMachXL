@@ -252,6 +252,8 @@ if(MACHXL_TESTS AND BUILD_TESTING)
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_compatibility.py $<TARGET_FILE:machxl>)
     add_test(NAME machfitr_pla_input
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/machfitr_pla_reference.py $<TARGET_FILE:machfitr>)
+    add_test(NAME machfitr_pla_reads
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/machfitr_pla_reads.py $<TARGET_FILE:machfitr> $<TARGET_FILE:lc4k_check>)
     add_test(NAME lc4k_fitter
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/lc4k_fitter.py $<TARGET_FILE:machfitr> $<TARGET_FILE:lc4k_check>)
     # Local designs and the fuse maps they came with: LC4K_CORPUS and LC4K_JEDCOMPARE.

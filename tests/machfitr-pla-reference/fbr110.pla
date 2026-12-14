@@ -1,0 +1,29 @@
+# Berkeley PLA format generated using LinCUPL 2.0.0
+# Created  Mon Dec 14 09:22:09 2026
+#
+#    Name        fbr110
+#    Partno      1
+#    Revision    1
+#    Date        1/1/26
+#    Designer    x
+#    Company     x
+#    Assembly    x
+#    Location    x
+#
+#AMD TITLE  fbr110
+#AMD MODULE  fbr110
+#AMD JEDECFILE  fbr110
+#AMD DEVICE  mach110
+#AMD PIN   5 clk:0 d:0 e:0 en:0 r:0 
+.i 4
+.o 4
+.type f
+.ilb  clk d e.PIN en 
+.ob   e.REG e.C e.OE r 
+.phase 1111
+.p 4
+-1-- 1000
+1--- 0100
+---1 0010
+--1- 0001
+.e

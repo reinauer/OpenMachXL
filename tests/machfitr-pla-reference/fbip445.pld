@@ -1,0 +1,4 @@
+Name fbip445; PartNo 1; Date 1/1/26; Revision 1; Designer x; Company x; Assembly x; Location x;
+Device mach445;
+PIN = a; PIN = b; PIN = r;
+r = a.io & b;

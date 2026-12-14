@@ -468,8 +468,26 @@ Without options, partitioning is unbalanced, placement is not spread and no
 iteration takes place, as in MACHFITR; MachXL projects normally select
 `+r +s l=0 +g +c x=526336`. The output functions REG, T, G, C, RE, PR, OE and
 the XOR forms are accepted, as are the names D, AR, AP, L, LE and LH for
-them. A dotted input such as `q0.R` names the signal `q0_R`, and signals that
-only the PLA names become floating nodes.
+them. An input `x.PIN` or `x.IO` reads the pin of `x`, its pad; `x.FB` or
+`x.REG` reads the output of the macrocell of `x`. Another dotted input such
+as `q0.R` names the signal `q0_R`, and signals that only the PLA names
+become floating nodes.
+
+The pin and the macrocell differ for an output with an output enable: while
+the output is disabled, the pin carries what drives it from outside. The
+bare name of such an output reads its pin when the output is combinatorial
+and its macrocell when it has a register or latch (on MACH 5 parts: its
+pin). A PLA that reads the other one, or both, gets a node `RN_x` that names
+the macrocell of `x`: on MACH 1 to 4 parts an output pair with the functions
+of `x` but its output enable, which shares the macrocell of `x`; on MACH 5
+parts a node without functions that takes the place of `x`. Logic reads the
+node from the macrocell and `x` from its pin. A T register with an output
+enable on a MACH 5 part toggles from its macrocell through such a node too,
+whatever drives its pin. Of an output without an output
+enable, of an input pin and of a node both reads are the bare name, and two
+inputs that read the same become one. `x.FB` of a signal without logic and
+`x.PIN` of a node are errors. An active-low pin (`x-`) reads as the
+complement of its pin level either way.
 
 On MACH 2 devices, MACHFITR can choose input pins differently after an
 output retry. A retry that moves a combinatorial output to another pin
@@ -528,7 +546,10 @@ The JEDEC file is written beside the input. `.tt4` inputs read the
 functions D, T, C, CE, AR, AP, OE, LH (a latch enable) and the XOR halves
 X1 and X2; inputs with `.Q` and `.D` read a macrocell, `.PIN` reads a pin.
 A fitter PLA uses the functions of the [previous section](#fit-a-pla-from-another-compiler)
-and pin numbers of the package. A node number in its `#AMD NODE` line
+and pin numbers of the package. The bare name of an output with an output
+enable reads its pin, of another signal with logic its macrocell; `x.io`
+(or `x.PIN`) reads the pin and `x.reg` (or `x.FB`) the macrocell, which are
+separate sources of the switch matrix. A node number in its `#AMD NODE` line
 counts the macrocells from 2 and is checked; the fitter places the node
 (an `-lci` `Node` entry fixes it). Its registers and latches power up low.
 A register or latch on an active-low pin (`q-:15`) powers up with its pin
@@ -938,7 +959,7 @@ List the configured tests with:
 ctest --test-dir build -N
 ```
 
-There are currently 90 tests. If only 25 appear, CMake did not find Python;
+There are currently 91 tests. If only 25 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 
