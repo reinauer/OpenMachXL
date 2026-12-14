@@ -304,7 +304,40 @@ struct Checker
             const bool v = product(routed / 16, 5 * (routed % 16) + 4);
             return oe == 4 ? v : !v;
         }
-        throw LogicError("the output enable of " + name(io_cell) + " is a global enable");
+        return global_enable(oe);
+    }
+
+    // Global output enable n: the pad of a GOE pin or the shared output
+    // enable term of the one GLB that drives OE bus line n, with the
+    // polarity of the enable.
+    bool global_enable(int n)
+    {
+        bool v;
+        auto bus = [&](int line) {
+            int driver = -1;
+            for (int g = 0; g < die.n_glbs; ++g)
+                if (lc4k_glb_value(fuses, &die, LC4K_GF_OE_BUS0 + line, g) == 0) {
+                    if (driver >= 0)
+                        throw LogicError("two GLBs drive OE bus line " + std::to_string(line));
+                    driver = g;
+                }
+            if (driver < 0)
+                throw LogicError("no GLB drives OE bus line " + std::to_string(line));
+            return product(driver, LC4K_PT_OE);
+        };
+        auto pad = [&](int cell) {
+            const int s = io_signal[std::size_t(cell)];
+            if (s < 0)
+                throw LogicError("a global enable reads the unused pin of " + name(cell));
+            return pad_of(s);
+        };
+        if (die.n_glbs == 2)
+            v = n < 2 ? bus(n) : pad(die.goe_cell[n - 2]);
+        else if (n < 2)
+            v = lc4k_global_value(fuses, &die, LC4K_XF_GOE_SRC0 + n) ? bus(n) : pad(die.goe_cell[n]);
+        else
+            v = bus(n);
+        return lc4k_global_value(fuses, &die, LC4K_XF_GOE_POL0 + n) ? v : !v;
     }
 
     std::string name(int cell) const

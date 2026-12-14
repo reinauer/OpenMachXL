@@ -539,7 +539,7 @@ exchanged, and logic that reads the signal reads its complement.
 | --- | --- |
 | `-dev PART` | The part. It overrides the part of the `.lci` file and of the PLA. |
 | `-lci FILE` | Constraints: `[Device]` `PartNumber`; `[Location Assignments]` with `Pin` (pin number or ball) and `Node` (GLB and macrocell) entries; `[IO Types]` (`_OD` types are open drain; LVTTL, LVCMOS33 and PCI set the high input threshold); `[Slewrate]` `SLOW` or `FAST` and `[Pullup]` `UP`, `DOWN`, `HOLD` or `OFF` per signal, or as the `Default` of the signals without one. Constraints of signals the design does not have are ignored. |
-| `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, and the pin and macrocell of every signal. |
+| `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, the pin and macrocell of every signal, and the global output enables. |
 | `--spread` | Spread the logic over the GLBs instead of packing it. |
 
 ### How the fitter works
@@ -563,23 +563,33 @@ The fit runs in these steps:
    clock enable (term 2), reset or preset (term 3 or the shared
    initialization term, the other one asynchronous through term 2) and
    output enable (term 4). A control that needs more becomes a
-   combinatorial node of its own.
-2. Partition. The macrocells are spread over the GLBs within their
+   combinatorial node of its own; controls of the same function share
+   one node.
+2. Output enables. Outputs read the four global output enables instead
+   of a term 4 each, those of the most outputs first: an input that
+   enables outputs alone, at a GOE pin (GOE0 and GOE1, GOE2 and GOE3 on
+   the LC4032) that is free or where the constraints put it, with the
+   polarity the enable asks for; otherwise a line of the OE bus, driven
+   by the shared output enable term of one GLB. Enables beyond the four
+   keep term 4.
+3. Partition. The macrocells are spread over the GLBs within their
    macrocells, I/O cells, terms, clusters and 36 inputs. Pins and nodes the
    constraints fix stay in their GLB. Each macrocell first goes to the GLB
    that suits it best; moves and swaps between GLBs then bring every GLB
-   within its inputs and lower the inputs in use.
-3. GLB allocation. For each GLB the fitter chooses the block clock
+   within its inputs and lower the inputs in use. Each shared output
+   enable term of the OE bus goes to the GLB where it adds the fewest
+   inputs.
+4. GLB allocation. For each GLB the fitter chooses the block clock
    polarities, the shared clock or clock enable term and the shared
    initialization term, then places the macrocells: every output must reach
    its I/O cell through the output routing, and a dynamic program steers the
    clusters to the macrocells that need them, with SuperWIDE chains for
    large sums.
-4. Routing. The inputs of every GLB are matched to its 36 switch matrix
+5. Routing. The inputs of every GLB are matched to its 36 switch matrix
    multiplexers. A source that cannot be routed moves to another
    macrocell; inputs without a pin are placed on a pin from which every
    GLB that reads them can route them.
-5. The fuse map: unused macrocells and I/O cells are set to their quiet
+6. The fuse map: unused macrocells and I/O cells are set to their quiet
    state, outputs use the output routing (or its bypass where the
    macrocell is the I/O cell's own), and the JEDEC file names the pins and
    nodes in `NOTE PINS` and `NOTE NODES`.
@@ -591,10 +601,9 @@ The larger parts have fewer I/O cells than macrocells: 8 per GLB (10 on
 the 160-I/O LC4256, 4 in some GLBs of the 208-I/O LC4512), so their
 outputs take the macrocells that reach those I/O cells.
 
-The global output enable pins and the GLB output enable bus, input
-registers, the five-term fast output
-path, macrocells shared by outputs of the same function, and the
-oscillator and timer of the ZE parts are not supported yet.
+Input registers, the five-term fast output path, macrocells shared by
+outputs of the same function, and the oscillator and timer of the ZE
+parts are not supported yet.
 
 ## Simulation and reports
 
