@@ -179,7 +179,8 @@ make -C build/make install
 The default installation prefix is `/usr/local`. `CMAKE_INSTALL_BINDIR`
 controls the executable directory, and `DESTDIR` supports package staging.
 The BSD 2-Clause license and Espresso copyright notice are installed in
-`share/licenses/machxl`.
+`share/licenses/machxl`, and the cell library of the
+[timing simulation](#timing-simulation) netlists in `share/machxl/verilog`.
 
 ### Use from another CMake project
 
@@ -563,6 +564,8 @@ exchanged, and logic that reads the signal reads its complement.
 | `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, the pin and macrocell of every signal, the global output enables and the path delays. |
 | `-str tPD N` | Time the fit at speed grade -N (`7`, `-7`, `7.5` or `75`). Default: the grade of the part number, else the `Speed` of the `.lci` file, else the fastest grade of the device. |
 | `-str timing_report ON\|OFF\|ALL` | The path delays in the report: `ON` (the default) the worst path of each output and register, `ALL` also every path, `OFF` none. |
+| `-str Verilog_sim SDF\|VERILOG\|OFF` | Write the [Verilog netlist](#timing-simulation) of the fit beside the input (`NAME.vo`), with `SDF` also its delays (`NAME.sdo`). Default: `OFF`. |
+| `-str timing_netlist ON\|OFF` | The same as `-str Verilog_sim SDF` or `OFF`. |
 | `--spread` | Spread the logic over the GLBs instead of packing it. |
 
 ### Path delays
@@ -601,6 +604,52 @@ always use the pool.
 When the environment variable `LINCUPL_FIT_SUMMARY` names a file,
 `machfitr` writes the longest path of the fit to it (`delay 10.450`, in
 ns): LinCUPL chooses between two fits of a design by it.
+
+### Timing simulation
+
+With `-str Verilog_sim SDF`, `machfitr` writes the fitted device as a
+Verilog netlist, `NAME.vo`, and its delays as an SDF 3.0 file,
+`NAME.sdo`. The module is named after the input file and has a port for
+each pin the design uses, named after its signal; an output with an
+enable is an `inout`. Every element of the fit is one instance of a cell
+of `lc4k_cells.v`, which is installed in `share/machxl/verilog`: the
+input buffer of a pin (with its pull-up, pull-down or bus keeper), each
+GLB input of the switch matrix, each product term, the sum and XOR gate,
+the macrocell's register, latch or combinatorial output, the polarity of
+a control, the output enable and the output buffer (open drain where the
+I/O type says so). The instance names give the macrocell (`A12$reg`), the
+GLB (`A$gi3` is input 3 of GLB A) or the pin (`P12$obuf`) of each one.
+
+The cells have no delays of their own. The SDF file gives each instance
+the delay the path delay report counts for it, so the delays along a
+path add up to the one in the report: the input buffers tIN, tGCLK_IN or
+tGOE with the input adder of the I/O standard, a GLB input tROUTE with
+tBLA (and tFBK for a macrocell output), a product term the delay of what
+it drives (tMCELL and tEXP for each SuperWIDE step into the sum; tPTCLK,
+tBCLK, tPTSR, tBSR, tPTOE or tGPTOE for a control), the macrocell tPDi,
+tCOi, tGOi, tPDLi and tSRi, the output enable tEN and tDIS, and the
+output buffer tORP (unless the output bypasses the routing pool), tBUF,
+the output adder and the slew rate. The setup and hold times of the
+registers and latches are `SETUP` and `HOLD` checks of the SDF file. For
+simulators without SDF timing checks, such as Icarus Verilog, define
+`LINCUPL_TIMING_CHECKS`: the registers and latches then check the same
+limits themselves and print a line for each violation,
+`LINCUPL_TIMING_VIOLATION`, the time in ps, the instance, `setup` or
+`hold`, the input (`d`, `t` or `ce`), the limit and the interval in ps.
+
+Simulate with the SDF file annotated, for example with Icarus Verilog:
+
+```sh
+machfitr design.tt4 -dev LC4064V-10T100I -str Verilog_sim SDF
+iverilog -g2012 -gspecify -DLINCUPL_SDF_ANNOTATE -DLINCUPL_TIMING_CHECKS -o sim testbench.v design.vo \
+  /usr/local/share/machxl/verilog/lc4k_cells.v
+vvp sim
+```
+
+`LINCUPL_SDF_ANNOTATE` makes the module annotate itself from `NAME.sdo`;
+a testbench can call `$sdf_annotate` for its instance instead. Without
+the SDF file, or with `-str Verilog_sim VERILOG`, the netlist simulates
+the logic only.
 
 ### How the fitter works
 
@@ -991,6 +1040,10 @@ the `.jed` file of a fit of the same design (and its `.lci` file, if
 any), and `LC4K_JEDCOMPARE` to LinCUPL's `jedcompare`. Every design is
 fitted with the pins of its `.jed` file and proved equivalent to it.
 Without these variables the test is skipped.
+
+`lc4k_verilog` simulates the Verilog netlists of ispMACH 4000 fits with
+Icarus Verilog (`iverilog` and `vvp`) and is skipped where it is not
+installed.
 
 List the configured tests with:
 
