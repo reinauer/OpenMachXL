@@ -20,6 +20,7 @@ struct FitStats
     int logic_terms   = 0;  // product terms of the logic: sums and XOR terms
     int control_terms = 0;  // clock, clock enable, init, async and OE terms of macrocells
     int shared_terms  = 0;  // shared clock and init terms of GLBs
+    int product_terms = 0;  // product terms programmed, all GLBs
     int glbs          = 0;  // GLBs with logic
     int glb_inputs    = 0;  // GLB inputs in use, all GLBs
     int wide          = 0;  // allocators steered on to another macrocell
