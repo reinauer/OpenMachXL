@@ -9,6 +9,7 @@
 #include <functional>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -312,7 +313,7 @@ struct Mach111Placer
     int retry_signal = -1;
     std::array<std::vector<std::size_t>, 2> partition_order;
     std::vector<OutputSearchCallbacks> search_operations;
-    std::vector<std::function<void()>> publish;
+    std::vector<std::function<void(Mach111Placement&)>> publish;
     std::optional<Mach111Placement> failed_frame;
     std::vector<bool> failed_assigned;
     unsigned failed_block = 0;
@@ -563,10 +564,13 @@ void Mach111Placer::number_output_enables()
 // A failure restores the placement as it was before.
 bool Mach111Placer::finish()
 {
-    const auto saved      = result;
+    // Only the floating inputs and physical ordering change in this trial.
+    std::vector<int> pins          = result.pins;
+    std::vector<std::size_t> order = result.global_order;
     const auto saved_pins = occupied_pins;
-    auto restore          = [&]() {
-        result        = saved;
+    auto restore                   = [&]() {
+        result.pins         = std::move(pins);
+        result.global_order = std::move(order);
         occupied_pins = saved_pins;
     };
     // Physical output sorting replaces only output slots. Inputs retain their
@@ -675,12 +679,12 @@ void Mach111Placer::prepare_block(Mach111BlockSearch& block, unsigned b)
     for (auto index : physical_output_order(physical_keys))
         result.output_order[b].push_back(original[index]);
     block.spread_enabled = options.spread_placement;
-    publish[b]           = [this, &block, b]() {
+    publish[b]           = [&block, b](Mach111Placement& target) {
         for (unsigned slot = 0; slot < 4; ++slot)
             if (!block.oe_products[slot].empty())
-                result.oe_products[b][slot] = block.oe_products[slot];
+                target.oe_products[b][slot] = block.oe_products[slot];
         for (unsigned group = 0; group < 16; ++group)
-            result.product_group_owner[16 * b + group] =
+            target.product_group_owner[16 * b + group] =
                 block.products.owner[group] < 0 ? -1 : int(16 * b) + block.products.owner[group];
     };
     install_search_operations(block, b);
@@ -803,7 +807,7 @@ bool Mach111Placer::search_outputs()
             remaining_candidates = remaining;
             retry_signal         = -1;
             for (auto& write : publish)
-                write();
+                write(result);
             const auto success = finish();
             return PlacementRouteFeedback{success, retry_signal};
         },
@@ -836,9 +840,6 @@ void Mach111Placer::record_failed_frame(unsigned block, const std::vector<bool>&
     const bool empty    = std::none_of(result.output_order[block].begin(), result.output_order[block].end(),
                                        [&](auto id) { return assigned[id]; });
     const bool preserve = failed_frame && failed_block == block && ((failed_complete && !complete) || empty);
-    const auto saved    = result;
-    for (auto& write : publish)
-        write();
     if (preserve) {
         // Initial cell allocation continues in later blocks
         // even when this block has failed. Retain its last
@@ -853,19 +854,19 @@ void Mach111Placer::record_failed_frame(unsigned block, const std::vector<bool>&
                 }
                 failed_frame->oe_products[other]       = result.oe_products[other];
                 failed_frame->sequential_search[other] = result.sequential_search[other];
-                for (unsigned group = other * 16; group < (other + 1) * 16; ++group)
-                    failed_frame->product_group_owner[group] = result.product_group_owner[group];
+                publish[other](*failed_frame);
             }
         failed_frame->last_oe_constraint = result.last_oe_constraint;
     } else {
         failed_complete                     = complete;
         failed_frame                        = result;
+        for (auto& write : publish)
+            write(*failed_frame);
         failed_assigned                     = assigned;
         failed_block                        = block;
         failed_frame->failed_signal         = signal;
         failed_frame->failed_pad_assignment = signal < 0;
     }
-    result = saved;
 }
 }  // namespace
 

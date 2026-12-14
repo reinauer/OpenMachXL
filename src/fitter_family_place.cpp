@@ -1274,13 +1274,13 @@ struct ProductAllocator
     }
     bool allocate(int cell, int terms)
     {
-        const auto previous       = owner;
-        const auto previous_saved = saved;
+        std::vector<int> previous       = owner;
+        std::vector<int> previous_saved = saved;
         demand[cell]              = terms;
         if (frame(cell))
             return true;
-        owner        = previous;
-        saved        = previous_saved;
+        owner        = std::move(previous);
+        saved        = std::move(previous_saved);
         demand[cell] = 0;
         return false;
     }
@@ -1371,7 +1371,7 @@ struct FamilyPlacer
     int retry_signal = -1;
     std::vector<std::vector<std::size_t>> partition_order;
     std::vector<OutputSearchCallbacks> search_operations;
-    std::vector<std::function<void()>> publish;
+    std::vector<std::function<void(FamilyPlacement&)>> publish;
     std::optional<FamilyPlacement> failed_frame;
     std::vector<bool> failed_assigned;
     unsigned failed_block = 0;
@@ -1773,8 +1773,14 @@ void FamilyPlacer::number_output_enables()
 // restores the placement as it was before.
 bool FamilyPlacer::finish()
 {
-    const auto saved      = r;
-    const auto saved_pins = occupied_pins, saved_cells = occupied_cells;
+    FamilyPlacement saved        = r;
+    std::vector<bool> saved_pins = occupied_pins, saved_cells = occupied_cells;
+    auto failed = [&]() {
+        r              = std::move(saved);
+        occupied_pins  = std::move(saved_pins);
+        occupied_cells = std::move(saved_cells);
+        return false;
+    };
     std::vector<std::size_t> cursor(d.blocks);
     for (auto& i : r.global_order)
         if (signals[i].output) {
@@ -1783,12 +1789,8 @@ bool FamilyPlacer::finish()
         }
     for (const auto& pair : pad_registers) {
         const auto cell = unsigned(r.cells[pair.first]) + 1;
-        if (!(cell & 1) || cell >= occupied_cells.size() || occupied_cells[cell]) {
-            r              = saved;
-            occupied_pins  = saved_pins;
-            occupied_cells = saved_cells;
-            return false;
-        }
+        if (!(cell & 1) || cell >= occupied_cells.size() || occupied_cells[cell])
+            return failed();
         occupied_cells[cell] = true;
         r.cells[pair.second] = int(cell);
     }
@@ -1798,21 +1800,18 @@ bool FamilyPlacer::finish()
             pairs.push_back(pad);
     if (place_pairs(pairs, 0))
         return true;
-    r              = saved;
-    occupied_pins  = saved_pins;
-    occupied_cells = saved_cells;
-    return false;
+    return failed();
 }
 
 // Places the remaining floating inputs on the first free pins and routes
 // the placement. A failure restores the input pins.
 bool FamilyPlacer::place_floating_inputs()
 {
-    const auto old_pins     = r.pins;
-    const auto old_occupied = occupied_pins;
-    auto failed             = [&]() {
-        r.pins        = old_pins;
-        occupied_pins = old_occupied;
+    std::vector<int> old_pins      = r.pins;
+    std::vector<bool> old_occupied = occupied_pins;
+    auto failed                    = [&]() {
+        r.pins        = std::move(old_pins);
+        occupied_pins = std::move(old_occupied);
         return false;
     };
     for (auto i : r.global_order)
@@ -1957,16 +1956,16 @@ void FamilyPlacer::prepare_block(FamilyBlockSearch& block, unsigned b)
     for (auto index : physical_order)
         r.output_order[b].push_back(original[index]);
     block.spread_enabled = options.spread_placement;
-    publish[b]           = [this, &block, b]() {
+    publish[b]           = [this, &block, b](FamilyPlacement& target) {
         // Only occupied slots are written. A slot that a later attempt
         // leaves empty keeps the product of an earlier one, as in the
         // original: clearing it here changes the fuses of reference
         // designs that the original fits (AO1203, DO1202, DP1 and others).
         for (unsigned slot = 0; slot < 4; ++slot)
             if (!block.oe_products[slot].empty())
-                r.oe_products[b][slot] = block.oe_products[slot];
+                target.oe_products[b][slot] = block.oe_products[slot];
         for (unsigned group = 0; group < d.cells; ++group)
-            r.product_group_owner[b * d.cells + group] =
+            target.product_group_owner[b * d.cells + group] =
                 block.products.owner[group] < 0 ? -1 : int(b * d.cells) + block.products.owner[group];
     };
     install_search_operations(block, b);
@@ -2091,7 +2090,7 @@ bool FamilyPlacer::search_outputs()
             remaining_candidates = remaining;
             retry_signal         = -1;
             for (auto& write : publish)
-                write();
+                write(r);
             const auto success = finish();
             return PlacementRouteFeedback{success, retry_signal};
         },
@@ -2126,9 +2125,6 @@ void FamilyPlacer::record_failed_frame(unsigned block, const std::vector<bool>& 
     const bool empty =
         std::none_of(r.output_order[block].begin(), r.output_order[block].end(), [&](auto id) { return assigned[id]; });
     const bool preserve = failed_frame && failed_block == block && ((failed_complete && !complete) || empty);
-    const auto saved    = r;
-    for (auto& write : publish)
-        write();
     if (preserve) {
         // Initial cell allocation continues in later blocks
         // even when this block has failed. Retain its last
@@ -2143,19 +2139,19 @@ void FamilyPlacer::record_failed_frame(unsigned block, const std::vector<bool>& 
                 }
                 failed_frame->oe_products[other]       = r.oe_products[other];
                 failed_frame->sequential_search[other] = r.sequential_search[other];
-                for (unsigned group = other * d.cells; group < (other + 1) * d.cells; ++group)
-                    failed_frame->product_group_owner[group] = r.product_group_owner[group];
+                publish[other](*failed_frame);
             }
         failed_frame->last_oe_constraint = r.last_oe_constraint;
     } else {
         failed_complete                     = complete;
         failed_frame                        = r;
+        for (auto& write : publish)
+            write(*failed_frame);
         failed_assigned                     = assigned;
         failed_block                        = block;
         failed_frame->failed_signal         = signal;
         failed_frame->failed_pad_assignment = signal < 0;
     }
-    r = saved;
 }
 }  // namespace
 FamilyPlacement place_mach_family(
