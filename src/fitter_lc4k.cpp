@@ -185,7 +185,8 @@ class Fitter
     // `critical`, the criticality of the nets in an earlier fit of the
     // design, lets the partition for speed keep the readers of the nets on
     // the longest paths in fewer GLBs: every further GLB that reads a net
-    // adds tBLA to the paths through it.
+    // adds tBLA to the paths through it. The terms of each sum then go to
+    // the allocators of a SuperWIDE chain by the time they settle.
     Fitter(const Design& design, const Part& part, const FitOptions& options, bool share_controls,
            bool for_speed = false, const Criticality* critical = nullptr, const Netlist* earlier = nullptr)
         : design_(design),
@@ -205,6 +206,7 @@ class Fitter
         map_cells();
         prune();
         weigh_nets();
+        order_terms();
         lock_pins();
         pair_inputs();
         plan_enables();
@@ -261,6 +263,7 @@ class Fitter
     const Criticality* critical_;
     const Netlist* earlier_;   // the fit `critical_` comes from
     std::vector<int> weight_;  // per net: how critical it is, 0 (not) to 8 (on the longest path)
+    std::vector<std::vector<int>> term_arrival_;  // per cell: when each term of its sum settles
     std::vector<Cell> cells_;
     std::vector<int> cell_of_;  // per signal: its cell or -1
     std::vector<int> pin_of_;   // per signal: its package pin or -1
@@ -564,6 +567,46 @@ class Fitter
             if (slack < Criticality::no_path)
                 weight_[i] = std::clamp(8 - std::max(slack, 0) / 25, 0, 8);
         }
+    }
+
+    // For speed, the terms of each sum by the time they settle in the
+    // earlier fit, the latest first: a sum fills the allocator of its own
+    // macrocell first, so its latest terms do not take the tEXP of the
+    // helpers of a SuperWIDE chain.
+    void order_terms()
+    {
+        term_arrival_.clear();
+        if (!for_speed_ || !critical_ || critical_->arrival.size() != work_.nets.size())
+            return;
+        auto arrival = [&](const Product& p) {
+            int latest = -1;
+            for (const auto& l : p)
+                latest = std::max(latest, critical_->arrival[std::size_t(l.net)]);
+            return latest;
+        };
+        term_arrival_.resize(cells_.size());
+        for (std::size_t c = 0; c < cells_.size(); ++c) {
+            auto& cell = cells_[c];
+            std::stable_sort(cell.sum.begin(), cell.sum.end(),
+                             [&](const Product& a, const Product& b) { return arrival(a) > arrival(b); });
+            for (const auto& p : cell.sum)
+                term_arrival_[c].push_back(arrival(p));
+        }
+    }
+
+    // When the sum of cell c settles at its macrocell if its terms take the
+    // allocators of a SuperWIDE chain as `split` says: the terms in their
+    // order, the own allocator first; each step adds tEXP.
+    int split_delay(int c, const std::vector<int>& split) const
+    {
+        if (term_arrival_.size() <= std::size_t(c) || !options_.speed)
+            return 0;
+        const auto& arrival = term_arrival_[std::size_t(c)];
+        int latest          = 0;
+        std::size_t first   = 0;
+        for (std::size_t step = 0; step < split.size() && first < arrival.size(); first += std::size_t(split[step++]))
+            latest = std::max(latest, std::max(arrival[first], 0) + int(step) * options_.speed->t[T_EXP]);
+        return latest;
     }
 
     // Whether the partition can start from that of the earlier fit: it has
@@ -1989,6 +2032,14 @@ class Fitter
                 std::stable_sort(chain.splits.begin(), chain.splits.end(), [](const auto& a, const auto& b) {
                     return *std::max_element(a.begin(), a.end()) < *std::max_element(b.begin(), b.end());
                 });
+                // For speed, the split whose terms settle at the macrocell
+                // first: the terms of each further step wait tEXP longer.
+                if (!term_arrival_.empty()) {
+                    const int c = at[std::size_t(s)];
+                    std::stable_sort(chain.splits.begin(), chain.splits.end(), [&](const auto& a, const auto& b) {
+                        return split_delay(c, a) < split_delay(c, b);
+                    });
+                }
                 if (chain.splits.empty())
                     return false;
                 chains.push_back(std::move(chain));

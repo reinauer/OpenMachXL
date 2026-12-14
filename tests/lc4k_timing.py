@@ -23,7 +23,9 @@ The script also checks how the speed grade is chosen (the part number,
 -str tPD, the constraint file), the adders of I/O standards and slew rates,
 the list form of the slew rate constraints, the longest path that
 machfitr writes to $LINCUPL_FIT_SUMMARY, outputs that the constraints
-force onto the fast path, and timing-driven fitting (-str timing_driven).
+force onto the fast path, and timing-driven fitting (-str timing_driven),
+also of a wide sum whose latest term must skip the tEXP of its SuperWIDE
+chain.
 """
 from decimal import Decimal, ROUND_HALF_UP
 import os
@@ -97,9 +99,9 @@ def fail(message):
     print('FAIL', message)
 
 
-def fit(work, options, lci=None, env=None):
+def fit(work, options, lci=None, env=None, design=DESIGN):
     work.mkdir(parents=True, exist_ok=True)
-    (work / 'design.tt4').write_text(DESIGN)
+    (work / 'design.tt4').write_text(design)
     if lci is not None:
         (work / 'design.lci').write_text(lci)
         options = [*options, '-lci', 'design.lci']
@@ -273,6 +275,39 @@ def check_timing_driven(root):
     print(f'timing-driven fitting checked: tPD {worst[0]} -> {worst[1]} ns')
 
 
+def wide_design():
+    """y: 23 terms over i0-i4, then n2 * i0, where n2 = n1 * c and n1 = a * b
+    are nodes: the last term settles two macrocells later than the others."""
+    labels = ['i0', 'i1', 'i2', 'i3', 'i4', 'a', 'b', 'c', 'n1', 'n2']
+    def row(literals, column):
+        return ''.join(literals.get(k, '-') for k in labels) + ' ' + ''.join('1' if c == column else '0' for c in range(3))
+    sums = [f'{k:05b}' for k in range(32) if bin(k).count('1') % 2 == 0][:15]
+    sums += [f'{k:04b}' for k in range(16) if bin(k).count('1') % 2 == 1]
+    rows = [row({'a': '1', 'b': '1'}, 0), row({'n1': '1', 'c': '1'}, 1)]
+    rows += [row(dict(zip(labels, bits)), 2) for bits in sums] + [row({'n2': '1', 'i0': '1'}, 2)]
+    return '\n'.join(['#$ MODULE wide', '#$ PINS 9 i0 i1 i2 i3 i4 a b c y', '#$ NODES 2 n1 n2', '.type f',
+                      '.i 10', '.o 3', '.ilb ' + ' '.join(labels), '.ob n1 n2 y', '.phase 111', f'.p {len(rows)}',
+                      *rows, '.end']) + '\n'
+
+
+def check_superwide(root):
+    # y has 24 terms, more than the four clusters around its macrocell
+    # give: a SuperWIDE chain feeds it. Its last term, from the nodes,
+    # settles last; for speed it takes the own allocator of y and the
+    # earlier terms take the helper, which saves tEXP on the longest path.
+    part = 'LC4064V-5T100C'
+    off, density = fit(root / 'wide' / 'off', ['-dev', part, '-str', 'timing_driven', 'OFF'], design=wide_design())
+    on, speed = fit(root / 'wide' / 'on', ['-dev', part], design=wide_design())
+    if off.returncode or on.returncode:
+        fail(f'SuperWIDE chain for speed: {off.stderr.strip()} {on.stderr.strip()}')
+        return
+    worst = [re.search(r'^tPD +(\S+) ns', r, re.M).group(1) for r in (density, speed)]
+    steps = [re.search(r'^SuperWIDE steps +(\d+)', r, re.M).group(1) for r in (density, speed)]
+    if steps != ['1', '1'] or ns(worst[0]) - ns(worst[1]) < ns('0.33') or 'Placement         for speed' not in speed:
+        fail(f'SuperWIDE chain for speed: tPD {worst}, steps {steps}')
+    print(f'SuperWIDE chain for speed checked: tPD {worst[0]} -> {worst[1]} ns')
+
+
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     check_specified(root)
@@ -280,6 +315,7 @@ with tempfile.TemporaryDirectory() as directory:
     check_adders(root)
     check_fast_path(root)
     check_timing_driven(root)
+    check_superwide(root)
 
 if failures:
     print(f'{len(failures)} failures')
