@@ -97,6 +97,17 @@ int main() {
         CHECK(!doubled.success && doubled.failed_sweeps==2);
     }
 
+    // A replacement can itself name a choice group. Match the original
+    // inputs on every retry and keep the final attempted choices on failure.
+    {
+        RouteProblem block{2,{{1,{0}},{1,{0}},{1,{0}},{1,{1}}},
+            {0,1},{false,false}};
+        const auto result=route_source_choices({block},{{0,{0,2},{}},{2,{2,3},{1}}});
+        CHECK(!result.success && result.attempts==4);
+        CHECK((result.selected==std::vector<unsigned>{1,1}));
+        CHECK((result.signal_sources[0]==std::vector<unsigned>{2,1}));
+    }
+
     // Exhaustively compare feasibility on all three-by-three graphs with
     // an independent enumeration, including failures after partial routing.
     for (unsigned graph = 0; graph < 512; ++graph) {
