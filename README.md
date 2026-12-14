@@ -599,7 +599,7 @@ not use it. The report lists them under `Oscillator`.
 | `-lci FILE` | Constraints: `[Device]` `PartNumber`, `Speed` and `Default_Device_IO_Types`; `[Location Assignments]` with `Pin` (pin number or ball) and `Node` (GLB and macrocell) entries; `[IO Types]` (`_OD` types are open drain; LVTTL, LVCMOS33 and PCI set the high input threshold); `[Slewrate]` `SLOW` or `FAST` and `[Pullup]` `UP`, `DOWN`, `HOLD` or `OFF` per signal, or as the `Default` of the signals without one, and `SLOW = a, b, ...;` lists; `[Fast Bypass]` `FORCED = a, b, ...;` puts outputs on the 5-PT fast path, `NONE = ...;` keeps them off it. Constraints of signals the design does not have are ignored. |
 | `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, the pin and macrocell of every signal, the global output enables, the oscillator and the path delays. |
 | `-str tPD N` | Time the fit at speed grade -N (`7`, `-7`, `7.5` or `75`). Default: the grade of the part number, else the `Speed` of the `.lci` file, else the fastest grade of the device. |
-| `-str timing_driven ON\|OFF` | Timing-driven fitting, `ON` by default: the fitter also fits the design for speed and keeps that fit when its longest path at the speed grade is shorter (or as long, with shorter paths elsewhere) and it takes no more macrocells, product terms or GLB inputs. `OFF` fits for density only. The report says which fit it kept (`Placement`). |
+| `-str timing_driven ON\|OFF` | [Timing-driven fitting](#timing-driven-fitting), `ON` by default: the fitter also fits the design for speed and keeps that fit when its longest path at the speed grade is shorter (or as long, with shorter paths elsewhere) and it takes no more macrocells, product terms or GLB inputs. `OFF` fits for density only. The report says which fit it kept (`Placement`). |
 | `-str timing_report ON\|OFF\|ALL` | The path delays in the report: `ON` (the default) the worst path of each output and register, `ALL` also every path, `OFF` none. |
 | `-str Verilog_sim SDF\|VERILOG\|OFF` | Write the [Verilog netlist](#timing-simulation) of the fit beside the input (`NAME.vo`), with `SDF` also its delays (`NAME.sdo`). Default: `OFF`. |
 | `-str timing_netlist ON\|OFF` | The same as `-str Verilog_sim SDF` or `OFF`. |
@@ -648,6 +648,26 @@ own number bypasses the output routing pool and saves tORP; the ZE parts
 always use the pool. A combinatorial output on the 5-PT fast path takes
 tPDb from its product terms to the output buffer instead of tMCELL, tPDi
 and tORP: the tPD of the data sheet against tPD_MC.
+
+### Timing-driven fitting
+
+With `-str timing_driven ON` the fitter fits a design for density, then
+twice for speed, and keeps the fastest of the fits for speed that takes
+no more macrocells, product terms or GLB inputs than the fit for density.
+Both fits for speed place the outputs that can take the 5-PT fast path
+first, in the macrocells of free I/O cells, and other outputs in the
+macrocell of their own I/O cell where they can. The first partitions the
+design anew. The second starts from the partition of the fit for density
+and moves macrocells between GLBs only where that lowers the GLB inputs
+or, with as many inputs, the GLBs that read critical signals: every
+further GLB that reads a signal adds tBLA to all paths through it. A
+signal is critical by its slack in the fit for density, the time by which
+the longest path through it is shorter than the longest path of the fit:
+it counts fully on the longest path and not at all from 2 ns of slack on.
+The fitter does not copy logic into more GLBs to save tBLA: a copy takes
+a macrocell and its product terms, which a fit for speed may not take
+beyond the fit for density, and saves at most tBLA, 0.04 or 0.05 ns, for
+each GLB.
 
 When the environment variable `LINCUPL_FIT_SUMMARY` names a file,
 `machfitr` writes the longest path of the fit to it (`delay 10.450`, in
