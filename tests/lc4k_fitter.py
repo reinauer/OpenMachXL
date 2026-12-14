@@ -32,6 +32,12 @@ PARTS = [
     ('LC4128V-75T144C', 16, 40, 40),
     ('LC4128ZE-7TN100C', 12, 30, 30),
     ('lc4128v-tq128', 14, 36, 30),
+    ('LC4256V-75T176C', 20, 80, 90),
+    ('LC4256ZE-7TN144C', 16, 60, 60),
+    ('LC4256V-5F256BC', 20, 100, 80),
+    ('LC4384V-75T176C', 20, 90, 150),
+    ('LC4512V-75F256C', 24, 130, 200),
+    ('LC4512C-75T176C', 20, 90, 200),
 ]
 
 
@@ -158,8 +164,25 @@ def fit_and_check(work, name, text, options, check_options=()):
 
 def assignments(jedec):
     pins = dict(re.findall(r'NOTE PINS (\S+) : (\S+) :', jedec))
-    nodes = {name: (glb, int(cell)) for name, glb, cell in re.findall(r'NOTE NODES (\S+) : ([A-P])_M(\d+)', jedec)}
+    nodes = {name: (glb, int(cell)) for name, glb, cell in re.findall(r'NOTE NODES (\S+) : ([A-P]X?)_M(\d+)', jedec)}
     return pins, nodes
+
+
+def glbs(report):
+    """The GLB of every signal in a fit report."""
+    return {name: re.sub(r'\d+$', '', cell) for name, cell in re.findall(r'^(\S+)\s+\S+\s+([A-P]X?\d+)\s', report, re.M)}
+
+
+def pair(rng, names, glb_of):
+    """Two of names to swap, from one GLB where two share one: moving
+    logic between GLBs can make a full GLB read more signals than it has
+    inputs, and the swap is to move places, not to make designs that
+    cannot fit."""
+    groups = {}
+    for name in names:
+        groups.setdefault(glb_of.get(name), []).append(name)
+    shared = [g for g in sorted(groups, key=str) if len(groups[g]) >= 2]
+    return rng.sample(groups[rng.choice(shared)] if shared else names, 2)
 
 
 with tempfile.TemporaryDirectory() as directory:
@@ -167,7 +190,7 @@ with tempfile.TemporaryDirectory() as directory:
     root = Path(os.environ.get('LC4K_FITTER_KEEP') or directory)
     rng = random.Random(4000)
     fitted = locked_fits = 0
-    for index in range(48):
+    for index in range(56):
         part, inputs, outputs, nodes = PARTS[index % len(PARTS)]
         scale = rng.uniform(0.4, 1.0)
         outputs = max(2, int(outputs * scale))
@@ -189,17 +212,18 @@ with tempfile.TemporaryDirectory() as directory:
         fitted += 1
         # Fit again with pins and nodes swapped by constraints.
         pins, placed = assignments(jedec)
+        glb_of = glbs((root / str(index) / 'free' / 'design.rpt').read_text())
         outputs_placed = [o for o in design.outputs if o in pins]
         swapped = dict(pins)
         if len(outputs_placed) >= 2:
-            a, b = rng.sample(outputs_placed, 2)
+            a, b = pair(rng, outputs_placed, glb_of)
             swapped[a], swapped[b] = pins[b], pins[a]
         lines = ['[Device]', f'PartNumber = {part};', '', '[Location Assignments]', 'layer = OFF;']
         lines += [f'{signal} = Pin, {pin}, -, -, -;' for signal, pin in swapped.items()]
         # Half of the cases also keep their nodes, two of them swapped.
         movable = [n for n in design.nodes if n in placed] if index % 2 else []
         if len(movable) >= 2:
-            a, b = rng.sample(movable, 2)
+            a, b = pair(rng, movable, glb_of)
             placed[a], placed[b] = placed[b], placed[a]
         lines += [f'{node} = Node, -, -, {glb}, {cell};' for node, (glb, cell) in placed.items() if node in movable]
         # Electrical settings: a slow output, an open drain output, input
@@ -240,7 +264,7 @@ with tempfile.TemporaryDirectory() as directory:
             failures.append(f'{label} with constraints: the fit moved locked pins')
     print(f'{fitted} generated designs fitted and checked, {locked_fits} of them again with constraints')
     if fitted < 44 or locked_fits < fitted * 3 // 4:
-        failures.append(f'only {fitted} of 48 generated designs fitted, {locked_fits} with constraints')
+        failures.append(f'only {fitted} of 56 generated designs fitted, {locked_fits} with constraints')
 
     # A fitter PLA naming an LC4000 part, with pins numbered by the PLA.
     pla = """#AMD TITLE  counter
@@ -317,7 +341,6 @@ with tempfile.TemporaryDirectory() as directory:
     rejects = [
         ('too many outputs', too_many, ['-dev', 'LC4032V-75T44C'], 'macrocells'),
         ('unknown package', too_many, ['-dev', 'LC4032V-75T999C'], 'package'),
-        ('large die', too_many, ['-dev', 'LC4256V-75T100C'], 'LC4256'),
     ]
     for label, text, options, expected in rejects:
         work = root / 'reject' / label.replace(' ', '_')

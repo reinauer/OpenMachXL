@@ -164,12 +164,17 @@ class Fitter
         bool fitted = false;
         for (int attempt = 0; attempt < 40 && !fitted; ++attempt) {
             try {
-                if (!partition(attempt))
-                    throw LogicError(partition_failure_);
-                if (!allocate_all())
+                if (!partition(attempt)) {
+                    failure = partition_failure_;
                     continue;
+                }
+                if (!allocate_all()) {
+                    ++squeeze_;
+                    continue;
+                }
                 if (!route_all()) {
                     failure = route_failure_;
+                    ++squeeze_;
                     continue;
                 }
                 fitted = true;
@@ -205,6 +210,7 @@ class Fitter
     std::vector<std::set<int>> forbidden_;  // per cell: GLBs it does not fit
     std::string partition_failure_, route_failure_;
     int control_failure_ = -1;  // the cell whose controls a GLB could not give
+    int squeeze_         = 0;   // partitions that did not allocate or route: leave more room
     std::mt19937 random_{1};
 
     int glbs() const { return die_.n_glbs; }
@@ -219,12 +225,15 @@ class Fitter
         return text;
     }
 
+    // "A", "AX"
+    std::string glb_name(int g) const
+    {
+        auto name = cell_name(mcs * g);
+        return name.substr(0, name.find_first_of("0123456789"));
+    }
+
     void check_part()
     {
-        if (die_.n_glbs > 8)
-            throw LogicError(part_.part_name() +
-                             ": the fitter supports LC4032, LC4064 and LC4128 parts; "
-                             "LC4256, LC4384 and LC4512 parts are not supported yet");
         work_ = design_;
         cell_of_.assign(work_.signals.size(), -1);
         pin_of_.assign(work_.signals.size(), -1);
@@ -555,10 +564,11 @@ class Fitter
     {
         const int n = int(cells_.size());
         forbidden_.resize(std::size_t(n));
-        std::vector<std::set<int>> needs(cells_.size());
+        std::vector<std::vector<int>> needs(cells_.size());
         std::vector<int> terms(cells_.size()), clusters(cells_.size());
         for (int c = 0; c < n; ++c) {
-            needs[std::size_t(c)] = inputs_of(cells_[std::size_t(c)]);
+            const auto nets       = inputs_of(cells_[std::size_t(c)]);
+            needs[std::size_t(c)] = std::vector<int>(nets.begin(), nets.end());
             terms[std::size_t(c)] = term_estimate(cells_[std::size_t(c)]);
             // A sum takes whole clusters of five terms.
             clusters[std::size_t(c)] = (int(cells_[std::size_t(c)].sum.size()) + 4) / 5;
@@ -566,28 +576,35 @@ class Fitter
         struct Load
         {
             int cells = 0, outputs = 0, terms = 0, clusters = 0;
-            std::map<int, int> nets;
+            int inputs = 0;          // nets with a reader
+            std::vector<int> count;  // per net: the cells that read it
+            std::vector<int> members;
         };
         std::vector<Load> loads(static_cast<std::size_t>(glbs()));
+        for (auto& load : loads)
+            load.count.assign(work_.nets.size(), 0);
         std::vector<int> capacity(static_cast<std::size_t>(glbs()));
         for (int g = 0; g < glbs(); ++g)
             capacity[std::size_t(g)] = output_capacity(g);
-        const int term_limit    = 80 - 2 * std::min(attempt, 10);
-        const int cluster_limit = mcs - std::min(attempt / 4, 3);
-        auto fits               = [&](int c, int g) {
+        const int term_limit    = 80 - 2 * std::min(squeeze_, 10);
+        const int cluster_limit = mcs - std::min(squeeze_ / 4, 3);
+        const int input_limit   = max_inputs - (squeeze_ > 3 ? 2 : 0);
+        // Room for a cell in a GLB, the inputs aside.
+        auto room = [&](int c, int g) {
             const auto& cell = cells_[std::size_t(c)];
             const auto& load = loads[std::size_t(g)];
-            if (forbidden_[std::size_t(c)].count(g))
+            if (forbidden_[std::size_t(c)].count(g) || (cell.fixed_glb >= 0 && cell.fixed_glb != g))
                 return false;
             if (load.cells >= mcs || (cell.output && load.outputs >= capacity[std::size_t(g)]))
                 return false;
-            if (load.terms + terms[std::size_t(c)] > term_limit ||
-                load.clusters + clusters[std::size_t(c)] > cluster_limit)
-                return false;
+            return load.terms + terms[std::size_t(c)] <= term_limit &&
+                   load.clusters + clusters[std::size_t(c)] <= cluster_limit;
+        };
+        auto added_inputs = [&](int c, int g) {
             int added = 0;
             for (int net : needs[std::size_t(c)])
-                added += !load.nets.count(net);
-            return int(load.nets.size()) + added <= max_inputs - (attempt > 3 ? 2 : 0);
+                added += !loads[std::size_t(g)].count[std::size_t(net)];
+            return added;
         };
         auto place = [&](int c, int g, int sign) {
             auto& load       = loads[std::size_t(g)];
@@ -597,11 +614,16 @@ class Fitter
             load.terms += sign * terms[std::size_t(c)];
             load.clusters += sign * clusters[std::size_t(c)];
             for (int net : needs[std::size_t(c)]) {
-                auto& count = load.nets[net];
-                count += sign;
-                if (!count)
-                    load.nets.erase(net);
+                auto& count = load.count[std::size_t(net)];
+                if (sign > 0 && count++ == 0)
+                    ++load.inputs;
+                else if (sign < 0 && --count == 0)
+                    --load.inputs;
             }
+            if (sign > 0)
+                load.members.push_back(c);
+            else
+                load.members.erase(std::find(load.members.begin(), load.members.end(), c));
             cells_[std::size_t(c)].glb = sign > 0 ? g : -1;
         };
         std::vector<int> order;
@@ -615,8 +637,12 @@ class Fitter
         for (int g = 0; g < glbs(); ++g) {
             const auto& load = loads[std::size_t(g)];
             if (load.cells > mcs || load.outputs > capacity[std::size_t(g)])
-                throw LogicError("the pins and nodes fixed in GLB " + std::string(1, char('A' + g)) +
+                throw LogicError("the pins and nodes fixed in GLB " + glb_name(g) +
                                  " need more macrocells than it has: the design does not fit");
+            if (load.inputs > max_inputs)
+                throw LogicError("the pins and nodes fixed in GLB " + glb_name(g) + " read " +
+                                 std::to_string(load.inputs) + " signals, more than its " +
+                                 std::to_string(max_inputs) + " inputs: the design does not fit");
         }
         std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
             return needs[std::size_t(a)].size() + std::size_t(terms[std::size_t(a)]) >
@@ -627,20 +653,31 @@ class Fitter
             std::shuffle(order.begin() + std::min<std::ptrdiff_t>(order.size(), attempt % 3), order.end(), random_);
         }
         const bool spread = options_.spread || attempt % 2 == 1;
-        auto cost         = [&](int c, int g) {
-            int added = 0;
-            for (int net : needs[std::size_t(c)])
-                added += !loads[std::size_t(g)].nets.count(net);
+        // Inputs beyond what a GLB has cost far more than inputs.
+        auto overflow = [&](int g) { return std::max(0, loads[std::size_t(g)].inputs - input_limit); };
+        int outputs_left = 0;
+        for (int c : order)
+            outputs_left += cells_[std::size_t(c)].output;
+        auto cost = [&](int c, int g) {
             const auto& load = loads[std::size_t(g)];
+            const int added  = added_inputs(c, g);
+            const int over   = std::max(0, load.inputs + added - input_limit) - overflow(g);
+            // A cell that is no output should leave the macrocells of a GLB
+            // whose free pins outputs still need.
+            const bool steals = !cells_[std::size_t(c)].output && outputs_left > 0 &&
+                                mcs - load.cells <= capacity[std::size_t(g)] - load.outputs;
             // Packing: new inputs first, then the fuller GLB; spreading:
             // the emptier GLB, then new inputs.
-            return spread ? (load.cells * 4 + load.terms / 4) * 100 + added
-                          : added * 1000 - (load.cells ? 50 : 0) + load.terms + load.cells;
+            const int base = spread ? (load.cells * 4 + load.terms / 4) * 100 + added
+                                    : added * 1000 - (load.cells ? 50 : 0) + load.terms + load.cells;
+            return over * 10000000 + (steals ? 1000000 : 0) + base;
         };
+        // Each cell in turn to the GLB that suits it best; inputs may run
+        // over, the moves below repair that.
         for (int c : order) {
             int best = -1, best_cost = 0;
             for (int g = 0; g < glbs(); ++g) {
-                if (!fits(c, g))
+                if (!room(c, g))
                     continue;
                 const int k = cost(c, g);
                 if (best < 0 || k < best_cost) {
@@ -648,40 +685,113 @@ class Fitter
                     best_cost = k;
                 }
             }
+            if (best < 0 && !forbidden_[std::size_t(c)].empty()) {
+                // The GLBs earlier fits kept it out of are all it has left.
+                forbidden_[std::size_t(c)].clear();
+                for (int g = 0; g < glbs(); ++g)
+                    if (room(c, g) && (best < 0 || cost(c, g) < best_cost)) {
+                        best      = g;
+                        best_cost = cost(c, g);
+                    }
+            }
             if (best < 0) {
                 partition_failure_ = signal(cells_[std::size_t(c)].signal).name +
                                      " finds no GLB with room for it: the design does not fit " + part_.part_name();
                 return false;
             }
             place(c, best, 1);
+            outputs_left -= cells_[std::size_t(c)].output;
         }
-        // Moves that save GLB inputs.
-        for (int pass = 0; pass < 4; ++pass) {
-            bool moved = false;
-            for (int c : order) {
+        // Moves and swaps of cells between GLBs that lower the inputs beyond
+        // what the GLBs have, then the inputs in use.
+        auto glb_cost = [&](int g) { return overflow(g) * 1000 + loads[std::size_t(g)].inputs; };
+        auto try_move = [&](int c, int to) {
+            const int from   = cells_[std::size_t(c)].glb;
+            const int before = glb_cost(from) + glb_cost(to);
+            place(c, from, -1);
+            int gain = 0;
+            if (room(c, to)) {
+                place(c, to, 1);
+                gain = before - glb_cost(from) - glb_cost(to);
+                place(c, to, -1);
+            }
+            place(c, from, 1);
+            return gain;
+        };
+        auto try_swap = [&](int c, int d) {
+            const int a = cells_[std::size_t(c)].glb, b = cells_[std::size_t(d)].glb;
+            const int before = glb_cost(a) + glb_cost(b);
+            place(c, a, -1);
+            place(d, b, -1);
+            int gain = 0;
+            if (room(c, b) && room(d, a)) {
+                place(c, b, 1);
+                place(d, a, 1);
+                gain = before - glb_cost(a) - glb_cost(b);
+                place(c, b, -1);
+                place(d, a, -1);
+            }
+            place(c, a, 1);
+            place(d, b, 1);
+            return gain;
+        };
+        std::vector<int> movable = order;
+        long budget              = 4000000;  // evaluations, to bound the time on the largest parts
+        for (int pass = 0; pass < 12 && budget > 0; ++pass) {
+            bool improved = false;
+            for (int c : movable) {
                 const int from = cells_[std::size_t(c)].glb;
-                int saved      = 0;
+                // Only a cell that reads a net no other cell of its GLB reads
+                // can lower the inputs by leaving.
+                int unique = 0;
                 for (int net : needs[std::size_t(c)])
-                    saved += loads[std::size_t(from)].nets.at(net) == 1;
-                place(c, from, -1);
-                int best = from, best_gain = 0;
+                    unique += loads[std::size_t(from)].count[std::size_t(net)] == 1;
+                if (!unique && !overflow(from))
+                    continue;
+                int best_gain = 0, best_g = -1, best_d = -1;
                 for (int g = 0; g < glbs(); ++g) {
-                    if (g == from || !fits(c, g) || (!spread && loads[std::size_t(g)].cells == 0))
+                    if (g == from || (!spread && loads[std::size_t(g)].cells == 0))
                         continue;
-                    int added = 0;
-                    for (int net : needs[std::size_t(c)])
-                        added += !loads[std::size_t(g)].nets.count(net);
-                    if (saved - added > best_gain) {
-                        best      = g;
-                        best_gain = saved - added;
+                    --budget;
+                    const int gain = try_move(c, g);
+                    if (gain > best_gain) {
+                        best_gain = gain;
+                        best_g    = g;
+                        best_d    = -1;
+                    }
+                    for (int d : loads[std::size_t(g)].members) {
+                        if (cells_[std::size_t(d)].fixed_glb >= 0)
+                            continue;
+                        --budget;
+                        const int swap_gain = try_swap(c, d);
+                        if (swap_gain > best_gain) {
+                            best_gain = swap_gain;
+                            best_g    = g;
+                            best_d    = d;
+                        }
                     }
                 }
-                place(c, best, 1);
-                moved |= best != from;
+                if (best_g < 0)
+                    continue;
+                place(c, from, -1);
+                if (best_d >= 0) {
+                    place(best_d, best_g, -1);
+                    place(best_d, from, 1);
+                }
+                place(c, best_g, 1);
+                improved = true;
             }
-            if (!moved)
+            if (!improved)
                 break;
         }
+        for (int g = 0; g < glbs(); ++g)
+            if (overflow(g)) {
+                partition_failure_ = "GLB " + glb_name(g) + " needs " +
+                                     std::to_string(loads[std::size_t(g)].inputs) + " inputs where " +
+                                     std::to_string(input_limit) + " route: the design does not fit " +
+                                     part_.part_name();
+                return false;
+            }
         return true;
     }
 
@@ -1127,9 +1237,12 @@ class Fitter
             auto& cell = cells_[std::size_t(c)];
             if (!cell.output)
                 continue;
-            if (cell.fixed_io >= 0)
+            if (cell.fixed_io >= 0) {
+                // A cell moved to another slot must still reach its pin.
+                if (!reaches(cell.slot, cell.fixed_io))
+                    return false;
                 cell.io = cell.fixed_io;
-            else
+            } else
                 outputs.push_back(c);
         }
         (void)at;
@@ -1331,15 +1444,19 @@ class Fitter
             int worst = -1;
             if (control_failure_ >= 0 && cells_[std::size_t(control_failure_)].fixed_glb < 0)
                 worst = control_failure_;
-            for (int c : plans_[std::size_t(g)].cells) {
-                const auto& cell = cells_[std::size_t(c)];
-                if (cell.fixed_glb >= 0 || control_failure_ >= 0)
-                    continue;
-                if (worst < 0 || term_estimate(cell) > term_estimate(cells_[std::size_t(worst)]))
-                    worst = c;
-            }
+            // A cell already kept out of every other GLB goes only when no
+            // other cell can.
+            for (int pass = 0; pass < 2 && worst < 0; ++pass)
+                for (int c : plans_[std::size_t(g)].cells) {
+                    const auto& cell = cells_[std::size_t(c)];
+                    if (cell.fixed_glb >= 0 || (worst >= 0 && worst == control_failure_) ||
+                        (pass == 0 && int(forbidden_[std::size_t(c)].size()) >= glbs() - 1))
+                        continue;
+                    if (worst < 0 || term_estimate(cell) > term_estimate(cells_[std::size_t(worst)]))
+                        worst = c;
+                }
             if (worst < 0)
-                throw LogicError("the logic fixed in GLB " + std::string(1, char('A' + g)) +
+                throw LogicError("the logic fixed in GLB " + glb_name(g) +
                                  " does not fit its product terms: the design does not fit");
             forbidden_[std::size_t(worst)].insert(g);
         }
@@ -1528,12 +1645,19 @@ class Fitter
                 continue;
             // A macrocell in another slot is another source in the switch
             // matrix: move the source of a net that found no input.
-            if (repairs < 64 && move_source(failed, source_of)) {
+            // The sources of the nets that found no input first, then
+            // those of the other nets of the GLB: a moved source can free
+            // the input another net needs.
+            auto movable = failed;
+            for (int net : nets_of(g))
+                if (std::find(failed.begin(), failed.end(), net) == failed.end())
+                    movable.push_back(net);
+            if (repairs < 64 && move_source(movable, source_of)) {
                 ++repairs;
                 g = -1;
                 continue;
             }
-            route_failure_ = "GLB " + std::string(1, char('A' + g)) + " cannot route " +
+            route_failure_ = "GLB " + glb_name(g) + " cannot route " +
                              signal(work_.nets[std::size_t(failed[0])].signal).name + ": the design does not fit " +
                              part_.part_name();
             blame(g, failed);
@@ -1966,7 +2090,7 @@ class Fitter
                 terms += t.has_value();
             for (int gi = 0; gi < max_inputs; ++gi)
                 inputs += plan.gi_net[std::size_t(gi)] >= 0;
-            out << std::setw(3) << cell_name(16 * g).substr(0, cell_name(16 * g).size() - 1) << std::setw(12)
+            out << std::setw(3) << glb_name(g) << std::setw(12)
                 << plan.cells.size() << std::setw(7) << terms << std::setw(8) << inputs << "\n";
         }
         out << "\nSignal                Pin    Macrocell  Kind   Terms\n";
