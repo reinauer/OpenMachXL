@@ -22,6 +22,10 @@ struct Pin
     // pairing (B1062); the design has no equation for it.
     bool generated_transfer = false;
     bool storage_declared = false;
+    // A node that names the macrocell of the pin it is paired with, added
+    // for a fitter PLA that reads that pin and that macrocell apart. It is
+    // not reported as discarded when nothing reads it.
+    bool names_macrocell = false;
 };
 struct Equation
 {

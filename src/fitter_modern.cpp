@@ -502,7 +502,9 @@ void ModernFit::resolve_pairs()
             output_aliases[pin.name] = pin.pair;
             // The node of an output pair is only another name for the pad's
             // macrocell. If nothing reads it, the original discards it.
-            if (std::find(pla.inputs.begin(), pla.inputs.end(), pin.name) == pla.inputs.end())
+            // A node that only names the macrocell of a pin for the readers of
+            // the pin goes silently.
+            if (!pin.names_macrocell && std::find(pla.inputs.begin(), pla.inputs.end(), pin.name) == pla.inputs.end())
                 fitting.warn("z5071: Nodes not referenced - discarded: " + pin.name);
             paired_pins.insert(pin.pair);
         }

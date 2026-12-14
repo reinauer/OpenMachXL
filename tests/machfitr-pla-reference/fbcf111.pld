@@ -1,0 +1,4 @@
+Name fbcf111; PartNo 1; Date 1/1/26; Revision 1; Designer x; Company x; Assembly x; Location x;
+Device mach111;
+PIN = a; PIN = b; PIN = t; PIN = r; PIN = s;
+t = a; t.oe = b; r = t.io & a; s = t # b;

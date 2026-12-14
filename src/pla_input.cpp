@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cctype>
 #include <map>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -118,6 +119,170 @@ Label split_label(const std::string& text)
     if (label.signal.empty())
         throw LogicError("invalid output label: " + text);
     return label;
+}
+
+// An input that reads the pin or the macrocell of a signal: x.PIN, x.IO,
+// x.FB or x.REG. Gives the signal and the read, or nothing for another
+// input.
+std::optional<std::pair<std::string, InputRead>> split_read(const std::string& input)
+{
+    const auto dot = input.rfind('.');
+    if (dot == std::string::npos || dot == 0)
+        return std::nullopt;
+    const auto suffix = upper(input.substr(dot + 1));
+    if (suffix == "PIN" || suffix == "IO")
+        return std::make_pair(input.substr(0, dot), InputRead::Pin);
+    if (suffix == "FB" || suffix == "REG")
+        return std::make_pair(input.substr(0, dot), InputRead::Macrocell);
+    return std::nullopt;
+}
+
+// What the outputs of a PLA give a signal.
+struct SignalOutputs
+{
+    bool logic   = false;  // a combinatorial, register or latch function
+    bool storage = false;  // a register or a latch
+    bool enable  = false;  // an output enable
+};
+
+// Gives the inputs of a MACH PLA the names that read what they ask for.
+// The pin and the macrocell of an output without an output enable carry
+// the same value, and so do both reads of an input pin or a node: such
+// reads are the bare name. The MACH 1 to 4 fitters read an output with an
+// enable from its pin when it is combinatorial and from its macrocell when
+// it has a register or latch, the MACH 5 fitter from its pin. A read of the
+// other one adds a node paired with the pin that names its macrocell. On
+// MACH 1 to 4 it is an output pair: the node has the functions of the pin
+// but the output enable, and the pin of a paired output is read from its
+// pad. On MACH 5 the node has no functions and takes the place of the pin.
+// Inputs that read the same then become one input. Returns whether
+// anything changed.
+bool resolve_mach_reads(Design& design, std::map<std::string, std::size_t>& pin_index, PlaText& pla,
+                        std::vector<std::string>& inputs, const std::vector<InputRead>& reads,
+                        const std::map<std::string, SignalOutputs>& outputs, bool mach5)
+{
+    if (std::all_of(reads.begin(), reads.end(), [](InputRead read) { return read == InputRead::Signal; }))
+        return false;
+    const auto node = [&](const std::string& name) {
+        return !pin_index.count(name) || design.pins[pin_index.at(name)].node;
+    };
+    const auto names_taken = [&](const std::string& name) {
+        return pin_index.count(name) || outputs.count(name) ||
+               std::find(inputs.begin(), inputs.end(), name) != inputs.end();
+    };
+    // An output pair that the PLA declares names the macrocell already; the
+    // bare name of its pin reads the pin.
+    std::map<std::string, std::string> macrocell;
+    for (const auto& pin : design.pins)
+        if (pin.node && !pin.pair.empty() && outputs.count(pin.pair) && outputs.at(pin.pair).logic)
+            macrocell[pin.pair] = pin.name;
+    const auto declared = macrocell;
+    std::set<std::string> split;
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        const auto found = outputs.find(inputs[i]);
+        if (reads[i] == InputRead::Signal || found == outputs.end() || !found->second.enable || node(inputs[i]))
+            continue;
+        // What the bare name reads.
+        const auto plain =
+            !mach5 && found->second.storage && !declared.count(inputs[i]) ? InputRead::Macrocell : InputRead::Pin;
+        if (reads[i] != plain)
+            split.insert(inputs[i]);
+    }
+    for (const auto& name : split) {
+        if (macrocell.count(name))
+            continue;
+        auto node_name = "RN_" + name;
+        while (names_taken(node_name))
+            node_name += "_";
+        Pin pin;
+        pin.name            = node_name;
+        pin.node            = true;
+        pin.pair            = name;
+        pin.names_macrocell = true;
+        pin_index.emplace(node_name, design.pins.size());
+        design.pins.push_back(std::move(pin));
+        macrocell[name] = node_name;
+        if (mach5)
+            continue;
+        const auto columns = pla.outputs.size();
+        for (std::size_t column = 0; column < columns; ++column) {
+            const auto label = split_label(pla.outputs[column]);
+            if (label.signal != name || label.function == "OE")
+                continue;
+            pla.outputs.push_back(node_name + pla.outputs[column].substr(name.size()));
+            pla.terms.push_back(pla.terms[column]);
+        }
+    }
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        const auto found = macrocell.find(inputs[i]);
+        if (found == macrocell.end())
+            continue;
+        const bool plain_macrocell = !mach5 && outputs.at(inputs[i]).storage && !declared.count(inputs[i]);
+        if (reads[i] == InputRead::Macrocell || (reads[i] == InputRead::Signal && plain_macrocell))
+            inputs[i] = found->second;
+    }
+    // One column per input: a row that asks for an input to be 0 and 1 is
+    // never true.
+    std::vector<std::string> merged;
+    std::vector<std::size_t> column_of(inputs.size());
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        const auto found = std::find(merged.begin(), merged.end(), inputs[i]);
+        column_of[i]     = std::size_t(found - merged.begin());
+        if (found == merged.end())
+            merged.push_back(inputs[i]);
+    }
+    if (merged.size() != inputs.size())
+        for (auto& rows : pla.terms) {
+            std::vector<std::string> kept;
+            for (const auto& row : rows) {
+                std::string pattern(merged.size(), '-');
+                bool never = false;
+                for (std::size_t i = 0; i < row.size(); ++i) {
+                    auto& value = pattern[column_of[i]];
+                    if (row[i] == '-')
+                        continue;
+                    never |= value != '-' && value != row[i];
+                    value = row[i];
+                }
+                if (!never)
+                    kept.push_back(std::move(pattern));
+            }
+            rows = std::move(kept);
+        }
+    inputs = std::move(merged);
+    return true;
+}
+
+// The PLA text of a resolved PLA: the header records of `text`, the nodes
+// that the resolution added and the rows.
+std::string resolved_text(const std::string& text, const Design& design, const PlaText& pla,
+                          const std::vector<std::string>& inputs)
+{
+    std::string result;
+    std::istringstream in(text);
+    for (std::string line; std::getline(in, line);)
+        if (!line.empty() && line[0] == '#')
+            result += line + '\n';
+    for (const auto& pin : design.pins)
+        if (pin.names_macrocell)
+            result += "#AMD NODE 1 " + pin.name + ":0/" + pin.pair + '\n';
+    result += ".i " + std::to_string(inputs.size()) + "\n.o " + std::to_string(pla.outputs.size()) + "\n.type f\n.ilb";
+    for (const auto& input : inputs)
+        result += ' ' + input;
+    result += "\n.ob";
+    for (const auto& output : pla.outputs)
+        result += ' ' + output;
+    std::size_t rows = 0;
+    for (const auto& column : pla.terms)
+        rows += column.size();
+    result += "\n.p " + std::to_string(rows) + '\n';
+    for (std::size_t column = 0; column < pla.terms.size(); ++column)
+        for (const auto& pattern : pla.terms[column]) {
+            std::string mask(pla.outputs.size(), '0');
+            mask[column] = '1';
+            result += pattern + ' ' + mask + '\n';
+        }
+    return result + ".e\n";
 }
 
 ExprPtr cover(const std::vector<std::string>& inputs, const std::vector<std::string>& patterns)
@@ -231,11 +396,45 @@ MachfitrPla read_machfitr_pla(const std::string& text)
     }
     if (parsed.outputs.empty())
         throw LogicError("PLA has no outputs");
-    // A dotted input such as q0.R names the signal q0_R. Signals that only
-    // the PLA names are floating nodes.
+    // x.PIN and x.IO read the pin of x, x.FB and x.REG its macrocell.
+    // Another dotted input such as q0.R names the signal q0_R. Signals that
+    // only the PLA names are floating nodes.
+    std::map<std::string, SignalOutputs> outputs;
+    for (const auto& output : parsed.outputs) {
+        const auto label     = split_label(output);
+        auto& signal         = outputs[label.signal];
+        const auto& f        = label.function;
+        const bool exclusive = f.compare(0, 3, "XOR") == 0;
+        if (f == "COM" || f == "REG" || f == "T" || f == "G" || exclusive) {
+            signal.logic = true;
+            signal.storage |= f == "REG" || f == "T" || f == "G" || (exclusive && f.size() > 4);
+        }
+        signal.enable |= f == "OE";
+    }
     auto inputs = std::move(parsed.inputs);
-    for (auto& input : inputs)
-        std::replace(input.begin(), input.end(), '.', '_');
+    std::vector<InputRead> reads(inputs.size(), InputRead::Signal);
+    const auto known = [&](const std::string& name) { return pin_index.count(name) || outputs.count(name); };
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+        auto& input      = inputs[i];
+        auto underscored = input;
+        std::replace(underscored.begin(), underscored.end(), '.', '_');
+        // x.FB names a signal x_FB that the PLA has, as other dotted inputs do.
+        if (const auto read = split_read(input); read && known(read->first) && !known(underscored)) {
+            const auto& [signal, kind] = *read;
+            const bool node            = !pin_index.count(signal) || design.pins[pin_index.at(signal)].node;
+            if (kind == InputRead::Macrocell && (!outputs.count(signal) || !outputs.at(signal).logic))
+                throw LogicError("input " + input + " reads the macrocell of " + signal + ", which has no logic");
+            if (kind == InputRead::Pin && node)
+                throw LogicError("input " + input + " reads the pin of the node " + signal);
+            input    = signal;
+            reads[i] = kind;
+        } else
+            input = underscored;
+    }
+    if (!lc4k && resolve_mach_reads(design, pin_index, parsed, inputs, reads, outputs, mach5)) {
+        result.text = resolved_text(text, design, parsed, inputs);
+        reads.assign(inputs.size(), InputRead::Signal);
+    }
     for (const auto& output : parsed.outputs) {
         const auto signal = split_label(output).signal;
         if (!pin_index.count(signal)) {
@@ -275,7 +474,8 @@ MachfitrPla read_machfitr_pla(const std::string& text)
     }
     if (design.chip.empty())
         design.chip = design.metadata.count("TITLE") ? design.metadata.at("TITLE") : std::string{};
-    result.pla = FitterPla{std::move(inputs), std::move(parsed.outputs), std::move(parsed.terms)};
+    result.pla         = FitterPla{std::move(inputs), std::move(parsed.outputs), std::move(parsed.terms)};
+    result.input_reads = std::move(reads);
     for (auto& output : result.pla.outputs) {
         const auto label = split_label(output);
         output = label.signal + (label.function == "COM" ? "" : "." + label.function) + (label.inverted ? "-" : "") +

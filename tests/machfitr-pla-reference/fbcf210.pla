@@ -1,0 +1,29 @@
+# Berkeley PLA format generated using LinCUPL 2.0.0
+# Created  Mon Dec 14 09:22:09 2026
+#
+#    Name        fbcf210
+#    Partno      1
+#    Revision    1
+#    Date        1/1/26
+#    Designer    x
+#    Company     x
+#    Assembly    x
+#    Location    x
+#
+#AMD TITLE  fbcf210
+#AMD MODULE  fbcf210
+#AMD JEDECFILE  fbcf210
+#AMD DEVICE  mach210
+#AMD PIN   5 a:0 b:0 r:0 s:0 t:0 
+.i 4
+.o 4
+.type f
+.ilb  a b t.FB t.PIN 
+.ob   r s t t.OE 
+.phase 1111
+.p 4
+1--1 1000
+--1- 0100
+-1-- 0101
+1--- 0010
+.e

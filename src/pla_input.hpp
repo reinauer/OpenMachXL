@@ -6,6 +6,18 @@
 #include <vector>
 
 namespace machxl {
+// What an input of a fitter PLA reads of its signal. A bare name reads what
+// the fitter of the family reads for it; x.PIN or x.IO reads the pin (its
+// pad), x.FB or x.REG the output of the macrocell of x. The two differ for
+// an output with an output enable: while the output is disabled, its pin
+// carries what drives it from outside.
+enum class InputRead
+{
+    Signal,
+    Pin,
+    Macrocell
+};
+
 // A fitter PLA as MACHFITR reads it: #AMD header records followed by an
 // espresso PLA whose output labels carry the fitter functions. Such files
 // come from MACHXL's minimizer and from other compilers that hand designs to
@@ -16,7 +28,14 @@ struct MachfitrPla
     // equations hold the column's products; no further minimization applies.
     Design design;
     // The product rows exactly as written, keyed by the design's names.
+    // The inputs that read a pin or a macrocell are resolved for the MACH
+    // fitters: an input that reads what the bare name reads is the bare
+    // name, and an output with an output enable whose pin and macrocell are
+    // read apart gets a node paired with its pin, which names the
+    // macrocell. LC4000 inputs keep their reads in `input_reads`.
     FitterPla pla;
+    // For each input of `pla`, what it reads of its signal.
+    std::vector<InputRead> input_reads;
     // The PLA text, kept for the fitter reports.
     std::string text;
     // The device as the DEVICE record spells it.

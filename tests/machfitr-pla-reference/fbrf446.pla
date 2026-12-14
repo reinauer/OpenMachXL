@@ -1,0 +1,30 @@
+# Berkeley PLA format generated using LinCUPL 2.0.0
+# Created  Mon Dec 14 09:22:10 2026
+#
+#    Name        fbrf446
+#    Partno      1
+#    Revision    1
+#    Date        1/1/26
+#    Designer    x
+#    Company     x
+#    Assembly    x
+#    Location    x
+#
+#AMD TITLE  fbrf446
+#AMD MODULE  fbrf446
+#AMD JEDECFILE  fbrf446
+#AMD DEVICE  mach446
+#AMD PIN   6 clk:0 d:0 e:0 en:0 r:0 s:0 
+.i 5
+.o 5
+.type f
+.ilb  clk d e.FB e.PIN en 
+.ob   e.REG e.C e.OE r s 
+.phase 11111
+.p 5
+-1--- 10000
+1---- 01000
+----1 00100
+---1- 00010
+--1-- 00001
+.e

@@ -165,6 +165,10 @@ struct Signal
     // Logic reads the signal through the pad of its macrocell, which has no
     // pin signal: the macrocell must drive that pad.
     bool pad_read = false;
+    // A node that names the macrocell of a pin with an output enable, for
+    // the logic that reads that macrocell apart from the pin: the signal
+    // whose macrocell it is, or -1. It has the place of that signal.
+    int macrocell_of = -1;
     // Logic.
     Storage storage = Storage::None;
     Function data, exclusive, clock, enable, reset, preset, output_enable;
@@ -206,11 +210,44 @@ bool same(const Content& a, const Content& b)
 // A T register toggles when its function is true: it is a D register fed
 // by the XOR of that function with its own output. The T function stays
 // the sum of the macrocell and the XOR term reads the output of the
-// register, which becomes an input of the PLA if it is none yet.
-FitterPla without_toggles(const FitterPla& given)
+// register, which becomes an input of the PLA if it is none yet. The pin
+// of a register with an output enable shows that output only while it is
+// enabled: such a register reads its macrocell through the node that
+// names it, which is added to `design` if it has none.
+FitterPla without_toggles(const FitterPla& given, Design& design)
 {
     FitterPla pla           = given;
     const std::size_t count = pla.outputs.size();
+    const auto feedback_of  = [&](const std::string& name) {
+        const auto pin = std::find_if(design.pins.begin(), design.pins.end(),
+                                      [&](const Pin& item) { return item.name == name; });
+        if (pin == design.pins.end() || pin->node ||
+            std::none_of(given.outputs.begin(), given.outputs.end(), [&](const std::string& label) {
+                auto bare = label;
+                while (!bare.empty() && (bare.back() == '-' || bare.back() == '%'))
+                    bare.pop_back();
+                return bare == name + ".OE";
+            }))
+            return name;
+        for (const auto& other : design.pins)
+            if (other.names_macrocell && other.pair == name)
+                return other.name;
+        auto node_name = "RN_" + name;
+        const auto taken = [&](const std::string& candidate) {
+            return std::any_of(design.pins.begin(), design.pins.end(),
+                               [&](const Pin& item) { return item.name == candidate; }) ||
+                   std::find(pla.inputs.begin(), pla.inputs.end(), candidate) != pla.inputs.end();
+        };
+        while (taken(node_name))
+            node_name += "_";
+        Pin node;
+        node.name            = node_name;
+        node.node            = true;
+        node.pair            = name;
+        node.names_macrocell = true;
+        design.pins.push_back(std::move(node));
+        return node_name;
+    };
     for (std::size_t column = 0; column < count; ++column) {
         auto label = pla.outputs[column];
         std::string marks;
@@ -221,10 +258,11 @@ FitterPla without_toggles(const FitterPla& given)
         const auto dot = label.rfind('.');
         if (dot == std::string::npos || label.substr(dot + 1) != "T")
             continue;
-        const auto name  = label.substr(0, dot);
-        const auto input = std::size_t(std::find(pla.inputs.begin(), pla.inputs.end(), name) - pla.inputs.begin());
+        const auto name   = label.substr(0, dot);
+        const auto source = feedback_of(name);
+        const auto input = std::size_t(std::find(pla.inputs.begin(), pla.inputs.end(), source) - pla.inputs.begin());
         if (input == pla.inputs.size()) {
-            pla.inputs.push_back(name);
+            pla.inputs.push_back(source);
             for (auto& rows : pla.terms)
                 for (auto& pattern : rows)
                     pattern.push_back('-');
@@ -491,7 +529,7 @@ class PlacedFit
             if (signal.clock.inverted || literals != 1)
                 throw LogicError(signal.name + reason + "its clock is not one signal without a complement mark");
             const auto& clock = signals_[std::size_t(index_.at(pla_.inputs[column]))];
-            if (clock.data.present())
+            if (clock.data.present() || clock.macrocell_of >= 0)
                 throw LogicError(signal.name + reason + "its clock " + clock.name + " is not an input");
             if (clock.pin && clock.clock_pin < 0)
                 throw LogicError(signal.name + reason + "its clock " + clock.name + " is on pin " +
@@ -517,11 +555,15 @@ class PlacedFit
     {
         std::vector<Mach5PlaceSignal> result(signals_.size());
         std::vector<bool> is_read(signals_.size(), false);
+        // A node that names the macrocell of a pin is read at the place of
+        // that pin.
         const auto read = [&](const Function& function, std::vector<unsigned>& into) {
             for (const auto& pattern : terms(function))
                 for (std::size_t column = 0; column < pattern.size(); ++column)
-                    if (pattern[column] != '-')
-                        into.push_back(unsigned(index_.at(pla_.inputs[column])));
+                    if (pattern[column] != '-') {
+                        const auto& source = signals_[std::size_t(index_.at(pla_.inputs[column]))];
+                        into.push_back(unsigned(source.macrocell_of >= 0 ? source.macrocell_of : number_of(source)));
+                    }
             std::sort(into.begin(), into.end());
             into.erase(std::unique(into.begin(), into.end()), into.end());
             for (const unsigned signal : into)
@@ -680,7 +722,7 @@ class PlacedFit
         for (const auto& signal : signals_) {
             if (signal.pin)
                 image.pin_signals[signal.pin] = signal.name;
-            if (signal.node)
+            if (signal.node && signal.macrocell_of < 0)
                 image.node_signals[std::size_t(signal.cell)] = signal.name;
         }
     }
@@ -704,7 +746,14 @@ class PlacedFit
                             function(signal.reset), function(signal.preset), function(signal.output_enable),
                             taken(cell), taken(cell + cells)});
         }
-        build_mach5_simulation_model(image, design_, pla_.inputs, list);
+        // The simulation names a macrocell by its signal.
+        auto inputs = pla_.inputs;
+        for (auto& input : inputs) {
+            const auto& source = signals_[std::size_t(index_.at(input))];
+            if (source.macrocell_of >= 0)
+                input = signals_[std::size_t(source.macrocell_of)].name;
+        }
+        build_mach5_simulation_model(image, design_, inputs, list);
     }
 
    private:
@@ -712,7 +761,7 @@ class PlacedFit
     void read_design()
     {
         for (const auto& pin : design_.pins) {
-            if (pin.inverted || !pin.pair.empty())
+            if (pin.inverted || (!pin.pair.empty() && !pin.names_macrocell))
                 throw LogicError(pin.name + ": MACH 5 designs declare no pin polarity and no input pairing");
             Signal signal;
             signal.name          = pin.name;
@@ -720,6 +769,12 @@ class PlacedFit
             index_.emplace(pin.name, int(signals_.size()));
             signals_.push_back(std::move(signal));
         }
+        for (const auto& pin : design_.pins)
+            if (pin.names_macrocell) {
+                auto& signal        = signals_[std::size_t(index_.at(pin.name))];
+                signal.macrocell_of = index_.at(pin.pair);
+                signal.node         = true;
+            }
         for (std::size_t column = 0; column < pla_.outputs.size(); ++column) {
             auto label = pla_.outputs[column];
             Function function;
@@ -1006,6 +1061,9 @@ class PlacedFit
                                  " are placed on one macrocell");
             owner = number_of(signal);
         }
+        for (auto& signal : signals_)
+            if (signal.macrocell_of >= 0)
+                signal.cell = signals_[std::size_t(signal.macrocell_of)].cell;
         // Every signal that logic reads needs a place to be read from.
         std::set<std::size_t> read;
         for (const auto& rows : pla_.terms)
@@ -1525,7 +1583,9 @@ class PlacedFit
         using Kind = Mach5RouteSource::Kind;
         Mach5RouteSignal net;
         net.name = signal.name;
-        if (signal.clock_pin >= 0) {
+        if (signal.macrocell_of >= 0) {
+            net.sources.push_back({Kind::Cell, unsigned(signal.cell) / cells, unsigned(signal.cell) % cells, false});
+        } else if (signal.clock_pin >= 0) {
             net.sources.push_back({Kind::Clock, 0, unsigned(signal.clock_pin), false});
         } else if (!signal.data.present()) {
             net.sources.push_back({Kind::Pad, unsigned(signal.pad) / cells, unsigned(signal.pad) % cells, false});
@@ -2444,15 +2504,16 @@ struct Refused
     std::vector<unsigned> blocks;  // the blocks that the router names
 };
 
-FuseImage fit_design(const Design& design, const FitterOptions& fitting, Refused& refused)
+FuseImage fit_design(const Design& given, const FitterOptions& fitting, Refused& refused)
 {
-    const auto selection = mach5_select(design.device);
+    const auto selection = mach5_select(given.device);
     if (!selection.part)
-        throw LogicError("unsupported device " + design.device);
+        throw LogicError("unsupported device " + given.device);
     if (!fitting.supplied_pla)
         throw LogicError("MACH 5 devices are fitted from a PLA");
     const auto& layout = mach5_device_layout(selection.part->device);
-    const auto pla     = without_toggles(*fitting.supplied_pla);
+    auto design        = given;
+    const auto pla     = without_toggles(*fitting.supplied_pla, design);
     const auto records = read_records(fitting.use_saved_placement ? fitting.saved_placement : std::string{});
     auto chosen_fit    = std::make_unique<PlacedFit>(design, pla, selection);
     Mach5Physical physical;

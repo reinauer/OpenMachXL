@@ -1,0 +1,4 @@
+Name fbrf130; PartNo 1; Date 1/1/26; Revision 1; Designer x; Company x; Assembly x; Location x;
+Device mach130;
+PIN = clk; PIN = d; PIN = e; PIN = r; PIN = s; PIN = en;
+e.d = d; e.ckmux = clk; e.oe = en; r = e.io; s = e;
