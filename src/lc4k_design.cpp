@@ -604,6 +604,12 @@ void apply_lci(Design& design, const std::string& text)
                         signal_of(name).slew = ukey == "SLOW";
             } else if (v == "SLOW" || v == "FAST")
                 (ukey == "DEFAULT" ? design.default_slew : signal_of(key).slew) = v == "SLOW";
+        } else if (section == "FAST BYPASS") {
+            // "FORCED = signal, ...;" and "NONE = signal, ...;"
+            if (ukey == "FORCED" || ukey == "NONE")
+                for (const auto& name : fields)
+                    if (!name.empty())
+                        signal_of(name).fast_path = ukey == "FORCED";
         } else if (section == "PULLUP") {
             if (ukey == "LAYER")
                 continue;

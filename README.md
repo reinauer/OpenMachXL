@@ -560,7 +560,7 @@ exchanged, and logic that reads the signal reads its complement.
 | Option | Meaning |
 | --- | --- |
 | `-dev PART` | The part. It overrides the part of the `.lci` file and of the PLA. |
-| `-lci FILE` | Constraints: `[Device]` `PartNumber`, `Speed` and `Default_Device_IO_Types`; `[Location Assignments]` with `Pin` (pin number or ball) and `Node` (GLB and macrocell) entries; `[IO Types]` (`_OD` types are open drain; LVTTL, LVCMOS33 and PCI set the high input threshold); `[Slewrate]` `SLOW` or `FAST` and `[Pullup]` `UP`, `DOWN`, `HOLD` or `OFF` per signal, or as the `Default` of the signals without one, and `SLOW = a, b, ...;` lists. Constraints of signals the design does not have are ignored. |
+| `-lci FILE` | Constraints: `[Device]` `PartNumber`, `Speed` and `Default_Device_IO_Types`; `[Location Assignments]` with `Pin` (pin number or ball) and `Node` (GLB and macrocell) entries; `[IO Types]` (`_OD` types are open drain; LVTTL, LVCMOS33 and PCI set the high input threshold); `[Slewrate]` `SLOW` or `FAST` and `[Pullup]` `UP`, `DOWN`, `HOLD` or `OFF` per signal, or as the `Default` of the signals without one, and `SLOW = a, b, ...;` lists; `[Fast Bypass]` `FORCED = a, b, ...;` puts outputs on the 5-PT fast path, `NONE = ...;` keeps them off it. Constraints of signals the design does not have are ignored. |
 | `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, the pin and macrocell of every signal, the global output enables and the path delays. |
 | `-str tPD N` | Time the fit at speed grade -N (`7`, `-7`, `7.5` or `75`). Default: the grade of the part number, else the `Speed` of the `.lci` file, else the fastest grade of the device. |
 | `-str timing_report ON\|OFF\|ALL` | The path delays in the report: `ON` (the default) the worst path of each output and register, `ALL` also every path, `OFF` none. |
@@ -575,8 +575,8 @@ worst-case values in ns, summed along the paths of the fitted design with
 the internal timing model of the device. For each output the
 propagation delay from the inputs (tPD), clock to output (tCO), set or
 reset to output (tR) and the output enable and disable times (tOE, tOD),
-and whether the output comes from the macrocell of its I/O cell directly
-or through the output routing pool; for each register its clock, the
+and whether the output comes from the macrocell of its I/O cell directly,
+through the output routing pool or on the 5-PT fast path; for each register its clock, the
 setup and hold times of its data and clock enable against the clock pins;
 for each clock pin the longest register to register path and fMAX; and
 the worst tPD, tCO, tSU and fMAX of the design.
@@ -599,7 +599,9 @@ and -10 (the fastest one by device size); ZC parts -3.5, -3.7, -4.2,
 -4.5 (by device size), -5 and -7.5; ZE parts -4 (LC4032ZE and LC4064ZE,
 each with its own values), -5 and -7; the automotive parts -7.5. A register output that drives the I/O cell of its
 own number bypasses the output routing pool and saves tORP; the ZE parts
-always use the pool.
+always use the pool. A combinatorial output on the 5-PT fast path takes
+tPDb from its product terms to the output buffer instead of tMCELL, tPDi
+and tORP: the tPD of the data sheet against tPD_MC.
 
 When the environment variable `LINCUPL_FIT_SUMMARY` names a file,
 `machfitr` writes the longest path of the fit to it (`delay 10.450`, in
@@ -701,7 +703,15 @@ The fit runs in these steps:
 6. The fuse map: unused macrocells and I/O cells are set to their quiet
    state, outputs use the output routing (or its bypass where the
    macrocell is the I/O cell's own), and the JEDEC file names the pins and
-   nodes in `NOTE PINS` and `NOTE NODES`.
+   nodes in `NOTE PINS` and `NOTE NODES`. A combinatorial output in the
+   macrocell of its I/O cell whose sum lies in the macrocell's own
+   cluster takes the 5-PT fast path (not on the ZE parts): the pin reads
+   the sum of the cluster, true or inverted, and the macrocell keeps the
+   function for the feedback. A single term in term 0 joins the sum when
+   the cluster stays with its macrocell. A sum fills
+   its own cluster before the clusters steered to it. Outputs that the
+   constraints force onto the fast path keep their cluster and take the
+   macrocell of their I/O cell; `NONE` keeps an output off it.
 
 When a step fails, the fitter moves the macrocell that caused it to
 another GLB and starts again. It reports the step that failed last.
@@ -710,8 +720,7 @@ The larger parts have fewer I/O cells than macrocells: 8 per GLB (10 on
 the 160-I/O LC4256, 4 in some GLBs of the 208-I/O LC4512), so their
 outputs take the macrocells that reach those I/O cells.
 
-Input registers, the five-term fast output path, macrocells shared by
-outputs of the same function, and the oscillator and timer of the ZE
+Input registers, macrocells shared by outputs of the same function, and the oscillator and timer of the ZE
 parts are not supported yet.
 
 ## Simulation and reports

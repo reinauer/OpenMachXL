@@ -7,7 +7,9 @@ CELLS is lc4k_cells.v. The script needs Icarus Verilog (iverilog and vvp);
 without it the test is skipped.
 
 - A small design fitted to an LC4064V-10: with its SDF file the netlist
-  must show the delays the fit report gives for tPD, tCO and tR.
+  must show the delays the fit report gives for tPD, tCO and tR, and the
+  tPD of its combinatorial output on the 5-PT fast path and through its
+  macrocell.
 - Generated designs (combinatorial logic and nodes, D and T registers,
   latches, XOR halves, block and product term clocks, clock enables,
   resets and presets, output enables) fitted to several parts: the
@@ -220,11 +222,7 @@ def testbench(design, ports, sdf, seed, steps):
     return '\n'.join(lines) + '\n'
 
 
-def check_delays(root):
-    """The delays of a small design against its report."""
-    work = root / 'delays'
-    work.mkdir()
-    (work / 'design.tt4').write_text("""#$ MODULE design
+DELAY_DESIGN = """#$ MODULE design
 #$ PINS 10 a b d clk r1 g y q c z
 .type f
 .i 8
@@ -243,7 +241,14 @@ def check_delays(root):
 1------- 000000010
 -------1 000000001
 .end
-""")
+"""
+
+
+def check_delays(root):
+    """The delays of a small design against its report."""
+    work = root / 'delays'
+    work.mkdir()
+    (work / 'design.tt4').write_text(DELAY_DESIGN)
     result = run([fitter, 'design.tt4', '-dev', 'LC4064V-10T100I', '--fitter-reports', '.', '-str', 'Verilog_sim',
                   'sdf'], work)
     if result.returncode or not (work / 'design.vo').exists() or not (work / 'design.sdo').exists():
@@ -301,6 +306,44 @@ endmodule
     print(f'setup check of q at {setup:.2f} ns')
 
 
+def check_fast_path(root):
+    """y = a * b on the 5-PT fast path and through its macrocell: the
+    simulated tPD against the report."""
+    for name, constraint, path in (('fast', 'FORCED', '5-PT'), ('macrocell', 'NONE', None)):
+        work = root / f'fast-{name}'
+        work.mkdir()
+        (work / 'design.tt4').write_text(DELAY_DESIGN)
+        (work / 'design.lci').write_text(f'[Fast Bypass]\n{constraint} = y;\n')
+        result = run([fitter, 'design.tt4', '-dev', 'LC4064V-10T100I', '-lci', 'design.lci', '--fitter-reports', '.',
+                      '-str', 'Verilog_sim', 'sdf'], work)
+        if result.returncode:
+            fail(f'fast path ({name}): {result.stderr.strip()}')
+            continue
+        report = (work / 'design.rpt').read_text()
+        y = next(line.split() for line in report.split('\nOutputs\n')[1].splitlines() if line.split()[1:2] == ['y'])
+        if (y[4] == '5-PT') != (path is not None):
+            fail(f'fast path ({name}): y takes the path {y[4]}')
+        out, err = simulate(work, """`timescale 1ns/1ps
+module tb;
+    reg a = 0, b = 1, d = 0, clk = 0, r1 = 0, g = 0;
+    wire y, q, c, z;
+    \\design  dut (.a(a), .b(b), .d(d), .clk(clk), .r1(r1), .g(g), .y(y), .q(q), .c(c), .z(z));
+    initial $sdf_annotate("design.sdo", dut);
+    realtime t0;
+    initial begin
+        #100 t0 = $realtime; a = 1; @(y) $display("tPD %0.2f", $realtime - t0);
+        #100 t0 = $realtime; b = 0; @(y) $display("tPD %0.2f", $realtime - t0);
+        #100 $finish;
+    end
+endmodule
+""", ['design.vo'])
+        got = re.findall(r'^tPD (\S+)$', out or '', re.M)
+        if got != [y[5], y[5]]:
+            fail(f'fast path ({name}): simulated tPD {got}, reported {y[5]} {err if out is None else ""}')
+        else:
+            print(f'tPD of y {"on the fast path" if path else "through its macrocell"}: {y[5]} ns')
+
+
 def check_designs(root):
     rng = random.Random(4064)
     parts = ['LC4032V-75T44C', 'LC4064ZE-7TN100C', 'LC4128V-75T100C', 'LC4256ZC-75T100C']
@@ -342,6 +385,7 @@ with tempfile.TemporaryDirectory() as directory:
     # LC4K_VERILOG_KEEP=DIR keeps the designs, netlists and testbenches.
     root = Path(os.environ.get('LC4K_VERILOG_KEEP') or directory)
     check_delays(root)
+    check_fast_path(root)
     check_designs(root)
 
 if failures:

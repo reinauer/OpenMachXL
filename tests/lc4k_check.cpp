@@ -3,7 +3,8 @@
 // Checks an ispMACH 4000 fuse map against the design it was fitted from:
 // it decodes every macrocell the map names in its NOTE PINS and NOTE
 // NODES lines from the fuses (GLB inputs, product terms, steering,
-// SuperWIDE, XOR, controls, output routing and enables) and compares its
+// SuperWIDE, XOR, controls, output routing, the 5-PT fast path and
+// enables) and compares its
 // functions with those of the design for random values of the signals
 // and, where a function reads few signals, for all of them. Macrocells
 // the fit added (nodes the design does not name) are evaluated as the
@@ -101,6 +102,7 @@ struct Checker
     std::vector<int> io_signal;       // per I/O cell: the signal of its pin
     std::map<int, int> input_signal;  // CLK n / IN n (4 + n) -> signal
     std::vector<int> signal_cell, signal_io;
+    std::vector<int> fast;     // per signal: 0 or 1 when its pin takes the 5-PT fast path (1 inverted), else -1
     std::vector<bool> values;  // per net
     int errors = 0;
 
@@ -444,6 +446,9 @@ struct Checker
                         data = data != cover(sig.exclusive);
                     if (xor_out(cell) != data)
                         what = "data";
+                    else if (fast[s] >= 0 &&
+                             (sig.storage != Storage::Combinatorial || (cluster(cell) != (fast[s] == 1)) != data))
+                        what = "5-PT fast path";
                     else if (sig.storage != Storage::Combinatorial) {
                         if (clock(cell) != cover(sig.clock))
                             what = "clock";
@@ -512,12 +517,13 @@ int main(int argc, char** argv)
         const auto& die = part->die();
         if (map.fuses.size() != std::size_t(lc4k_n_fuses(&die)))
             throw LogicError("the fuse map has the wrong size");
-        Checker checker{design, *part, die, map.fuses.data(), {}, {}, {}, {}, {}, {}};
+        Checker checker{design, *part, die, map.fuses.data(), {}, {}, {}, {}, {}, {}, {}};
         const int cells = die.n_glbs * 16;
         checker.cell_signal.assign(std::size_t(cells), -1);
         checker.io_signal.assign(std::size_t(cells), -1);
         checker.signal_cell.assign(design.signals.size(), -1);
         checker.signal_io.assign(design.signals.size(), -1);
+        checker.fast.assign(design.signals.size(), -1);
         checker.values.assign(design.nets.size(), false);
         for (const auto& [name, location] : map.pins) {
             const int s     = design.find(name);
@@ -535,10 +541,12 @@ int main(int argc, char** argv)
                 if (design.signals[std::size_t(s)].has_logic()) {
                     const int k    = pin.index;
                     const int mode = die.ze ? 2 : lc4k_io_value(map.fuses.data(), &die, LC4K_IF_ORP_MODE, k);
+                    // The fast path: the cluster of the I/O cell's own
+                    // macrocell, which holds the logic of the pin.
                     if (mode < 2)
-                        throw LogicError(name + ": the fast path is not checked");
+                        checker.fast[std::size_t(s)] = mode;
                     const int routed =
-                        mode == 3
+                        mode != 2
                             ? k
                             : k / 16 * 16 +
                                   (die.orp_base[k % 16] + lc4k_io_value(map.fuses.data(), &die, LC4K_IF_ORP, k)) % 16;

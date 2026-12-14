@@ -14,7 +14,9 @@
 // macrocell (tPDi combinatorial, tCOi from the clock, tGOi and tPDLi for a
 // latch, tSRi from a set or reset) and the output routing (tORP, unless
 // the macrocell drives the I/O cell of its own number) to the output
-// buffer (tBUF; tEN and tDIS for its enable). I/O standards add tIOI to an
+// buffer (tBUF; tEN and tDIS for its enable). A combinatorial output on
+// the 5-PT fast path goes from its product terms to the output buffer
+// in tPDb. I/O standards add tIOI to an
 // input and tIOO to an output, a slow slew rate tSLW. Register outputs and
 // combinatorial nodes feed the switch matrix again (tFBK). The setup and
 // hold times of a register (tS, tH; tS_PT with a product term clock; tST,
@@ -149,9 +151,12 @@ struct TimedCell
     std::optional<TimedTerm> init_term, async_term;  // async_term drives the opposite state
     bool power_up = false;                           // the state at power-up
     // Output.
-    int pin                          = -1;  // the package pin it drives, -1 none
-    int io                           = -1;  // its I/O cell
-    bool orp_bypass                  = false;
+    int pin         = -1;  // the package pin it drives, -1 none
+    int io          = -1;  // its I/O cell
+    bool orp_bypass = false;
+    // The pin takes the sum of the cluster (and the XOR term, when there is
+    // no sum) directly: tPDb instead of the macrocell and the routing.
+    bool fast_path                   = false;
     OutputEnableSource output_enable = OutputEnableSource::Always;
     int goe                          = -1;  // the global output enable
     std::optional<TimedTerm> enable_out;    // the term of the enable (term 4 or the global one)
