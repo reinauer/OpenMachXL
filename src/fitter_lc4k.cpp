@@ -117,6 +117,7 @@ struct Cell
     int fixed_slot       = -1;
     int fixed_io         = -1;  // the I/O cell of a pin the design fixes
     int power_up         = -1;  // the state the design asks for at power-up, -1 any
+    int goe              = -1;  // the global output enable of an output, or -1: term 4
     // Choices of the fit.
     int glb = -1, slot = -1, io = -1;
     ClockKind clock_kind   = ClockKind::Ground;
@@ -135,6 +136,8 @@ struct GlbPlan
     std::vector<int> cells;
     int bclk[2] = {3, 3};  // GLB fields BCLK01, BCLK23
     std::optional<Term> shared_clock, shared_init;
+    std::optional<Product> shared_oe;  // the shared output enable term
+    unsigned oe_bus = 0;               // the OE bus lines it drives
     // For every cluster: the macrocell (slot) its sum goes to; whether
     // the allocator passes on to slot + 4.
     std::array<int, mcs> steer{};
@@ -144,6 +147,19 @@ struct GlbPlan
     std::array<int, mcs> at{};  // the cell in each slot, -1 for none
     // Routing: per GLB input the net it carries and the source.
     std::array<int, max_inputs> gi_net{}, gi_source{};
+};
+
+// A global output enable: outputs that share an enable read one of the
+// four global enables instead of a term 4 each. GOE n is a pin (the GOE0
+// and GOE1 pins; GOE2 and GOE3 on the LC4032) or OE bus line n, which the
+// shared output enable term of one GLB drives.
+struct Enable
+{
+    Term term;
+    std::vector<int> cells;
+    int line   = -1;  // GOE 0-3
+    int signal = -1;  // the input at the GOE pin, or -1: the OE bus
+    int host   = -1;  // the GLB whose shared term drives the bus line
 };
 
 class Fitter
@@ -160,6 +176,7 @@ class Fitter
         map_cells();
         prune();
         lock_pins();
+        plan_enables();
         std::string failure;
         bool fitted = false;
         for (int attempt = 0; attempt < 40 && !fitted; ++attempt) {
@@ -207,6 +224,8 @@ class Fitter
     std::vector<int> io_signal_;  // per I/O cell: the signal of its pin
     std::vector<int> locked_inputs_;
     std::vector<GlbPlan> plans_;
+    std::vector<Enable> enables_;
+    std::map<std::pair<std::vector<Product>, bool>, Literal> nodes_of_;  // added nodes by function
     std::vector<std::set<int>> forbidden_;  // per cell: GLBs it does not fit
     std::string partition_failure_, route_failure_;
     int control_failure_ = -1;  // the cell whose controls a GLB could not give
@@ -246,6 +265,10 @@ class Fitter
     // give; its output is the literal returned.
     Literal add_node(const Cover& cover, const std::string& base)
     {
+        // A node of the same function serves again.
+        const auto key = std::make_pair(cover.products, cover.inverted);
+        if (auto found = nodes_of_.find(key); found != nodes_of_.end())
+            return found->second;
         std::string name = base;
         for (int n = 2; work_.find(name) >= 0; ++n)
             name = base + "_" + std::to_string(n);
@@ -262,7 +285,9 @@ class Fitter
         map_data(cell, node.data, Cover{});
         cell_of_[std::size_t(s)] = int(cells_.size());
         cells_.push_back(std::move(cell));
-        return {work_.net(s, NetKind::Feedback), false};
+        const Literal literal{work_.net(s, NetKind::Feedback), false};
+        nodes_of_[key] = literal;
+        return literal;
     }
 
     Term control(const Cover& cover, const std::string& name, const std::string& what)
@@ -299,6 +324,11 @@ class Fitter
             return;
         }
         cell.invert = data.inverted;
+        if (std::any_of(data.products.begin(), data.products.end(), [](const Product& p) { return p.empty(); })) {
+            // A constant true sum needs no term: the empty sum inverted.
+            cell.invert = !cell.invert;
+            return;
+        }
         if (data.products.size() == 1)
             cell.pt0 = data.products[0];
         else
@@ -368,7 +398,7 @@ class Fitter
     }
 
     // The nets a cell reads.
-    std::set<int> reads(const Cell& cell) const
+    std::set<int> reads(const Cell& cell, bool global_enable = true) const
     {
         std::set<int> nets;
         auto add = [&](const Product& p) {
@@ -379,9 +409,11 @@ class Fitter
             add(p);
         if (cell.pt0)
             add(*cell.pt0);
-        for (const auto* t : {&cell.clock, &cell.enable, &cell.reset, &cell.preset, &cell.output_enable})
+        for (const auto* t : {&cell.clock, &cell.enable, &cell.reset, &cell.preset})
             if (*t)
                 add((*t)->product);
+        if (cell.output_enable && (global_enable || cell.goe < 0))
+            add(cell.output_enable->product);
         return nets;
     }
 
@@ -499,6 +531,82 @@ class Fitter
         }
     }
 
+    // The package pin of an I/O cell, or -1.
+    int pin_of_io(int io) const
+    {
+        for (int i = 0; i < part_.package->n_pins; ++i)
+            if (pin(i).kind == LC4K_PAD_IO && int(pin(i).index) == io)
+                return i;
+        return -1;
+    }
+
+    // Outputs that share an output enable read a global enable: an input
+    // at a GOE pin, else a line of the OE bus. The enables of the most
+    // outputs come first; the others keep term 4.
+    void plan_enables()
+    {
+        enables_.clear();
+        std::map<Term, int> group;
+        for (int c = 0; c < int(cells_.size()); ++c) {
+            auto& cell = cells_[std::size_t(c)];
+            cell.goe   = -1;
+            if (!cell.output || !cell.output_enable || cell.output_enable->is_false())
+                continue;
+            const auto found = group.emplace(*cell.output_enable, int(enables_.size()));
+            if (found.second)
+                enables_.push_back(Enable{*cell.output_enable, {}, -1, -1, -1});
+            enables_[std::size_t(found.first->second)].cells.push_back(c);
+        }
+        std::vector<int> order(enables_.size());
+        std::iota(order.begin(), order.end(), 0);
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+            return enables_[std::size_t(a)].cells.size() > enables_[std::size_t(b)].cells.size();
+        });
+        // The LC4032 has GOE2 and GOE3 at its pins and two bus lines; the
+        // others can take GOE0 and GOE1 from their pins or the bus.
+        const bool two = die_.n_glbs == 2;
+        const std::vector<std::pair<int, int>> pin_lines =
+            two ? std::vector<std::pair<int, int>>{{2, die_.goe_cell[0]}, {3, die_.goe_cell[1]}}
+                : std::vector<std::pair<int, int>>{{0, die_.goe_cell[0]}, {1, die_.goe_cell[1]}};
+        const std::vector<int> bus_lines = two ? std::vector<int>{0, 1} : std::vector<int>{0, 1, 2, 3};
+        unsigned used                    = 0;
+        for (int e : order) {
+            auto& enable = enables_[std::size_t(e)];
+            if (enable.term.negated || enable.term.product.size() != 1)
+                continue;
+            const auto& net = work_.nets[std::size_t(enable.term.product[0].net)];
+            const int s     = net.signal;
+            if (net.kind != NetKind::Pad || signal(s).has_logic())
+                continue;
+            for (const auto& [line, io] : pin_lines) {
+                const int index = pin_of_io(io);
+                if ((used & (1u << line)) || index < 0)
+                    continue;
+                if (pin_of_[std::size_t(s)] >= 0 && pin_of_[std::size_t(s)] != index)
+                    continue;
+                if (pin_signal_[std::size_t(index)] >= 0 && pin_signal_[std::size_t(index)] != s)
+                    continue;
+                if (pin_of_[std::size_t(s)] < 0)
+                    take_pin(s, index);
+                enable.line   = line;
+                enable.signal = s;
+                used |= 1u << line;
+                break;
+            }
+        }
+        for (int e : order) {
+            auto& enable = enables_[std::size_t(e)];
+            for (int line : bus_lines)
+                if (enable.line < 0 && !(used & (1u << line))) {
+                    enable.line = line;
+                    used |= 1u << line;
+                }
+        }
+        for (const auto& enable : enables_)
+            for (int c : enable.cells)
+                cells_[std::size_t(c)].goe = enable.line;
+    }
+
     // The clock pin of an input, or -1.
     int clock_pin_of(int s) const
     {
@@ -516,7 +624,7 @@ class Fitter
             ++n;
         if (cell.enable || asynchronous(cell))
             ++n;
-        if (cell.output_enable)
+        if (cell.output_enable && cell.goe < 0)
             ++n;
         return n;
     }
@@ -524,13 +632,13 @@ class Fitter
     // The nets a cell needs as GLB inputs.
     std::set<int> inputs_of(const Cell& cell) const
     {
-        auto nets = reads(cell);
+        auto nets = reads(cell, false);
         if (cell.clock_input >= 0 && clock_pin_of(cell.clock_input) >= 0 && cell.clock &&
             cell.clock->product.size() == 1) {
             const int net = cell.clock->product[0].net;
             bool other    = false;
             for (const auto* t : {&cell.enable, &cell.reset, &cell.preset, &cell.output_enable})
-                if (*t)
+                if (*t && (t != &cell.output_enable || cell.goe < 0))
                     for (const auto& l : (*t)->product)
                         other |= l.net == net;
             for (const auto& p : cell.sum)
@@ -792,6 +900,43 @@ class Fitter
                                      part_.part_name();
                 return false;
             }
+        // The GLBs whose shared output enable terms drive the OE bus: each
+        // where its term adds the fewest inputs. An enable no GLB has the
+        // inputs for goes back to term 4 of its outputs.
+        std::vector<char> hosting(static_cast<std::size_t>(glbs()));
+        for (auto& enable : enables_) {
+            enable.host = -1;
+            if (enable.line < 0 || enable.signal >= 0)
+                continue;
+            int best = -1, best_added = 0;
+            for (int g = 0; g < glbs(); ++g) {
+                if (hosting[std::size_t(g)])
+                    continue;
+                int added = 0;
+                for (const auto& l : enable.term.product)
+                    added += !loads[std::size_t(g)].count[std::size_t(l.net)];
+                if (loads[std::size_t(g)].inputs + added > input_limit)
+                    continue;
+                if (best < 0 || added < best_added) {
+                    best       = g;
+                    best_added = added;
+                }
+            }
+            if (best < 0) {
+                enable.line = -1;
+                for (int c : enable.cells)
+                    cells_[std::size_t(c)].goe = -1;
+                partition_failure_ = "no GLB has the inputs for the output enable of " +
+                                     signal(cells_[std::size_t(enable.cells[0])].signal).name +
+                                     ": the design does not fit " + part_.part_name();
+                return false;
+            }
+            enable.host                 = best;
+            hosting[std::size_t(best)] = 1;
+            for (const auto& l : enable.term.product)
+                if (loads[std::size_t(best)].count[std::size_t(l.net)]++ == 0)
+                    ++loads[std::size_t(best)].inputs;
+        }
         return true;
     }
 
@@ -938,7 +1083,7 @@ class Fitter
                 }
             }
         }
-        if (cell.output_enable && !cell.output_enable->is_false())
+        if (cell.output_enable && !cell.output_enable->is_false() && cell.goe < 0)
             use(4, Term{cell.output_enable->product, false});
         return true;
     }
@@ -1085,6 +1230,13 @@ class Fitter
         plan.at.fill(-1);
         plan.wide.fill(false);
         plan_controls(plan);
+        plan.shared_oe.reset();
+        plan.oe_bus = 0;
+        for (const auto& enable : enables_)
+            if (enable.host == g) {
+                plan.shared_oe = enable.term.product;
+                plan.oe_bus |= 1u << enable.line;
+            }
         for (int c : plan.cells)
             if (!assign_controls(cells_[std::size_t(c)], plan)) {
                 control_failure_ = c;
@@ -1424,6 +1576,7 @@ class Fitter
             plan.terms[LC4K_PT_INIT] = plan.shared_init->product;
         else
             plan.terms[LC4K_PT_INIT].reset();
+        plan.terms[LC4K_PT_OE] = plan.shared_oe;
         return true;
     }
 
@@ -1865,6 +2018,9 @@ class Fitter
             lc4k_set_glb(f, d, LC4K_GF_BCLK23, g, plan.bclk[1]);
             lc4k_set_glb(f, d, LC4K_GF_CLK_POL, g, plan.shared_clock && plan.shared_clock->negated ? 0 : 1);
             lc4k_set_glb(f, d, LC4K_GF_INIT_POL, g, plan.shared_init && plan.shared_init->negated ? 0 : 1);
+            for (int line = 0; line < die_.n_oe_bus; ++line)
+                if (plan.oe_bus & (1u << line))
+                    lc4k_set_glb(f, d, LC4K_GF_OE_BUS0 + line, g, 0);
             // Unused macrocells: no sum, no output.
             for (int s = 0; s < mcs; ++s) {
                 const int cell_index = 16 * g + s;
@@ -1878,6 +2034,15 @@ class Fitter
                     lc4k_set_mc(f, d, LC4K_MF_INIT_SOURCE, cell_index, 1);
                 }
             }
+        }
+        // Global output enables: their polarity, and pin or OE bus.
+        for (const auto& enable : enables_) {
+            if (enable.line < 0)
+                continue;
+            const bool low = enable.signal >= 0 ? enable.term.product[0].negated : enable.term.negated;
+            lc4k_set_global(f, d, LC4K_XF_GOE_POL0 + enable.line, low ? 0 : 1);
+            if (die_.n_glbs > 2 && enable.line < 2)
+                lc4k_set_global(f, d, LC4K_XF_GOE_SRC0 + enable.line, enable.signal >= 0 ? 0 : 1);
         }
         for (const auto& cell : cells_)
             encode_cell(f, cell);
@@ -2041,7 +2206,9 @@ class Fitter
         // The macrocell of the I/O cell's own number needs no output routing.
         lc4k_set_io(f, d, LC4K_IF_ORP_MODE, io, cell.index() == io ? 3 : 2);
         int oe = 6;
-        if (cell.output_enable)
+        if (cell.goe >= 0)
+            oe = cell.goe;
+        else if (cell.output_enable)
             oe = cell.output_enable->is_false() ? 7 : cell.output_enable->negated ? 5 : 4;
         lc4k_set_io(f, d, LC4K_IF_OE, io, oe);
         const int slew = sig.slew >= 0 ? sig.slew : work_.default_slew;
@@ -2063,7 +2230,7 @@ class Fitter
         }
         s.glbs = int(used.size());
         for (const auto& plan : plans_) {
-            s.shared_terms += (plan.shared_clock ? 1 : 0) + (plan.shared_init ? 1 : 0);
+            s.shared_terms += (plan.shared_clock ? 1 : 0) + (plan.shared_init ? 1 : 0) + (plan.shared_oe ? 1 : 0);
             for (int gi = 0; gi < max_inputs; ++gi)
                 s.glb_inputs += plan.gi_net[std::size_t(gi)] >= 0;
             for (bool w : plan.wide)
@@ -2105,6 +2272,18 @@ class Fitter
                 << std::setw(11) << cell_name(cell.index()) << std::setw(7) << kind << std::right
                 << cell.sum.size() + (cell.pt0 ? 1 : 0) << "\n";
         }
+        bool any = false;
+        for (const auto& enable : enables_)
+            if (enable.line >= 0) {
+                if (!any)
+                    out << "\nGlobal output enable  Source           Outputs\n";
+                any = true;
+                std::string source =
+                    enable.signal >= 0 ? "pin " + std::string(pin(pin_of_[std::size_t(enable.signal)]).name)
+                                       : "OE bus, GLB " + glb_name(enable.host);
+                out << std::left << std::setw(22) << ("GOE" + std::to_string(enable.line)) << std::setw(17) << source
+                    << std::right << enable.cells.size() << "\n";
+            }
         out << "\nInput                 Pin\n";
         for (std::size_t s = 0; s < work_.signals.size(); ++s)
             if (!work_.signals[s].has_logic() && pin_of_[s] >= 0)

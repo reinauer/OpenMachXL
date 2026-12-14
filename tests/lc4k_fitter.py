@@ -44,7 +44,7 @@ PARTS = [
 class Design:
     def __init__(self, rng, inputs, outputs, nodes, wide):
         self.rng = rng
-        self.inputs = [f'i{k}' for k in range(inputs)] + ['clk', 'clk2', 'rst']
+        self.inputs = [f'i{k}' for k in range(inputs)] + ['oe_n', 'clk', 'clk2', 'rst']
         self.outputs = [f'o{k}' for k in range(outputs)]
         self.nodes = [f'n{k}' for k in range(nodes)]
         self.logic = self.nodes + self.outputs
@@ -52,7 +52,7 @@ class Design:
         for name in self.logic:
             self.kind[name] = rng.choices(['comb', 'D', 'T', 'L', 'X', 'DX'], [30, 35, 10, 5, 10, 10])[0]
         # Outputs with an enable term: read through their pins.
-        self.enabled = {o for o in self.outputs if rng.random() < 0.15}
+        self.enabled = {o for o in self.outputs if rng.random() < 0.2}
         self.functions = []  # (label, cover, inverted)
         self.wide = wide
 
@@ -65,7 +65,7 @@ class Design:
         index = self.logic.index(name) if name in self.logic else len(self.logic)
         group = index // 12
         local = random.Random(group * 7919 + len(self.logic))
-        plain = self.inputs[:-3]
+        plain = self.inputs[:-4]
         nets = local.sample(plain, min(len(plain), 8)) + ['rst']
         for k, other in enumerate(self.logic):
             if k // 12 != group and not (k // 12 == group + 1 and local.random() < 0.3):
@@ -125,7 +125,16 @@ class Design:
                     self.functions.append((f'{name}.AR', [{'rst': True}], False))
                     self.functions.append((f'{name}.AP', self.cover(name, 1, 2), False))
             if name in self.enabled:
-                self.functions.append((f'{name}.OE', self.cover(name, 1, 3), False))
+                # Enables shared by several outputs (a pin, active low, and
+                # a term) and enables of their own.
+                choice = rng.random()
+                if choice < 0.3:
+                    enable = [{'oe_n': False}]
+                elif choice < 0.55:
+                    enable = [{'i0': True, 'i1': False}]
+                else:
+                    enable = self.cover(name, 1, 3)
+                self.functions.append((f'{name}.OE', enable, False))
         return self
 
     def tt4(self):
