@@ -406,7 +406,9 @@ OptimizedPhase minimize_phase(const Sop& onset, const Sop& dontcare, const Sop* 
             throw LogicError("optimizer variable name is empty");
     auto on  = encode_cover_rows(onset, variables);
     auto dc  = encode_cover_rows(dontcare, variables);
-    auto off = offset ? encode_cover_rows(*offset, variables) : std::string{};
+    std::string off;
+    if (offset)
+        off = encode_cover_rows(*offset, variables);
     // Bypass Espresso for constants: even an empty invocation changes
     // persistent reduction order and affects later equations.
     if (is_constant_cover(onset))

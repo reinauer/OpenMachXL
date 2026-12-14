@@ -28,5 +28,6 @@ struct SynthesisOptions
 // Decode frontend and optimizer policies. Gate parameters are decoded
 // only when a device is supplied, using its architecture-specific keys.
 SynthesisOptions synthesis_options(const CompilerSettings& settings, const std::string& device = {});
-Design transform_synthesis(Design design, const SynthesisOptions& options);
+Design transform_synthesis(const Design& design, const SynthesisOptions& options);
+Design transform_synthesis(Design&& design, const SynthesisOptions& options);
 }  // namespace machxl

@@ -475,9 +475,8 @@ void write_fitter_reports(const Invocation& run, const machxl::CompilerSettings&
 }
 // Runs the source's simulation on the fitted device and adds its vectors
 // to `image`; fills the simulation reports when they are requested.
-void simulate_fitted(const Invocation& run, const machxl::CompilerSettings& settings,
-                     const machxl::Design& source_design, bool modern, machxl::FuseImage& image,
-                     std::string& history_report, std::string& trace_report)
+void simulate_fitted(const Invocation& run, const machxl::CompilerSettings& settings, machxl::Design& source_design,
+                     bool modern, machxl::FuseImage& image, std::string& history_report, std::string& trace_report)
 {
     const auto& source_path  = run.source_path;
     const auto& reports_path = run.reports_path;
@@ -489,7 +488,7 @@ void simulate_fitted(const Invocation& run, const machxl::CompilerSettings& sett
     simulation_options.collect_reports = !reports_path.empty();
     machxl::SimulationPinMap pin_map{image.pin_signals, image.pin_inverted};
     pin_map.nodes          = image.node_signals;
-    auto simulation_design = mach5 && source_design.declared ? *source_design.declared : source_design;
+    const auto& simulation_design = mach5 && source_design.declared ? *source_design.declared : source_design;
     machxl::SimulationFitModel saved_simulation_model;
     bool generate_vectors                       = !mach5;
     simulation_options.placement                = &pin_map;
@@ -504,7 +503,7 @@ void simulate_fitted(const Invocation& run, const machxl::CompilerSettings& sett
         const auto text =
             saved ? read_file(source_as_placement ? source_path : find_sibling_file(source_path, ".BLC").string())
                   : std::string{};
-        auto placement = machxl::prepare_simulation_placement(simulation_design, saved ? &text : nullptr);
+        auto placement = machxl::prepare_simulation_placement(source_design, saved ? &text : nullptr);
         pin_map        = std::move(placement.pins);
         simulation_options.register_power_up = std::move(placement.register_power_up);
         saved_simulation_model               = std::move(placement.model);
@@ -539,8 +538,8 @@ void simulate_fitted(const Invocation& run, const machxl::CompilerSettings& sett
 // design, which carries the places that the source gives its signals, and
 // on the records of a placement file if there is one. It chooses whatever
 // both leave open.
-machxl::FuseImage fit_mach5_source(machxl::Design design, const machxl::OptimizerOptions& optimizer,
-                                   machxl::FitterOptions fitting, const Invocation& run)
+machxl::FuseImage fit_mach5_source(machxl::Design& design, const machxl::OptimizerOptions& optimizer,
+                                   machxl::FitterOptions& fitting, const Invocation& run)
 {
     fitting.supplied_pla = std::make_shared<machxl::FitterPla>(machxl::synthesize_fitter_pla(design, optimizer));
     if (!run.saved_placement_path.empty())
@@ -564,9 +563,9 @@ machxl::FuseImage fit_mach5_source(machxl::Design design, const machxl::Optimize
 // Fits the synthesized design and returns the JEDEC text. On a failed fit
 // it prints the warnings and writes the reports so far before rethrowing.
 std::string fit_jedec(const Invocation& run, const machxl::CompilerSettings& settings, bool use_auxiliary,
-                      const std::string& saved_placement, const machxl::Design& source_design,
-                      const machxl::Design& design, const machxl::SynthesisOptions& options, bool modern,
-                      std::string& history_report, std::string& trace_report)
+                      const std::string& saved_placement, machxl::Design& source_design, machxl::Design& design,
+                      const machxl::SynthesisOptions& options, bool modern, std::string& history_report,
+                      std::string& trace_report)
 {
     const auto& source_path         = run.source_path;
     const auto& fitter_reports_path = run.fitter_reports_path;
@@ -681,7 +680,9 @@ int main(int argc, char** argv)
         options.frontend.dos_compatibility = compatibility;
         for (const auto& diagnostic : source_design.diagnostics)
             std::cerr << source_path << ": warning: " << diagnostic << '\n';
-        auto design    = machxl::transform_synthesis(source_design, options);
+        // Simulation still needs the equations as declared before synthesis.
+        auto design    = simulate ? machxl::transform_synthesis(source_design, options)
+                                  : machxl::transform_synthesis(std::move(source_design), options);
         const auto die = machxl::mach_die(design.device);
         const bool modern =
             die == "MACH355" || die == "MACH435" || die == "MACH445" || die == "MACH446" || die == "MACH465";

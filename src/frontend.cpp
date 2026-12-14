@@ -2058,8 +2058,8 @@ class PairingResolver
     // through the defective relocation of the original.
     void relocate_compatibility_pairs()
     {
-        // Keep the original reservations while pairing adds new entries.
-        const auto explicit_pairs = paired;
+        // Only explicit reservations constrain this pass.
+        std::set<std::string> relocated;
         const auto& layout        = mach_device_layout(design.device);
         const unsigned ios        = unsigned(layout.io_pins.size()) / layout.blocks;
         std::vector<Pin*> order;
@@ -2075,7 +2075,7 @@ class PairingResolver
             for (std::size_t j = i + 1; j < order.size(); ++j) {
                 auto* node = order[i]->node ? order[i] : order[j];
                 auto* pad  = order[i]->node ? order[j] : order[i];
-                if (!node->node || pad->node || node->number < 2 || pad->number || explicit_pairs.count(pad->name))
+                if (!node->node || pad->node || node->number < 2 || pad->number || paired.count(pad->name))
                     continue;
                 const auto* expression = primary(*node);
                 if (!(equivalent(expression, primary(*pad), expression->function == "REG") ||
@@ -2101,18 +2101,18 @@ class PairingResolver
                     continue;
                 pad->number = physical;
                 occupied.insert(physical);
-                if (!explicit_pairs.count(node->name)) {
+                if (!paired.count(node->name)) {
                     node->pair      = pad->name;
                     node->pair_kind = "OPAIR";
-                    paired.insert(node->name);
-                    paired.insert(pad->name);
+                    relocated.insert(node->name);
+                    relocated.insert(pad->name);
                     if (opposite_pair(expression, primary(*pad))) {
-                        auto selected = *primary(*pad);
+                        const auto& selected = *primary(*pad);
                         for (auto& e : design.equations)
                             if (e.signal == node->name && e.function == selected.function) {
                                 const auto phase = e.inverted;
-                                selected.signal  = node->name;
                                 e                = selected;
+                                e.signal         = node->name;
                                 e.inverted       = phase;
                             }
                     }
@@ -2122,6 +2122,7 @@ class PairingResolver
                 }
                 break;
             }
+        paired.merge(relocated);
     }
     // Automatic output pairing of a node with a pad of the same equations.
     void pair_outputs()
@@ -3280,7 +3281,8 @@ class PlaEmitter
         } else
             cover = expanded_products(equation.expression);
         if (equation.minimize) {
-            auto variables = expression_variables(equation.expression);
+            auto& variables = ordered_variables[equation.signal + "." + equation.function];
+            variables       = expression_variables(equation.expression);
             append_expression_variables(variables, equation.care);
             bool primary = equation.function == "REG" || equation.function == "COM" || equation.function == "G";
             bool best_phase =
@@ -3289,7 +3291,6 @@ class PlaEmitter
                 best_phase = false;
             if (options.best_polarity && primary)
                 append_expression_variables(variables, equation.opposite_expression);
-            ordered_variables[equation.signal + "." + equation.function] = variables;
             cover = machmin_products(equation.expression, variables);
             if (best_register_signals.count(equation.signal) &&
                 (equation.function == "REG" || equation.function == "T") &&
