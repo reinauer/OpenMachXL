@@ -484,6 +484,99 @@ it leaves an input without a pin when these run out. It then rejects
 designs whose inputs would route from the I/O pins of another block,
 such as the reference design r11102; the native fitter fits them.
 
+## ispMACH 4000 parts
+
+`machfitr` also fits designs to the Lattice ispMACH 4000 parts with 32, 64
+and 128 macrocells: LC4032, LC4064 and LC4128 in their V, B, C, ZC and ZE
+versions, and the LA4032, LA4064 and LA4128 automotive parts.
+
+| Device | Packages |
+| --- | --- |
+| LC4032V, LC4032B, LC4032C, LA4032V | 44 TQFP, 48 TQFP |
+| LC4032ZC | 48 TQFP, 56 csBGA |
+| LC4032ZE | 48 TQFP, 64 csBGA |
+| LA4032ZC | 48 TQFP |
+| LC4064V, LC4064B, LC4064C, LA4064V | 44 TQFP, 48 TQFP, 100 TQFP |
+| LC4064ZC | 48 TQFP, 100 TQFP, 56 csBGA, 132 csBGA |
+| LC4064ZE | 48 TQFP, 100 TQFP, 64 csBGA, 64 ucBGA, 144 csBGA |
+| LA4064ZC | 48 TQFP, 100 TQFP |
+| LC4128V, LA4128V | 100 TQFP, 128 TQFP, 144 TQFP |
+| LC4128B, LC4128C | 100 TQFP, 128 TQFP |
+| LC4128ZC | 100 TQFP, 132 csBGA |
+| LC4128ZE | 100 TQFP, 144 TQFP, 132 ucBGA, 144 csBGA |
+| LA4128ZC | 100 TQFP |
+
+A part is named as Lattice orders it, `LC4064ZE-7TN100C`, or by device
+and package, `lc4064ze-tq100`. The input is a `.tt4` PLA, or a fitter PLA
+whose `#AMD DEVICE` names an LC4000 part:
+
+```sh
+machfitr design.tt4 -dev LC4064V-75T100C
+machfitr design.tt4 -lci design.lci
+machfitr design.pla
+```
+
+The JEDEC file is written beside the input. `.tt4` inputs read the
+functions D, T, C, CE, AR, AP, OE, LH (a latch enable) and the XOR halves
+X1 and X2; inputs with `.Q` and `.D` read a macrocell, `.PIN` reads a pin.
+A fitter PLA uses the functions of the [previous section](#fit-a-pla-from-another-compiler)
+and pin numbers of the package.
+
+| Option | Meaning |
+| --- | --- |
+| `-dev PART` | The part. It overrides the part of the `.lci` file and of the PLA. |
+| `-lci FILE` | Constraints: `[Device]` `PartNumber`; `[Location Assignments]` with `Pin` (pin number or ball) and `Node` (GLB and macrocell) entries; `[IO Types]` (`_OD` types are open drain; LVTTL, LVCMOS33 and PCI set the high input threshold); `[Slewrate]` `SLOW` or `FAST` and `[Pullup]` `UP`, `DOWN`, `HOLD` or `OFF` per signal, or as the `Default` of the signals without one. Constraints of signals the design does not have are ignored. |
+| `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, and the pin and macrocell of every signal. |
+| `--spread` | Spread the logic over the GLBs instead of packing it. |
+
+### How the fitter works
+
+The ispMACH 4000 part has GLBs of 16 macrocells. Each GLB takes 36 inputs
+from the switch matrix and has 80 product terms in clusters of five, one
+cluster per macrocell, and three shared terms for clock, initialization
+and output enable. A cluster's sum goes to its own macrocell or one of
+three neighbours; a macrocell can pass its sum four macrocells on
+(SuperWIDE) for up to 80 terms. The device model (`src/lc4k/`: fuse
+layout, switch matrix options, output routing and packages) is shared
+with LinCUPL's JEDEC tools; `tools/lc4k_import.py` copies it from a
+LinCUPL checkout and checks that both agree.
+
+The fit runs in these steps:
+
+1. Mapping. Every signal with logic takes a macrocell. Its sum goes to the
+   clusters; a single-term XOR half or a single-term function takes term 0
+   as the XOR input. Controls must be one product term or its complement:
+   clock (a block clock when the clock is a clock pin alone, else term 1),
+   clock enable (term 2), reset or preset (term 3 or the shared
+   initialization term, the other one asynchronous through term 2) and
+   output enable (term 4). A control that needs more becomes a
+   combinatorial node of its own.
+2. Partition. The macrocells are spread over the GLBs within their
+   macrocells, I/O cells, terms, clusters and 36 inputs. Pins and nodes the
+   constraints fix stay in their GLB.
+3. GLB allocation. For each GLB the fitter chooses the block clock
+   polarities, the shared clock or clock enable term and the shared
+   initialization term, then places the macrocells: every output must reach
+   its I/O cell through the output routing, and a dynamic program steers the
+   clusters to the macrocells that need them, with SuperWIDE chains for
+   large sums.
+4. Routing. The inputs of every GLB are matched to its 36 switch matrix
+   multiplexers. A source that cannot be routed moves to another
+   macrocell; inputs without a pin are placed on a pin from which every
+   GLB that reads them can route them.
+5. The fuse map: unused macrocells and I/O cells are set to their quiet
+   state, outputs use the output routing (or its bypass where the
+   macrocell is the I/O cell's own), and the JEDEC file names the pins and
+   nodes in `NOTE PINS` and `NOTE NODES`.
+
+When a step fails, the fitter moves the macrocell that caused it to
+another GLB and starts again. It reports the step that failed last.
+
+The LC4256, LC4384 and LC4512 parts, the global output enable pins and
+the GLB output enable bus, input registers, the five-term fast output
+path, macrocells shared by outputs of the same function, and the
+oscillator and timer of the ZE parts are not supported yet.
+
 ## Simulation and reports
 
 Add `--simulate` to execute the source's `SIMULATION` section, including
@@ -804,13 +897,20 @@ simulation, and report generation. The complete suite needs Python 3.10 or
 newer, the data in `tests/`, and `dos/EXAMPLES.ZIP` and `dos/DAT.ZIP`. Python
 packages beyond the standard library are not required.
 
+`lc4k_corpus` fits ispMACH 4000 designs that are not part of the
+repository: set `LC4K_CORPUS` to a directory of `.tt4` files, each beside
+the `.jed` file of a fit of the same design (and its `.lci` file, if
+any), and `LC4K_JEDCOMPARE` to LinCUPL's `jedcompare`. Every design is
+fitted with the pins of its `.jed` file and proved equivalent to it.
+Without these variables the test is skipped.
+
 List the configured tests with:
 
 ```sh
 ctest --test-dir build -N
 ```
 
-There are currently 85 tests. If only 25 appear, CMake did not find Python;
+There are currently 90 tests. If only 25 appear, CMake did not find Python;
 install it and rerun configuration. To select an interpreter explicitly, add
 `-DPython3_EXECUTABLE=/path/to/python3` to the CMake command.
 

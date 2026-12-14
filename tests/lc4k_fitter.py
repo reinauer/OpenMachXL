@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Fit generated ispMACH 4000 designs and check the fuse maps.
+
+lc4k_fitter.py MACHFITR LC4K_CHECK
+
+Random .tt4 designs (seeded, so every run fits the same designs) cover
+combinational, D, T and latch storage, XOR halves, block and term clocks,
+clock enables, resets and presets, output enables and wide sums. Each is
+fitted free and then again with its pins and nodes moved by constraints;
+lc4k_check decodes every fuse map and compares it with the design. A few
+fitter PLAs that name an LC4000 part, and designs that cannot fit, check
+the input path and the errors.
+"""
+import os
+from pathlib import Path
+import random
+import re
+import subprocess
+import sys
+import tempfile
+
+fitter, checker = (Path(p).resolve() for p in sys.argv[1:3])
+failures = []
+
+PARTS = [
+    # part, inputs, outputs, nodes
+    ('LC4032V-75T44C', 6, 12, 6),
+    ('LC4032ZE-5TN48C', 6, 14, 6),
+    ('LC4064V-75T100C', 12, 26, 14),
+    ('lc4064ze-tq100', 10, 24, 14),
+    ('LC4064V-10T44I', 6, 12, 12),
+    ('LC4128V-75T144C', 16, 40, 40),
+    ('LC4128ZE-7TN100C', 12, 30, 30),
+    ('lc4128v-tq128', 14, 36, 30),
+]
+
+
+class Design:
+    def __init__(self, rng, inputs, outputs, nodes, wide):
+        self.rng = rng
+        self.inputs = [f'i{k}' for k in range(inputs)] + ['clk', 'clk2', 'rst']
+        self.outputs = [f'o{k}' for k in range(outputs)]
+        self.nodes = [f'n{k}' for k in range(nodes)]
+        self.logic = self.nodes + self.outputs
+        self.kind = {}
+        for name in self.logic:
+            self.kind[name] = rng.choices(['comb', 'D', 'T', 'L', 'X', 'DX'], [30, 35, 10, 5, 10, 10])[0]
+        # Outputs with an enable term: read through their pins.
+        self.enabled = {o for o in self.outputs if rng.random() < 0.15}
+        self.functions = []  # (label, cover, inverted)
+        self.wide = wide
+
+    def nets(self, name):
+        """The nets a function of `name` may read: no combinational loops.
+
+        Designs have locality: a signal reads the inputs and signals of
+        its own group of about a dozen and a few of the next group.
+        """
+        index = self.logic.index(name) if name in self.logic else len(self.logic)
+        group = index // 12
+        local = random.Random(group * 7919 + len(self.logic))
+        plain = self.inputs[:-3]
+        nets = local.sample(plain, min(len(plain), 8)) + ['rst']
+        for k, other in enumerate(self.logic):
+            if k // 12 != group and not (k // 12 == group + 1 and local.random() < 0.3):
+                continue
+            if other in self.enabled:
+                nets.append(other + '.PIN')
+            elif self.kind[other] in ('comb', 'X'):
+                if k < index:
+                    nets.append(other)
+            else:
+                nets.append(other + '.Q')
+        return nets
+
+    def cover(self, name, terms, width):
+        nets = self.nets(name)
+        products = []
+        for _ in range(terms):
+            chosen = self.rng.sample(nets, min(len(nets), self.rng.randint(1, width)))
+            products.append({net: self.rng.random() < 0.6 for net in chosen})
+        return products
+
+    def build(self):
+        rng = self.rng
+        for name in self.logic:
+            kind = self.kind[name]
+            terms = rng.choice([1, 1, 2, 3, 4, 5, 6, 8])
+            if name in self.wide:
+                terms = self.wide[name]
+            storage = {'comb': '', 'X': '', 'D': '.D', 'DX': '.D', 'T': '.T', 'L': '.D'}[kind]
+            inverted = kind in ('D', 'comb') and rng.random() < 0.2
+            if kind in ('X', 'DX'):
+                self.functions.append((f'{name}{storage}.X1', self.cover(name, max(1, terms - 1), 4), False))
+                self.functions.append((f'{name}{storage}.X2', self.cover(name, 1, 3), False))
+            else:
+                self.functions.append((f'{name}{storage}', self.cover(name, terms, 5), inverted))
+            if kind != 'comb' and kind != 'X':
+                choice = rng.random()
+                if choice < 0.6:
+                    clock = [{'clk': True}]
+                elif choice < 0.7:
+                    clock = [{'clk': False}]
+                elif choice < 0.8:
+                    clock = [{'clk2': True}]
+                else:
+                    clock = self.cover(name, 1, 2)
+                self.functions.append((f'{name}.LH' if kind == 'L' else f'{name}.C', clock, False))
+                if kind != 'L' and rng.random() < 0.3:
+                    self.functions.append((f'{name}.CE', self.cover(name, 1, 3), rng.random() < 0.3))
+                choice = rng.random()
+                if choice < 0.35:
+                    self.functions.append((f'{name}.AR', [{'rst': True}], False))
+                elif choice < 0.45:
+                    self.functions.append((f'{name}.AP', [{'rst': True}], False))
+                elif choice < 0.55:
+                    self.functions.append((f'{name}.AR', self.cover(name, 1, 2), False))
+                elif choice < 0.6:
+                    self.functions.append((f'{name}.AR', [{'rst': True}], False))
+                    self.functions.append((f'{name}.AP', self.cover(name, 1, 2), False))
+            if name in self.enabled:
+                self.functions.append((f'{name}.OE', self.cover(name, 1, 3), False))
+        return self
+
+    def tt4(self):
+        inputs = sorted({net for _, cover, _ in self.functions for p in cover for net in p})
+        pins = self.inputs + self.outputs
+        lines = [f'#$ MODULE generated', '#$ PINS %d %s' % (len(pins), ' '.join(pins)),
+                 '#$ NODES %d %s' % (len(self.nodes), ' '.join(self.nodes)), '.type f',
+                 f'.i {len(inputs)}', f'.o {len(self.functions)}', '.ilb ' + ' '.join(inputs),
+                 '.ob ' + ' '.join(label + ('-' if inv else '') for label, _, inv in self.functions),
+                 '.phase ' + '1' * len(self.functions)]
+        rows = []
+        for column, (_, cover, _) in enumerate(self.functions):
+            for product in cover:
+                row = ''.join('-' if net not in product else '1' if product[net] else '0' for net in inputs)
+                rows.append(row + ' ' + ''.join('1' if k == column else '0' for k in range(len(self.functions))))
+        lines += [f'.p {len(rows)}', *rows, '.end']
+        return '\n'.join(lines) + '\n'
+
+
+def run(args, cwd):
+    return subprocess.run([str(a) for a in args], cwd=cwd, capture_output=True, text=True, timeout=600)
+
+
+def fit_and_check(work, name, text, options, check_options=()):
+    work.mkdir(parents=True)
+    source = work / name
+    source.write_text(text)
+    result = run([fitter, source.name, *options, '--fitter-reports', '.'], work)
+    if result.returncode or not source.with_suffix('.jed').exists():
+        return None, result.stderr.strip()
+    check = run([checker, source.name, source.with_suffix('.jed').name, *check_options], work)
+    if check.returncode:
+        return None, 'lc4k_check: ' + (check.stderr or check.stdout).strip()
+    return source.with_suffix('.jed').read_text(), ''
+
+
+def assignments(jedec):
+    pins = dict(re.findall(r'NOTE PINS (\S+) : (\S+) :', jedec))
+    nodes = {name: (glb, int(cell)) for name, glb, cell in re.findall(r'NOTE NODES (\S+) : ([A-P])_M(\d+)', jedec)}
+    return pins, nodes
+
+
+with tempfile.TemporaryDirectory() as directory:
+    # LC4K_FITTER_KEEP=DIR keeps the designs and fuse maps.
+    root = Path(os.environ.get('LC4K_FITTER_KEEP') or directory)
+    rng = random.Random(4000)
+    fitted = locked_fits = 0
+    for index in range(48):
+        part, inputs, outputs, nodes = PARTS[index % len(PARTS)]
+        scale = rng.uniform(0.4, 1.0)
+        outputs = max(2, int(outputs * scale))
+        nodes = int(nodes * scale)
+        design = Design(rng, inputs, outputs, nodes, {})
+        # Some wide sums: steering and SuperWIDE.
+        for name in rng.sample(design.logic, min(len(design.logic), rng.randint(0, 3))):
+            design.wide[name] = rng.choice([7, 12, 18, 25, 40, 60])
+        text = design.build().tt4()
+        label = f'case {index} ({part}, {outputs} outputs, {nodes} nodes)'
+        jedec, error = fit_and_check(root / str(index) / 'free', 'design.tt4', text, ['-dev', part])
+        if jedec is None:
+            # A dense design may not fit; the count below bounds how many.
+            if 'does not fit' in error and 'lc4k_check' not in error:
+                print(f'{label}: {error}')
+            else:
+                failures.append(f'{label}: {error}')
+            continue
+        fitted += 1
+        # Fit again with pins and nodes swapped by constraints.
+        pins, placed = assignments(jedec)
+        outputs_placed = [o for o in design.outputs if o in pins]
+        swapped = dict(pins)
+        if len(outputs_placed) >= 2:
+            a, b = rng.sample(outputs_placed, 2)
+            swapped[a], swapped[b] = pins[b], pins[a]
+        lines = ['[Device]', f'PartNumber = {part};', '', '[Location Assignments]', 'layer = OFF;']
+        lines += [f'{signal} = Pin, {pin}, -, -, -;' for signal, pin in swapped.items()]
+        # Half of the cases also keep their nodes, two of them swapped.
+        movable = [n for n in design.nodes if n in placed] if index % 2 else []
+        if len(movable) >= 2:
+            a, b = rng.sample(movable, 2)
+            placed[a], placed[b] = placed[b], placed[a]
+        lines += [f'{node} = Node, -, -, {glb}, {cell};' for node, (glb, cell) in placed.items() if node in movable]
+        # Electrical settings: a slow output, an open drain output, input
+        # thresholds.
+        named = sorted(swapped)
+        outs = [o for o in design.outputs if o in swapped]
+        lines += ['', '[IO Types]', 'layer = OFF;']
+        lines += [f'{n} = {rng.choice(["LVCMOS33", "LVCMOS18", "LVTTL"])}, PIN, -, -;' for n in named if n.startswith('i')]
+        if outs:
+            lines.append(f'{outs[0]} = LVCMOS33_OD, PIN, -, -;')
+        # Defaults for the others; a constraint of a signal the design does
+        # not have is ignored.
+        lines += ['', '[Slewrate]', 'layer = OFF;', 'Default = SLOW;'] + [f'{o} = FAST;' for o in outs[1:3]]
+        lines += ['removed_signal = FAST;', '', '[Pullup]', 'Default = DOWN;']
+        work = root / str(index) / 'locked'
+        work.mkdir(parents=True)
+        (work / 'pins.lci').write_text('\n'.join(lines) + '\n')
+        source = work / 'design.tt4'
+        source.write_text(text)
+        result = run([fitter, source.name, '-lci', 'pins.lci'], work)
+        if result.returncode:
+            # Moving a pin can make a design too large for the GLB; the
+            # fitter must then say so without writing a map.
+            if source.with_suffix('.jed').exists():
+                failures.append(f'{label} with constraints: failed but wrote a fuse map')
+            elif 'does not fit' not in result.stderr:
+                failures.append(f'{label} with constraints: {result.stderr.strip()}')
+            else:
+                print(f'{label} with constraints: {result.stderr.strip()}')
+            continue
+        locked_fits += 1
+        check = run([checker, source.name, 'design.jed', '-lci', 'pins.lci'], work)
+        if check.returncode:
+            failures.append(f'{label} with constraints: lc4k_check: {(check.stderr or check.stdout).strip()}')
+            continue
+        locked, _ = assignments(source.with_suffix('.jed').read_text())
+        if locked != swapped:
+            failures.append(f'{label} with constraints: the fit moved locked pins')
+    print(f'{fitted} generated designs fitted and checked, {locked_fits} of them again with constraints')
+    if fitted < 44 or locked_fits < fitted * 3 // 4:
+        failures.append(f'only {fitted} of 48 generated designs fitted, {locked_fits} with constraints')
+
+    # A fitter PLA naming an LC4000 part, with pins numbered by the PLA.
+    pla = """#AMD TITLE  counter
+#AMD DEVICE  LC4032V-75T44C
+#AMD PIN   7 clk:43 en:0 rst:0 q0:0 q1:2 q2:0 oe:0
+.i 7
+.o 13
+.type f
+.ilb  clk en rst q0 q1 q2 oe
+.ob   q0.REG q0.C q0.CE q0.RE q1.T q1.C q1.CE q1.RE q2.XORL_REG q2.XORR_REG q2.C q2.PR q2.OE
+.phase 1111111111111
+.p 12
+---0--- 1000000000000
+1------ 0100000000000
+-1----- 0010000000000
+--1---- 0001000000000
+---1--- 0000100000000
+1------ 0000010000000
+-1----- 0000001000000
+--1---- 0000000100000
+---11-- 0000000010000
+-----1- 0000000001000
+1------ 0000000000100
+--1---- 0000000000010
+------1 0000000000001
+.e
+"""
+    _, error = fit_and_check(root / 'pla', 'counter.pla', pla, [])
+    if error:
+        failures.append(f'fitter PLA: {error}')
+    else:
+        pins, _ = assignments((root / 'pla' / 'counter.jed').read_text())
+        if pins.get('clk') != '43' or pins.get('q1') != '2':
+            failures.append(f'fitter PLA: pins not kept: {pins}')
+        else:
+            print('fitter PLA for LC4032V-75T44C fitted and checked')
+
+    # Designs that cannot fit: no map, an error.
+    too_many = Design(random.Random(1), 4, 40, 0, {}).build().tt4()
+    rejects = [
+        ('too many outputs', too_many, ['-dev', 'LC4032V-75T44C'], 'macrocells'),
+        ('unknown package', too_many, ['-dev', 'LC4032V-75T999C'], 'package'),
+        ('large die', too_many, ['-dev', 'LC4256V-75T100C'], 'LC4256'),
+    ]
+    for label, text, options, expected in rejects:
+        work = root / 'reject' / label.replace(' ', '_')
+        work.mkdir(parents=True)
+        (work / 'design.tt4').write_text(text)
+        result = run([fitter, 'design.tt4', *options], work)
+        if result.returncode == 0 or (work / 'design.jed').exists():
+            failures.append(f'{label}: fitted')
+        elif expected.lower() not in result.stderr.lower():
+            failures.append(f'{label}: expected "{expected}" in: {result.stderr.strip()}')
+        else:
+            print(f'{label}: rejected ({result.stderr.strip()})')
+
+if failures:
+    print('\n'.join(failures), file=sys.stderr)
+    sys.exit(1)

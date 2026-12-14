@@ -67,7 +67,8 @@ add_subdirectory(third_party/espresso)
 add_library(machxl_frontend src/logic.cpp src/frontend.cpp src/jedec.cpp src/signature.cpp src/simulator.cpp src/simulation_reports.cpp src/simulation_placement.cpp src/settings.cpp src/synthesis.cpp src/fitter_legacy_failure_report.cpp src/fitter_failure_report.cpp src/power_reports.cpp src/fitter_report_data.cpp src/fitter_reports.cpp src/fitter_place_report.cpp src/timing_report.cpp
   src/device_mach111.cpp src/device_mach5.cpp src/fitter.cpp src/fitter_metadata.cpp src/fitter_budget.cpp src/pla_text.cpp src/pla_input.cpp src/fitter_route.cpp src/fitter_inputs.cpp src/fitter_order.cpp
   src/fitter_partition.cpp src/fitter_place.cpp src/device_family.cpp src/fitter_family.cpp src/fitter_family_place.cpp src/fitter_modern_place.cpp src/fitter_modern.cpp src/fitter_mach5.cpp src/fitter_mach5_simulation.cpp src/fitter_mach5_alloc.cpp src/fitter_mach5_route.cpp src/fitter_mach5_place.cpp src/fitter_mach5_report.cpp src/fitter_mach5_place_report.cpp src/fitter_mach5_timing_report.cpp
-  src/optimizer.cpp src/optimizer_bridge.c)
+  src/optimizer.cpp src/optimizer_bridge.c
+  src/lc4k_design.cpp src/fitter_lc4k.cpp src/lc4k/lc4k_dev.c src/lc4k/lc4k_tables.c)
 target_link_libraries(machxl_frontend PRIVATE machxl_espresso)
 target_include_directories(machxl_frontend PUBLIC src ${CMAKE_CURRENT_BINARY_DIR}/generated)
 if(MSVC)
@@ -87,6 +88,9 @@ if(MACHXL_INSTALL)
   install(FILES third_party/espresso/COPYRIGHT
     DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/machxl
     RENAME espresso-COPYRIGHT)
+  install(FILES third_party/re4k/LICENSE-MIT.txt
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/machxl
+    RENAME re4k-LICENSE-MIT.txt)
 endif()
 if(MACHXL_TESTS)
   include(CTest)
@@ -113,6 +117,8 @@ if(MACHXL_TESTS AND BUILD_TESTING)
   add_executable(fitter_device_test tests/fitter_device_test.cpp)
   target_link_libraries(fitter_device_test PRIVATE machxl_frontend)
   add_test(NAME mach111_physical_codec COMMAND fitter_device_test)
+  add_executable(lc4k_check tests/lc4k_check.cpp)
+  target_link_libraries(lc4k_check PRIVATE machxl_frontend)
   add_executable(mach5_device_test tests/mach5_device_test.cpp)
   target_link_libraries(mach5_device_test PRIVATE machxl_frontend)
   add_test(NAME mach5_device_layout COMMAND mach5_device_test)
@@ -246,6 +252,12 @@ if(MACHXL_TESTS AND BUILD_TESTING)
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/archive_compatibility.py $<TARGET_FILE:machxl>)
     add_test(NAME machfitr_pla_input
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/machfitr_pla_reference.py $<TARGET_FILE:machfitr>)
+    add_test(NAME lc4k_fitter
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/lc4k_fitter.py $<TARGET_FILE:machfitr> $<TARGET_FILE:lc4k_check>)
+    # Local designs and the fuse maps they came with: LC4K_CORPUS and LC4K_JEDCOMPARE.
+    add_test(NAME lc4k_corpus
+      COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/lc4k_corpus.py $<TARGET_FILE:machfitr> $<TARGET_FILE:lc4k_check>)
+    set_tests_properties(lc4k_corpus PROPERTIES SKIP_RETURN_CODE 77)
     add_test(NAME machfitr_keeps_jedec
       COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/machfitr_keeps_jedec.py $<TARGET_FILE:machfitr>)
     add_test(NAME lattice_m4_packages

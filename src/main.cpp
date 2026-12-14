@@ -2,6 +2,7 @@
 #include "device_family.hpp"
 #include "fitter.hpp"
 #include "fitter_family.hpp"
+#include "fitter_lc4k.hpp"
 #include "fitter_mach5.hpp"
 #include "fitter_metadata.hpp"
 #include "fitter_modern.hpp"
@@ -27,6 +28,7 @@
 #include <iostream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <utility>
 
@@ -189,10 +191,119 @@ void write_jedec_last(const std::filesystem::path& path, const std::string& text
         throw;
     }
 }
+
+std::string lower_extension(const std::string& path)
+{
+    auto extension = std::filesystem::path(path).extension().string();
+    for (auto& c : extension)
+        c = char(std::tolower(static_cast<unsigned char>(c)));
+    return extension;
+}
+
+// An ispMACH 4000 fit: of a .tt4 PLA, or of a fitter PLA that names an
+// LC4000 part. `options` are the arguments after the input.
+int run_lc4k(const std::string& input_path, const std::vector<std::string>& options)
+{
+    std::string part_name, constraints, reports;
+    machxl::lc4k::FitOptions fit_options;
+    for (std::size_t i = 0; i < options.size(); ++i) {
+        const auto& option = options[i];
+        auto value         = [&]() -> const std::string& {
+            if (++i == options.size())
+                throw machxl::LogicError(option + " requires a value");
+            return options[i];
+        };
+        if (option == "-dev" || option == "-d")
+            part_name = value();
+        else if (option == "-lci")
+            constraints = value();
+        else if (option == "--fitter-reports")
+            reports = value();
+        else if (option == "--spread")
+            fit_options.spread = true;
+        else if (option == "-log")
+            value();
+        else
+            throw machxl::LogicError("option " + option + " is not supported for an ispMACH 4000 fit");
+    }
+    const auto text = read_file(input_path);
+    const auto stem = std::filesystem::path(input_path).stem().string();
+    machxl::lc4k::Design design;
+    std::optional<machxl::lc4k::Part> part;
+    if (lower_extension(input_path) == ".tt4") {
+        design = machxl::lc4k::read_tt4(text, stem);
+    } else {
+        const auto input = machxl::read_machfitr_pla(text);
+        part             = machxl::lc4k::select_part(input.device_label);
+        if (!part)
+            throw machxl::LogicError("unsupported device " + input.device_label);
+        design = machxl::lc4k::design_from_pla(input, *part);
+    }
+    if (!constraints.empty())
+        machxl::lc4k::apply_lci(design, read_file(constraints));
+    if (!part_name.empty())
+        design.part = part_name;
+    if (!part || !part_name.empty() || (!constraints.empty() && design.part != part->label)) {
+        if (design.part.empty())
+            throw machxl::LogicError("no part: name one with -dev or in the [Device] section of -lci");
+        part = machxl::lc4k::select_part(design.part);
+        if (!part)
+            throw machxl::LogicError("unknown ispMACH 4000 part " + design.part);
+    }
+    const auto result = machxl::lc4k::fit(design, *part, fit_options);
+    auto jedec_path   = std::filesystem::path(input_path);
+    jedec_path.replace_extension(".jed");
+    write_jedec_last(jedec_path, machxl::lc4k::jedec_text(result.image, unsigned(part->die().cols)), [&] {
+        if (reports.empty())
+            return;
+        std::filesystem::create_directories(reports);
+        const auto path = std::filesystem::path(reports) / (stem + ".rpt");
+        std::ofstream out(path, std::ios::binary);
+        if (!(out << result.report) || !out.flush())
+            throw machxl::LogicError("Cannot write " + path.string());
+    });
+    return 0;
+}
+
+// The part a fitter PLA names, when it is an ispMACH 4000 part.
+bool names_lc4k_part(const std::string& path)
+{
+    std::ifstream in(path, std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        if (line.compare(0, 5, "#AMD ") != 0)
+            continue;
+        std::istringstream words(line.substr(5));
+        std::string key, value;
+        words >> key >> value;
+        for (auto& c : key)
+            c = char(std::toupper(static_cast<unsigned char>(c)));
+        if (key == "DEVICE") {
+            try {
+                return machxl::lc4k::select_part(value).has_value();
+            } catch (const machxl::LogicError&) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 // MACHFITR mode: fit a PLA that a compiler wrote for MACHFITR and write
 // the JEDEC file beside it, as MACHFITR NAME.PLA [OPTION...] does.
 int run_machfitr(const std::vector<std::string>& args)
 {
+    if (!args.empty() && !args[0].empty() && args[0][0] != '-' && args[0][0] != '+' &&
+        (lower_extension(args[0]) == ".tt4" || names_lc4k_part(args[0]))) {
+        try {
+            return run_lc4k(args[0], {args.begin() + 1, args.end()});
+        } catch (const std::runtime_error& error) {
+            std::cerr << args[0] << ": " << error.what() << '\n';
+            return 1;
+        } catch (const std::exception& error) {
+            std::cerr << args[0] << ": internal error: " << error.what() << '\n';
+            return 1;
+        }
+    }
     const std::string usage =
         "Usage: machfitr input.pla [+r] [+s] [+sh] [+pu] [+e] [+g|-g] [-t] [j=N] [l=N] [x=N] "
         "[-log file] [+p file] [--save-placement file] [--fitter-reports dir]\n";
