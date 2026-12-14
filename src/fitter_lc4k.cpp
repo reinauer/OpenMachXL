@@ -1,0 +1,1993 @@
+#include "fitter_lc4k.hpp"
+#include "logic.hpp"
+#include <algorithm>
+#include <array>
+#include <cstdio>
+#include <functional>
+#include <iomanip>
+#include <map>
+#include <numeric>
+#include <random>
+#include <set>
+#include <sstream>
+
+namespace machxl {
+namespace lc4k {
+namespace {
+constexpr int mcs        = LC4K_MCS;
+constexpr int max_inputs = LC4K_GIS;
+constexpr int max_sum    = 20;  // product terms the clusters of four neighbours give a macrocell
+
+int popcount(unsigned bits)
+{
+    int n = 0;
+    for (; bits; bits &= bits - 1)
+        ++n;
+    return n;
+}
+
+// One product term with a polarity: the value is !product when negated.
+// No literals: the constant true, or false when negated.
+struct Term
+{
+    Product product;
+    bool negated = false;
+    bool operator==(const Term& other) const { return negated == other.negated && product == other.product; }
+    bool operator<(const Term& other) const
+    {
+        return negated != other.negated ? negated < other.negated : product < other.product;
+    }
+    bool is_true() const { return product.empty() && !negated; }
+    bool is_false() const { return product.empty() && negated; }
+};
+
+std::optional<Term> single_term_raw(const Cover& cover);
+
+// The function of a cover as one product term, if it is one: a product,
+// its complement, or a sum of single literals (the complement of the
+// product of their complements), or its complement. A complemented single
+// literal becomes the literal of the other polarity.
+std::optional<Term> single_term(const Cover& cover)
+{
+    auto term = single_term_raw(cover);
+    if (term && term->negated && term->product.size() == 1) {
+        term->product[0].negated = !term->product[0].negated;
+        term->negated            = false;
+    }
+    return term;
+}
+
+std::optional<Term> single_term_raw(const Cover& cover)
+{
+    // Constant false or true: the empty product, negated or not.
+    if (cover.products.empty())
+        return Term{{}, !cover.inverted};
+    if (cover.products.size() == 1)
+        return Term{cover.products[0], cover.inverted};
+    Product product;
+    for (const auto& p : cover.products) {
+        if (p.size() != 1)
+            return std::nullopt;
+        product.push_back({p[0].net, !p[0].negated});
+    }
+    std::sort(product.begin(), product.end());
+    product.erase(std::unique(product.begin(), product.end()), product.end());
+    for (std::size_t i = 1; i < product.size(); ++i)
+        if (product[i].net == product[i - 1].net)
+            return Term{{}, cover.inverted};  // x + !x
+    return Term{std::move(product), !cover.inverted};
+}
+
+enum class ClockKind
+{
+    Block,
+    Term,
+    Shared,
+    Ground
+};
+enum class EnableKind
+{
+    Always,
+    Term,
+    Shared
+};
+enum class InitKind
+{
+    SharedZero,  // the shared init term of the GLB, which is false
+    Shared,
+    Pt3,
+    Pt3Zero
+};
+
+// The macrocell of a signal and how its logic uses it.
+struct Cell
+{
+    int signal      = -1;
+    Storage storage = Storage::Combinatorial;
+    std::vector<Product> sum;
+    std::optional<Product> pt0;  // the XOR term
+    bool invert = false;
+    std::optional<Term> clock, enable, reset, preset, output_enable;
+    // The clock is the pin of this input signal alone, or its complement.
+    int clock_input      = -1;
+    bool clock_input_low = false;
+    bool output          = false;  // drives a pin
+    bool added           = false;  // a node the fit made
+    int fixed_glb        = -1;
+    int fixed_slot       = -1;
+    int fixed_io         = -1;  // the I/O cell of a pin the design fixes
+    // Choices of the fit.
+    int glb = -1, slot = -1, io = -1;
+    ClockKind clock_kind   = ClockKind::Ground;
+    int block_clock        = -1;
+    EnableKind enable_kind = EnableKind::Always;
+    InitKind init_kind     = InitKind::SharedZero;
+    bool init_set          = false;
+    std::optional<Term> init_term, async_term;
+    unsigned controls = 0;  // the terms 0-4 of its cluster that serve controls
+    std::array<std::optional<Term>, 5> control_terms;
+    int index() const { return 16 * glb + slot; }
+};
+
+struct GlbPlan
+{
+    std::vector<int> cells;
+    int bclk[2] = {3, 3};  // GLB fields BCLK01, BCLK23
+    std::optional<Term> shared_clock, shared_init;
+    // For every cluster: the macrocell (slot) its sum goes to; whether
+    // the allocator passes on to slot + 4.
+    std::array<int, mcs> steer{};
+    std::array<bool, mcs> wide{};
+    // The product terms of the GLB: 83, nullopt for a cleared term.
+    std::array<std::optional<Product>, LC4K_PTS> terms;
+    std::array<int, mcs> at{};  // the cell in each slot, -1 for none
+    // Routing: per GLB input the net it carries and the source.
+    std::array<int, max_inputs> gi_net{}, gi_source{};
+};
+
+class Fitter
+{
+   public:
+    Fitter(const Design& design, const Part& part, const FitOptions& options)
+        : design_(design), part_(part), die_(part.die()), options_(options)
+    {
+    }
+
+    FitResult run()
+    {
+        check_part();
+        map_cells();
+        prune();
+        lock_pins();
+        std::string failure;
+        bool fitted = false;
+        for (int attempt = 0; attempt < 40 && !fitted; ++attempt) {
+            try {
+                if (!partition(attempt))
+                    throw LogicError(partition_failure_);
+                if (!allocate_all())
+                    continue;
+                if (!route_all()) {
+                    failure = route_failure_;
+                    continue;
+                }
+                fitted = true;
+            } catch (const LogicError& error) {
+                failure = error.what();
+                if (attempt == 0 && failure.find("does not fit") == std::string::npos)
+                    throw;
+                break;
+            }
+        }
+        if (!fitted)
+            throw LogicError(failure.empty() ? "the design does not fit " + part_.part_name() : failure);
+        FitResult result;
+        result.image  = encode();
+        result.stats  = stats();
+        result.report = report(result.stats);
+        return result;
+    }
+
+   private:
+    const Design design_;
+    Design work_;
+    Part part_;
+    const Lc4kDie& die_;
+    FitOptions options_;
+    std::vector<Cell> cells_;
+    std::vector<int> cell_of_;  // per signal: its cell or -1
+    std::vector<int> pin_of_;   // per signal: its package pin or -1
+    std::vector<int> pin_signal_;
+    std::vector<int> io_signal_;  // per I/O cell: the signal of its pin
+    std::vector<int> locked_inputs_;
+    std::vector<GlbPlan> plans_;
+    std::vector<std::set<int>> forbidden_;  // per cell: GLBs it does not fit
+    std::string partition_failure_, route_failure_;
+    int control_failure_ = -1;  // the cell whose controls a GLB could not give
+    std::mt19937 random_{1};
+
+    int glbs() const { return die_.n_glbs; }
+    int cells_total() const { return die_.n_glbs * mcs; }
+    const Lc4kPin& pin(int index) const { return part_.package->pins[index]; }
+    const Signal& signal(int s) const { return work_.signals[std::size_t(s)]; }
+
+    std::string cell_name(int cell) const
+    {
+        char text[16];
+        lc4k_cell_name(cell, text, sizeof text);
+        return text;
+    }
+
+    void check_part()
+    {
+        if (die_.n_glbs > 8)
+            throw LogicError(part_.part_name() +
+                             ": the fitter supports LC4032, LC4064 and LC4128 parts; "
+                             "LC4256, LC4384 and LC4512 parts are not supported yet");
+        work_ = design_;
+        cell_of_.assign(work_.signals.size(), -1);
+        pin_of_.assign(work_.signals.size(), -1);
+        pin_signal_.assign(std::size_t(part_.package->n_pins), -1);
+        io_signal_.assign(std::size_t(cells_total()), -1);
+    }
+
+    // ---- logic --------------------------------------------------------
+    // A node that computes `cover`, for a control that one term cannot
+    // give; its output is the literal returned.
+    Literal add_node(const Cover& cover, const std::string& base)
+    {
+        std::string name = base;
+        for (int n = 2; work_.find(name) >= 0; ++n)
+            name = base + "_" + std::to_string(n);
+        const int s       = work_.add(name, false);
+        auto& node        = work_.signals[std::size_t(s)];
+        node.storage      = Storage::Combinatorial;
+        node.data         = cover;
+        node.data.present = true;
+        cell_of_.push_back(-1);
+        pin_of_.push_back(-1);
+        Cell cell;
+        cell.signal = s;
+        cell.added  = true;
+        map_data(cell, node.data, Cover{});
+        cell_of_[std::size_t(s)] = int(cells_.size());
+        cells_.push_back(std::move(cell));
+        return {work_.net(s, NetKind::Feedback), false};
+    }
+
+    Term control(const Cover& cover, const std::string& name, const std::string& what)
+    {
+        if (auto term = single_term(cover))
+            return *term;
+        return Term{{add_node(cover, name + "_" + what)}, false};
+    }
+
+    void map_data(Cell& cell, const Cover& data, const Cover& exclusive)
+    {
+        if (exclusive.present) {
+            cell.invert = data.inverted != exclusive.inverted;
+            auto plain  = [](const Cover& c) {
+                Cover p    = c;
+                p.inverted = false;
+                return p;
+            };
+            const auto other = single_term(plain(exclusive));
+            const auto first = single_term(plain(data));
+            if (other && !other->negated) {
+                cell.pt0 = other->product;
+                cell.sum = data.products;
+            } else if (first && !first->negated) {
+                cell.pt0 = first->product;
+                cell.sum = exclusive.products;
+            } else {
+                // Neither half is one product term: the smaller one becomes
+                // a node, read by the XOR term.
+                const bool left = data.products.size() <= exclusive.products.size();
+                cell.pt0        = Product{add_node(plain(left ? data : exclusive), signal(cell.signal).name + "_X")};
+                cell.sum        = (left ? exclusive : data).products;
+            }
+            return;
+        }
+        cell.invert = data.inverted;
+        if (data.products.size() == 1)
+            cell.pt0 = data.products[0];
+        else
+            cell.sum = data.products;
+    }
+
+    void map_cells()
+    {
+        const auto count = work_.signals.size();
+        for (std::size_t s = 0; s < count; ++s) {
+            if (!work_.signals[s].has_logic())
+                continue;
+            Cell cell;
+            cell.signal  = int(s);
+            cell.storage = work_.signals[s].storage;
+            cell.output  = work_.signals[s].pin;
+            cell_of_[s]  = int(cells_.size());
+            cells_.push_back(cell);
+        }
+        for (std::size_t i = 0; i < cells_.size(); ++i) {
+            if (cells_[i].added)
+                continue;
+            const int s      = cells_[i].signal;
+            const auto sig   = signal(s);  // a copy: adding nodes grows the list
+            Cell cell        = cells_[i];
+            const auto& name = sig.name;
+            map_data(cell, sig.data, sig.exclusive);
+            if (sig.clock.present) {
+                auto term = control(sig.clock, name, "C");
+                if (term.product.size() == 1) {
+                    const auto& net = work_.nets[std::size_t(term.product[0].net)];
+                    if (net.kind == NetKind::Pad && !signal(net.signal).has_logic()) {
+                        cell.clock_input     = net.signal;
+                        cell.clock_input_low = term.product[0].negated != term.negated;
+                    }
+                }
+                cell.clock = term;
+            }
+            auto optional_control = [&](const Cover& cover, const char* what) -> std::optional<Term> {
+                if (!cover.present)
+                    return std::nullopt;
+                return control(cover, name, what);
+            };
+            cell.enable = optional_control(sig.enable, "CE");
+            // Term 3 and term 2 have no polarity of their own: a
+            // complemented product becomes a node.
+            auto init_control = [&](const Cover& cover, const char* what) -> std::optional<Term> {
+                auto term = optional_control(cover, what);
+                if (term && term->negated && !term->product.empty())
+                    term = Term{{add_node(cover, name + "_" + what)}, false};
+                return term;
+            };
+            cell.reset         = init_control(sig.reset, "AR");
+            cell.preset        = init_control(sig.preset, "AP");
+            cell.output_enable = optional_control(sig.output_enable, "OE");
+            if (cell.enable && cell.enable->is_true())
+                cell.enable.reset();
+            if (cell.reset && cell.reset->is_false())
+                cell.reset.reset();
+            if (cell.preset && cell.preset->is_false())
+                cell.preset.reset();
+            if (cell.output_enable && cell.output_enable->is_true())
+                cell.output_enable.reset();
+            cells_[i] = std::move(cell);
+        }
+    }
+
+    // The nets a cell reads.
+    std::set<int> reads(const Cell& cell) const
+    {
+        std::set<int> nets;
+        auto add = [&](const Product& p) {
+            for (const auto& l : p)
+                nets.insert(l.net);
+        };
+        for (const auto& p : cell.sum)
+            add(p);
+        if (cell.pt0)
+            add(*cell.pt0);
+        for (const auto* t : {&cell.clock, &cell.enable, &cell.reset, &cell.preset, &cell.output_enable})
+            if (*t)
+                add((*t)->product);
+        return nets;
+    }
+
+    // Nodes that nothing reads and that drive no pin take no macrocell.
+    void prune()
+    {
+        for (bool changed = true; changed;) {
+            changed = false;
+            std::set<int> read;
+            for (const auto& cell : cells_)
+                if (cell.signal >= 0)
+                    for (int net : reads(cell))
+                        read.insert(work_.nets[std::size_t(net)].signal);
+            for (auto& cell : cells_) {
+                if (cell.signal < 0 || cell.output || read.count(cell.signal))
+                    continue;
+                cell_of_[std::size_t(cell.signal)] = -1;
+                cell.signal                        = -1;
+                changed                            = true;
+            }
+        }
+        std::vector<Cell> kept;
+        for (auto& cell : cells_)
+            if (cell.signal >= 0) {
+                cell_of_[std::size_t(cell.signal)] = int(kept.size());
+                kept.push_back(std::move(cell));
+            }
+        cells_ = std::move(kept);
+        if (int(cells_.size()) > cells_total())
+            throw LogicError("the design needs " + std::to_string(cells_.size()) + " macrocells, " + part_.part_name() +
+                             " has " + std::to_string(cells_total()) + ": the design does not fit");
+    }
+
+    // ---- pins ---------------------------------------------------------
+    bool read_as_input(int s) const
+    {
+        for (const auto& cell : cells_)
+            for (int net : reads(cell))
+                if (work_.nets[std::size_t(net)].signal == s && work_.nets[std::size_t(net)].kind == NetKind::Pad)
+                    return true;
+        return false;
+    }
+
+    void take_pin(int s, int index)
+    {
+        const auto& p   = pin(index);
+        const auto& sig = signal(s);
+        if (pin_signal_[std::size_t(index)] >= 0)
+            throw LogicError(sig.name + ": pin " + p.name + " is taken by " +
+                             signal(pin_signal_[std::size_t(index)]).name);
+        pin_signal_[std::size_t(index)] = s;
+        pin_of_[std::size_t(s)]         = index;
+        if (p.kind == LC4K_PAD_IO)
+            io_signal_[p.index] = s;
+    }
+
+    void lock_pins()
+    {
+        for (std::size_t s = 0; s < work_.signals.size(); ++s) {
+            const auto& sig = work_.signals[s];
+            if (!sig.pin || sig.location.empty())
+                continue;
+            const int index = find_pin(part_, sig.location);
+            if (index < 0)
+                throw LogicError(sig.name + ": " + part_.part_name() + " has no pin " + sig.location);
+            const auto& p    = pin(index);
+            const bool logic = sig.has_logic();
+            if (p.kind != LC4K_PAD_IO && (logic || (p.kind != LC4K_PAD_CLK && p.kind != LC4K_PAD_IN)))
+                throw LogicError(sig.name + ": pin " + std::string(p.name) + " is no " +
+                                 (logic ? "I/O pin" : "input pin"));
+            if (logic && p.input_only)
+                throw LogicError(sig.name + ": pin " + std::string(p.name) + " is an input only");
+            take_pin(int(s), index);
+            if (logic) {
+                auto& cell     = cells_[std::size_t(cell_of_[s])];
+                cell.fixed_io  = p.index;
+                cell.fixed_glb = p.index / mcs;
+            }
+        }
+        for (auto& cell : cells_) {
+            const auto& sig = signal(cell.signal);
+            if (sig.cell >= 0) {
+                if (sig.cell >= cells_total())
+                    throw LogicError(sig.name + ": " + part_.part_name() + " has no macrocell " + cell_name(sig.cell));
+                if (cell.fixed_glb >= 0 && cell.fixed_glb != sig.cell / mcs)
+                    throw LogicError(sig.name + ": its pin and its macrocell lie in different GLBs");
+                cell.fixed_glb  = sig.cell / mcs;
+                cell.fixed_slot = sig.cell % mcs;
+            }
+            if (sig.glb >= 0 && !sig.pin) {
+                if (sig.glb >= glbs())
+                    throw LogicError(sig.name + ": " + part_.part_name() + " has no GLB " + std::to_string(sig.glb));
+                if (cell.fixed_glb >= 0 && cell.fixed_glb != sig.glb)
+                    throw LogicError(sig.name + ": two GLBs");
+                cell.fixed_glb = sig.glb;
+            }
+        }
+        // Inputs that clock registers alone get the clock pins first.
+        std::map<int, int> clocks;
+        for (const auto& cell : cells_)
+            if (cell.clock_input >= 0)
+                ++clocks[cell.clock_input];
+        std::vector<std::pair<int, int>> order;
+        for (const auto& [s, n] : clocks)
+            if (pin_of_[std::size_t(s)] < 0)
+                order.emplace_back(-n, s);
+        std::sort(order.begin(), order.end());
+        for (const auto& entry : order) {
+            const int s = entry.second;
+            for (int i = 0; i < part_.package->n_pins; ++i)
+                if (pin(i).kind == LC4K_PAD_CLK && pin_signal_[std::size_t(i)] < 0) {
+                    take_pin(s, i);
+                    break;
+                }
+        }
+    }
+
+    // The clock pin of an input, or -1.
+    int clock_pin_of(int s) const
+    {
+        const int index = pin_of_[std::size_t(s)];
+        return index >= 0 && pin(index).kind == LC4K_PAD_CLK ? pin(index).index : -1;
+    }
+
+    // ---- partition ----------------------------------------------------
+    // The product terms a cell takes at most, its controls in its own
+    // cluster included.
+    int term_estimate(const Cell& cell) const
+    {
+        int n = int(cell.sum.size()) + (cell.pt0 ? 1 : 0);
+        if (cell.clock && !(cell.clock_input >= 0 && clock_pin_of(cell.clock_input) >= 0))
+            ++n;
+        if (cell.enable || (cell.reset && cell.preset))
+            ++n;
+        if (cell.output_enable)
+            ++n;
+        return n;
+    }
+
+    // The nets a cell needs as GLB inputs.
+    std::set<int> inputs_of(const Cell& cell) const
+    {
+        auto nets = reads(cell);
+        if (cell.clock_input >= 0 && clock_pin_of(cell.clock_input) >= 0 && cell.clock &&
+            cell.clock->product.size() == 1) {
+            const int net = cell.clock->product[0].net;
+            bool other    = false;
+            for (const auto* t : {&cell.enable, &cell.reset, &cell.preset, &cell.output_enable})
+                if (*t)
+                    for (const auto& l : (*t)->product)
+                        other |= l.net == net;
+            for (const auto& p : cell.sum)
+                for (const auto& l : p)
+                    other |= l.net == net;
+            if (cell.pt0)
+                for (const auto& l : *cell.pt0)
+                    other |= l.net == net;
+            if (!other)
+                nets.erase(net);
+        }
+        return nets;
+    }
+
+    // I/O cells of a GLB an output can use.
+    int output_capacity(int g) const
+    {
+        int n = 0;
+        for (int i = 0; i < part_.package->n_pins; ++i) {
+            const auto& p = pin(i);
+            if (p.kind == LC4K_PAD_IO && !p.input_only && int(p.index) / mcs == g) {
+                const int s = pin_signal_[std::size_t(i)];
+                if (s < 0 || signal(s).has_logic())
+                    ++n;
+            }
+        }
+        return n;
+    }
+
+    bool partition(int attempt)
+    {
+        const int n = int(cells_.size());
+        forbidden_.resize(std::size_t(n));
+        std::vector<std::set<int>> needs(cells_.size());
+        std::vector<int> terms(cells_.size()), clusters(cells_.size());
+        for (int c = 0; c < n; ++c) {
+            needs[std::size_t(c)] = inputs_of(cells_[std::size_t(c)]);
+            terms[std::size_t(c)] = term_estimate(cells_[std::size_t(c)]);
+            // A sum takes whole clusters of five terms.
+            clusters[std::size_t(c)] = (int(cells_[std::size_t(c)].sum.size()) + 4) / 5;
+        }
+        struct Load
+        {
+            int cells = 0, outputs = 0, terms = 0, clusters = 0;
+            std::map<int, int> nets;
+        };
+        std::vector<Load> loads(static_cast<std::size_t>(glbs()));
+        std::vector<int> capacity(static_cast<std::size_t>(glbs()));
+        for (int g = 0; g < glbs(); ++g)
+            capacity[std::size_t(g)] = output_capacity(g);
+        const int term_limit    = 80 - 2 * std::min(attempt, 10);
+        const int cluster_limit = mcs - std::min(attempt / 4, 3);
+        auto fits               = [&](int c, int g) {
+            const auto& cell = cells_[std::size_t(c)];
+            const auto& load = loads[std::size_t(g)];
+            if (forbidden_[std::size_t(c)].count(g))
+                return false;
+            if (load.cells >= mcs || (cell.output && load.outputs >= capacity[std::size_t(g)]))
+                return false;
+            if (load.terms + terms[std::size_t(c)] > term_limit ||
+                load.clusters + clusters[std::size_t(c)] > cluster_limit)
+                return false;
+            int added = 0;
+            for (int net : needs[std::size_t(c)])
+                added += !load.nets.count(net);
+            return int(load.nets.size()) + added <= max_inputs - (attempt > 3 ? 2 : 0);
+        };
+        auto place = [&](int c, int g, int sign) {
+            auto& load       = loads[std::size_t(g)];
+            const auto& cell = cells_[std::size_t(c)];
+            load.cells += sign;
+            load.outputs += cell.output ? sign : 0;
+            load.terms += sign * terms[std::size_t(c)];
+            load.clusters += sign * clusters[std::size_t(c)];
+            for (int net : needs[std::size_t(c)]) {
+                auto& count = load.nets[net];
+                count += sign;
+                if (!count)
+                    load.nets.erase(net);
+            }
+            cells_[std::size_t(c)].glb = sign > 0 ? g : -1;
+        };
+        std::vector<int> order;
+        for (int c = 0; c < n; ++c) {
+            cells_[std::size_t(c)].glb = -1;
+            if (cells_[std::size_t(c)].fixed_glb >= 0)
+                place(c, cells_[std::size_t(c)].fixed_glb, 1);
+            else
+                order.push_back(c);
+        }
+        for (int g = 0; g < glbs(); ++g) {
+            const auto& load = loads[std::size_t(g)];
+            if (load.cells > mcs || load.outputs > capacity[std::size_t(g)])
+                throw LogicError("the pins and nodes fixed in GLB " + std::string(1, char('A' + g)) +
+                                 " need more macrocells than it has: the design does not fit");
+        }
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
+            return needs[std::size_t(a)].size() + std::size_t(terms[std::size_t(a)]) >
+                   needs[std::size_t(b)].size() + std::size_t(terms[std::size_t(b)]);
+        });
+        if (attempt > 0) {
+            // Later attempts: another order, so that another partition comes up.
+            std::shuffle(order.begin() + std::min<std::ptrdiff_t>(order.size(), attempt % 3), order.end(), random_);
+        }
+        const bool spread = options_.spread || attempt % 2 == 1;
+        auto cost         = [&](int c, int g) {
+            int added = 0;
+            for (int net : needs[std::size_t(c)])
+                added += !loads[std::size_t(g)].nets.count(net);
+            const auto& load = loads[std::size_t(g)];
+            // Packing: new inputs first, then the fuller GLB; spreading:
+            // the emptier GLB, then new inputs.
+            return spread ? (load.cells * 4 + load.terms / 4) * 100 + added
+                          : added * 1000 - (load.cells ? 50 : 0) + load.terms + load.cells;
+        };
+        for (int c : order) {
+            int best = -1, best_cost = 0;
+            for (int g = 0; g < glbs(); ++g) {
+                if (!fits(c, g))
+                    continue;
+                const int k = cost(c, g);
+                if (best < 0 || k < best_cost) {
+                    best      = g;
+                    best_cost = k;
+                }
+            }
+            if (best < 0) {
+                partition_failure_ = signal(cells_[std::size_t(c)].signal).name +
+                                     " finds no GLB with room for it: the design does not fit " + part_.part_name();
+                return false;
+            }
+            place(c, best, 1);
+        }
+        // Moves that save GLB inputs.
+        for (int pass = 0; pass < 4; ++pass) {
+            bool moved = false;
+            for (int c : order) {
+                const int from = cells_[std::size_t(c)].glb;
+                int saved      = 0;
+                for (int net : needs[std::size_t(c)])
+                    saved += loads[std::size_t(from)].nets.at(net) == 1;
+                place(c, from, -1);
+                int best = from, best_gain = 0;
+                for (int g = 0; g < glbs(); ++g) {
+                    if (g == from || !fits(c, g) || (!spread && loads[std::size_t(g)].cells == 0))
+                        continue;
+                    int added = 0;
+                    for (int net : needs[std::size_t(c)])
+                        added += !loads[std::size_t(g)].nets.count(net);
+                    if (saved - added > best_gain) {
+                        best      = g;
+                        best_gain = saved - added;
+                    }
+                }
+                place(c, best, 1);
+                moved |= best != from;
+            }
+            if (!moved)
+                break;
+        }
+        return true;
+    }
+
+    // ---- GLB allocation -----------------------------------------------
+    // Steering of the clusters: for every cluster the macrocell its sum
+    // goes to, -2, 0, +1 or -1 off, such that every allocator gets the
+    // terms `need` asks for, from clusters with `avail` terms each.
+    static std::optional<std::array<int, mcs>> steer(const std::array<int, mcs>& need,
+                                                     const std::array<int, mcs>& avail)
+    {
+        for (int n : need)
+            if (n > max_sum)
+                return std::nullopt;
+        // seen[c][a][b][d]: no solution from cluster c with the allocators
+        // c - 2, c - 1, c still needing a, b, d.
+        std::vector<char> seen(std::size_t(mcs) * 21 * 21 * 21);
+        std::array<int, mcs> choice{};
+        static const int offsets[4]                   = {0, 1, -1, -2};
+        std::function<bool(int, int, int, int)> solve = [&](int c, int a, int b, int d) -> bool {
+            if (c == mcs)
+                return a == 0 && b == 0 && d == 0;
+            const std::size_t key =
+                ((std::size_t(c) * 21 + std::size_t(a)) * 21 + std::size_t(b)) * 21 + std::size_t(d);
+            if (seen[key])
+                return false;
+            int rem[4] = {a, b, d, c + 1 < mcs ? need[std::size_t(c + 1)] : 0};
+            for (int offset : offsets) {
+                const int target = c + offset;
+                if (target < 0 || target >= mcs)
+                    continue;
+                int r[4]   = {rem[0], rem[1], rem[2], rem[3]};
+                auto& slot = r[target - (c - 2)];
+                slot       = std::max(0, slot - avail[std::size_t(c)]);
+                if (r[0] != 0)
+                    continue;
+                choice[std::size_t(c)] = target;
+                if (solve(c + 1, r[1], r[2], r[3]))
+                    return true;
+            }
+            seen[key] = 1;
+            return false;
+        };
+        if (!solve(0, 0, 0, need[0]))
+            return std::nullopt;
+        return choice;
+    }
+
+    // The controls of a cell once the shared terms of its GLB are known:
+    // which of its terms 0-4 they take.
+    bool assign_controls(Cell& cell, const GlbPlan& plan) const
+    {
+        cell.controls = 0;
+        cell.control_terms.fill(std::nullopt);
+        auto use = [&](int k, const Term& term) {
+            if (cell.controls & (1u << k))
+                return false;
+            cell.controls |= 1u << k;
+            cell.control_terms[std::size_t(k)] = term;
+            return true;
+        };
+        if (cell.pt0)
+            use(0, Term{*cell.pt0, false});
+        cell.clock_kind  = ClockKind::Ground;
+        cell.enable_kind = EnableKind::Always;
+        cell.init_kind   = InitKind::SharedZero;
+        cell.init_set    = false;
+        cell.init_term.reset();
+        cell.async_term.reset();
+        const bool storage = cell.storage != Storage::Combinatorial;
+        if (storage) {
+            const int clk    = cell.clock_input >= 0 ? clock_pin_of(cell.clock_input) : -1;
+            cell.block_clock = -1;
+            if (clk >= 0)
+                for (int b = 0; b < 4; ++b)
+                    if (block_clock_value(plan, b) == std::make_pair(clk, cell.clock_input_low))
+                        cell.block_clock = b;
+            if (cell.block_clock >= 0)
+                cell.clock_kind = ClockKind::Block;
+            else if (cell.clock->is_false())
+                cell.clock_kind = ClockKind::Ground;
+            else if (plan.shared_clock && *plan.shared_clock == *cell.clock)
+                cell.clock_kind = ClockKind::Shared;
+            else {
+                cell.clock_kind = ClockKind::Term;
+                use(1, Term{cell.clock->product, false});
+            }
+            // Set and reset: one by term 3 or the shared term, the other
+            // by term 2, which drives the complement of the init state.
+            std::optional<Term> init, other;
+            bool set = false;
+            if (cell.reset && plan.shared_init && *plan.shared_init == *cell.reset) {
+                cell.init_kind = InitKind::Shared;
+                other          = cell.preset;
+            } else if (cell.preset && plan.shared_init && *plan.shared_init == *cell.preset) {
+                cell.init_kind = InitKind::Shared;
+                set            = true;
+                other          = cell.reset;
+            } else if (cell.reset || cell.preset) {
+                cell.init_kind = InitKind::Pt3;
+                set            = !cell.reset;
+                init           = cell.reset ? cell.reset : cell.preset;
+                other          = cell.reset ? cell.preset : std::nullopt;
+            } else {
+                cell.init_kind = plan.shared_init ? InitKind::Pt3Zero : InitKind::SharedZero;
+            }
+            cell.init_set = set;
+            if (cell.init_kind == InitKind::Pt3) {
+                if (init->negated) {
+                    // Term 3 has no polarity: a complemented term needs the
+                    // shared term or a node.
+                    return false;
+                }
+                cell.init_term = init;
+                use(3, *init);
+            } else if (cell.init_kind == InitKind::Pt3Zero) {
+                use(3, Term{{}, true});
+            }
+            if (other) {
+                if (other->negated)
+                    return false;
+                cell.async_term = other;
+                if (!use(2, *other))
+                    return false;
+            }
+            if (cell.enable) {
+                if (plan.shared_clock && *plan.shared_clock == *cell.enable)
+                    cell.enable_kind = EnableKind::Shared;
+                else {
+                    cell.enable_kind = EnableKind::Term;
+                    if (!use(2, Term{cell.enable->product, false}))
+                        return false;
+                }
+            }
+        }
+        if (cell.output_enable && !cell.output_enable->is_false())
+            use(4, Term{cell.output_enable->product, false});
+        return true;
+    }
+
+    // Block clock b of a plan as (clock pin, complemented).
+    static std::pair<int, bool> block_clock_value(const GlbPlan& plan, int b)
+    {
+        const int pair = b / 2, v = plan.bclk[pair];
+        const int a = 2 * pair, c = 2 * pair + 1;
+        if (b % 2 == 0)
+            return v & 1 ? std::make_pair(a, false) : std::make_pair(c, true);
+        return v & 2 ? std::make_pair(c, false) : std::make_pair(a, true);
+    }
+
+    // The shared terms and block clocks of a GLB.
+    void plan_controls(GlbPlan& plan)
+    {
+        // Block clocks: for each pair of clock pins the setting that serves
+        // the most registers.
+        std::map<std::pair<int, bool>, int> wanted;
+        for (int c : plan.cells) {
+            const auto& cell = cells_[std::size_t(c)];
+            if (cell.storage == Storage::Combinatorial || cell.clock_input < 0)
+                continue;
+            const int clk = clock_pin_of(cell.clock_input);
+            if (clk >= 0)
+                ++wanted[{clk, cell.clock_input_low}];
+        }
+        for (int pair = 0; pair < 2; ++pair) {
+            int best = 3, best_count = -1;
+            for (int v = 3; v >= 0; --v) {
+                GlbPlan probe;
+                probe.bclk[pair] = v;
+                std::set<std::pair<int, bool>> served;
+                for (int b = 2 * pair; b < 2 * pair + 2; ++b)
+                    served.insert(block_clock_value(probe, b));
+                int count = 0;
+                for (const auto& value : served)
+                    if (auto f = wanted.find(value); f != wanted.end())
+                        count += f->second;
+                if (count > best_count) {
+                    best       = v;
+                    best_count = count;
+                }
+            }
+            plan.bclk[pair] = best;
+        }
+        // The shared clock term: the clock or clock enable term most cells
+        // use, among those the block clocks do not give.
+        std::map<Term, int> clocks;
+        for (int c : plan.cells) {
+            const auto& cell = cells_[std::size_t(c)];
+            if (cell.storage == Storage::Combinatorial)
+                continue;
+            const int clk = cell.clock_input >= 0 ? clock_pin_of(cell.clock_input) : -1;
+            bool block    = false;
+            for (int b = 0; b < 4 && clk >= 0; ++b)
+                block |= block_clock_value(plan, b) == std::make_pair(clk, cell.clock_input_low);
+            if (!block && cell.clock && !cell.clock->is_false())
+                ++clocks[*cell.clock];
+            // A register with both a reset and a preset has term 2 for one
+            // of them: its clock enable must be the shared term.
+            if (cell.enable)
+                clocks[*cell.enable] += cell.reset && cell.preset ? 1000 : 1;
+        }
+        plan.shared_clock.reset();
+        int best = 0;
+        for (const auto& [term, count] : clocks)
+            if (count > best) {
+                best              = count;
+                plan.shared_clock = term;
+            }
+        // The shared init term: the reset or preset most registers use, when
+        // that saves more terms than the registers without one lose.
+        std::map<Term, int> inits;
+        int bare = 0;
+        for (int c : plan.cells) {
+            const auto& cell = cells_[std::size_t(c)];
+            if (cell.storage == Storage::Combinatorial)
+                continue;
+            if (!cell.reset && !cell.preset)
+                ++bare;
+            if (cell.reset)
+                ++inits[*cell.reset];
+            if (cell.preset && !(cell.reset && *cell.reset == *cell.preset))
+                ++inits[*cell.preset];
+        }
+        plan.shared_init.reset();
+        best        = 0;
+        bool needed = false;  // a register whose term 3 cannot take its init
+        for (int c : plan.cells) {
+            const auto& cell = cells_[std::size_t(c)];
+            needed |= cell.storage != Storage::Combinatorial &&
+                      ((cell.reset && cell.reset->negated) || (cell.preset && cell.preset->negated));
+        }
+        for (const auto& [term, count] : inits)
+            if (count > best && (count > bare || needed || term.negated)) {
+                best             = count;
+                plan.shared_init = term;
+            }
+    }
+
+    // The I/O cells that outputs of GLB g may take: those of pins the
+    // design leaves open.
+    std::vector<int> free_io_of(int g) const
+    {
+        std::vector<int> free_io;
+        for (int i = 0; i < part_.package->n_pins; ++i) {
+            const auto& p = pin(i);
+            if (p.kind == LC4K_PAD_IO && !p.input_only && int(p.index) / mcs == g && pin_signal_[std::size_t(i)] < 0)
+                free_io.push_back(int(p.index));
+        }
+        return free_io;
+    }
+
+    // Whether the output routing of macrocell `slot` reaches I/O cell `io`.
+    bool reaches(int slot, int io) const { return (slot - int(die_.orp_base[io % mcs]) + 2 * mcs) % mcs < 8; }
+
+    // Places the cells of a GLB in its macrocells and steers the clusters.
+    bool allocate(int g, int attempts)
+    {
+        auto& plan = plans_[std::size_t(g)];
+        plan.cells.clear();
+        for (int c = 0; c < int(cells_.size()); ++c)
+            if (cells_[std::size_t(c)].glb == g)
+                plan.cells.push_back(c);
+        plan.at.fill(-1);
+        plan.wide.fill(false);
+        plan_controls(plan);
+        for (int c : plan.cells)
+            if (!assign_controls(cells_[std::size_t(c)], plan)) {
+                control_failure_ = c;
+                return false;
+            }
+        const auto free_io     = free_io_of(g);
+        std::vector<int> order = plan.cells;
+        auto need_of           = [&](int c) { return int(cells_[std::size_t(c)].sum.size()); };
+        std::sort(order.begin(), order.end(), [&](int a, int b) {
+            const auto& x = cells_[std::size_t(a)];
+            const auto& y = cells_[std::size_t(b)];
+            if ((x.fixed_slot >= 0) != (y.fixed_slot >= 0))
+                return x.fixed_slot >= 0;
+            if ((x.fixed_io >= 0) != (y.fixed_io >= 0))
+                return x.fixed_io >= 0;
+            return need_of(a) > need_of(b);
+        });
+        auto reaches = [&](int slot, int io) { return this->reaches(slot, io); };
+        for (int attempt = 0; attempt < attempts; ++attempt) {
+            // How many SuperWIDE helpers a sum gets: the terms its own
+            // allocator keeps, and the terms a helper gives, vary between
+            // attempts.
+            static const int keeps[3] = {20, 15, 10};
+            const int keep            = keeps[attempt % 3];
+            const int give            = attempt % 2 ? 15 : 20;
+            auto helpers_for          = [&](int c) {
+                const int need = need_of(c);
+                if (need <= keep)
+                    return 0;
+                return std::min(3, (need - keep + give - 1) / give);
+            };
+            std::array<int, mcs> at;
+            at.fill(-1);
+            std::array<int, mcs> reserved;  // slots whose allocator helps the cell in that slot
+            reserved.fill(-1);
+            std::vector<int> ranked = order;
+            std::stable_sort(ranked.begin(), ranked.end(), [&](int a, int b) {
+                // Fixed cells, then sums with helpers, then the rest; cells
+                // without a sum last, for the helper slots.
+                auto rank = [&](int c) {
+                    const auto& cell = cells_[std::size_t(c)];
+                    if (cell.fixed_slot >= 0)
+                        return 0;
+                    if (helpers_for(c))
+                        return 1;
+                    if (cell.fixed_io >= 0)
+                        return 2;
+                    return need_of(c) ? 3 : 4;
+                };
+                return rank(a) < rank(b);
+            });
+            bool placed = true;
+            for (int c : ranked) {
+                auto& cell        = cells_[std::size_t(c)];
+                const int h       = helpers_for(c);
+                const bool no_sum = need_of(c) == 0;
+                // A helper slot holds nothing or a cell without a sum.
+                auto helper_ok = [&](int slot) {
+                    if (reserved[std::size_t(slot)] >= 0)
+                        return false;
+                    return at[std::size_t(slot)] < 0 || need_of(at[std::size_t(slot)]) == 0;
+                };
+                std::vector<int> slots;
+                for (int s = 0; s < mcs; ++s) {
+                    if (at[std::size_t(s)] >= 0)
+                        continue;
+                    if (cell.fixed_slot >= 0 && s != cell.fixed_slot)
+                        continue;
+                    if (cell.fixed_io >= 0 && !reaches(s, cell.fixed_io))
+                        continue;
+                    if (reserved[std::size_t(s)] >= 0 && !no_sum)
+                        continue;
+                    bool ok = true;
+                    for (int k = 1; k <= h && ok; ++k)
+                        ok = helper_ok((s - 4 * k + 2 * mcs) % mcs);
+                    if (ok)
+                        slots.push_back(s);
+                }
+                if (slots.empty() && h > 0) {
+                    // No room for the helpers: place it without them.
+                    for (int s = 0; s < mcs; ++s)
+                        if (at[std::size_t(s)] < 0 && reserved[std::size_t(s)] < 0 &&
+                            (cell.fixed_slot < 0 || s == cell.fixed_slot) &&
+                            (cell.fixed_io < 0 || reaches(s, cell.fixed_io)))
+                            slots.push_back(s);
+                }
+                if (slots.empty()) {
+                    placed = false;
+                    break;
+                }
+                // Room for a sum: free neighbours whose clusters it can take.
+                auto room = [&](int s) {
+                    int r = 0;
+                    for (int k = s - 1; k <= s + 2; ++k)
+                        if (k >= 0 && k < mcs && k != s && at[std::size_t(k)] < 0)
+                            r += 5;
+                    if (s == 0 || s == 14)
+                        r -= 5;
+                    if (s == 15)
+                        r -= 10;
+                    return r;
+                };
+                int pick = slots[0];
+                if (attempt < 3) {
+                    int best = -100000;
+                    for (int s : slots) {
+                        int score = need_of(c) > 4 ? room(s) * 10 : -room(s);
+                        if (no_sum && reserved[std::size_t(s)] >= 0)
+                            score += 1000;
+                        if (cell.fixed_io >= 0 && s == cell.fixed_io % mcs)
+                            score += 3;
+                        if (score > best) {
+                            best = score;
+                            pick = s;
+                        }
+                    }
+                } else {
+                    pick = slots[std::size_t(random_() % slots.size())];
+                }
+                at[std::size_t(pick)] = c;
+                for (int k = 1; k <= h; ++k) {
+                    const int slot = (pick - 4 * k + 2 * mcs) % mcs;
+                    if (!helper_ok(slot))
+                        break;
+                    reserved[std::size_t(slot)] = pick;
+                }
+            }
+            if (!placed)
+                continue;
+            for (int s = 0; s < mcs; ++s)
+                if (at[std::size_t(s)] >= 0)
+                    cells_[std::size_t(at[std::size_t(s)])].slot = s;
+            if (!assign_outputs(plan, at, free_io, reaches))
+                continue;
+            if (!steer_glb(plan, at, reserved))
+                continue;
+            plan.at = at;
+            return true;
+        }
+        return false;
+    }
+
+    // The I/O cells of the outputs of a GLB whose pins the design leaves
+    // open: a matching of outputs and the I/O cells their macrocells reach.
+    template <typename Reaches>
+    bool assign_outputs(GlbPlan& plan, const std::array<int, mcs>& at, const std::vector<int>& free_io, Reaches reaches)
+    {
+        std::vector<int> outputs;
+        for (int c : plan.cells) {
+            auto& cell = cells_[std::size_t(c)];
+            if (!cell.output)
+                continue;
+            if (cell.fixed_io >= 0)
+                cell.io = cell.fixed_io;
+            else
+                outputs.push_back(c);
+        }
+        (void)at;
+        std::map<int, int> owner;  // I/O cell -> output
+        std::function<bool(int, std::set<int>&)> augment = [&](int c, std::set<int>& seen) -> bool {
+            const auto& cell = cells_[std::size_t(c)];
+            // The I/O cell of its own number first: it needs no routing.
+            std::vector<int> options;
+            for (int io : free_io)
+                if (reaches(cell.slot, io))
+                    options.push_back(io);
+            std::stable_sort(options.begin(), options.end(),
+                             [&](int a, int b) { return (a % mcs == cell.slot) > (b % mcs == cell.slot); });
+            for (int io : options) {
+                if (!seen.insert(io).second)
+                    continue;
+                auto found = owner.find(io);
+                if (found == owner.end() || augment(found->second, seen)) {
+                    owner[io] = c;
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (int c : outputs) {
+            std::set<int> seen;
+            if (!augment(c, seen))
+                return false;
+        }
+        for (const auto& [io, c] : owner)
+            cells_[std::size_t(c)].io = io;
+        return true;
+    }
+
+    // Steering and SuperWIDE chains for the cells in their slots, and the
+    // product terms of every cluster. `reserved` names, per slot, the cell
+    // slot whose sum the allocator of that slot may help with.
+    bool steer_glb(GlbPlan& plan, const std::array<int, mcs>& at, const std::array<int, mcs>& reserved)
+    {
+        std::array<int, mcs> need{}, avail{};
+        for (int s = 0; s < mcs; ++s) {
+            const int c           = at[std::size_t(s)];
+            avail[std::size_t(s)] = 5;
+            if (c < 0)
+                continue;
+            const auto& cell      = cells_[std::size_t(c)];
+            need[std::size_t(s)]  = int(cell.sum.size());
+            avail[std::size_t(s)] = 5 - popcount(cell.controls);
+        }
+        std::array<bool, mcs> wide{};
+        auto direct = steer(need, avail);
+        if (!direct) {
+            // SuperWIDE: an allocator whose macrocell has no sum passes its
+            // terms on to the macrocell four on. Every sum with helper slots
+            // splits its terms between its own allocator and its helpers;
+            // the splits are tried, most even first, until the steering
+            // works.
+            struct Chain
+            {
+                int slot;
+                std::vector<int> helpers;              // s - 4, s - 8, s - 12 in order
+                std::vector<std::vector<int>> splits;  // own share, then the helpers'
+            };
+            std::vector<Chain> chains;
+            for (int s = 0; s < mcs; ++s) {
+                Chain chain{s, {}, {}};
+                for (int k = 1; k <= 3; ++k) {
+                    const int h = (s - 4 * k + 2 * mcs) % mcs;
+                    if (reserved[std::size_t(h)] != s)
+                        break;
+                    chain.helpers.push_back(h);
+                }
+                if (chain.helpers.empty() || need[std::size_t(s)] == 0)
+                    continue;
+                const int total = need[std::size_t(s)];
+                std::vector<int> split;
+                std::function<void(std::size_t, int)> enumerate = [&](std::size_t k, int left) {
+                    if (left <= max_sum) {
+                        auto candidate = split;
+                        candidate.insert(candidate.begin(), left);
+                        chain.splits.push_back(candidate);
+                    }
+                    if (k == chain.helpers.size())
+                        return;
+                    for (int part = 5; part <= max_sum && part <= left; part += 5) {
+                        split.push_back(part);
+                        enumerate(k + 1, left - part);
+                        split.pop_back();
+                    }
+                };
+                enumerate(0, total);
+                std::stable_sort(chain.splits.begin(), chain.splits.end(), [](const auto& a, const auto& b) {
+                    return *std::max_element(a.begin(), a.end()) < *std::max_element(b.begin(), b.end());
+                });
+                if (chain.splits.empty())
+                    return false;
+                chains.push_back(std::move(chain));
+            }
+            if (chains.empty())
+                return false;
+            int budget                              = 400;
+            std::array<int, mcs> want               = need;
+            std::function<bool(std::size_t)> search = [&](std::size_t k) -> bool {
+                if (k == chains.size()) {
+                    if (--budget < 0)
+                        return false;
+                    direct = steer(want, avail);
+                    return direct.has_value();
+                }
+                const auto& chain = chains[k];
+                for (const auto& split : chain.splits) {
+                    want[std::size_t(chain.slot)] = split[0];
+                    for (std::size_t i = 1; i < split.size(); ++i) {
+                        want[std::size_t(chain.helpers[i - 1])] = split[i];
+                        wide[std::size_t(chain.helpers[i - 1])] = true;
+                    }
+                    if (search(k + 1))
+                        return true;
+                    for (std::size_t i = 1; i < split.size(); ++i) {
+                        want[std::size_t(chain.helpers[i - 1])] = 0;
+                        wide[std::size_t(chain.helpers[i - 1])] = false;
+                    }
+                    if (budget < 0)
+                        return false;
+                }
+                want[std::size_t(chain.slot)] = need[std::size_t(chain.slot)];
+                return false;
+            };
+            if (!search(0))
+                return false;
+            need = want;
+        }
+        plan.steer = *direct;
+        plan.wide  = wide;
+        // The product terms: controls in their own cluster; the sum of each
+        // macrocell in the clusters steered to it and to its helpers.
+        plan.terms.fill(std::nullopt);
+        for (int s = 0; s < mcs; ++s) {
+            const int c = at[std::size_t(s)];
+            if (c < 0)
+                continue;
+            const auto& cell = cells_[std::size_t(c)];
+            for (int k = 0; k < 5; ++k)
+                if (cell.controls & (1u << k)) {
+                    const auto& t = *cell.control_terms[std::size_t(k)];
+                    // A constant false term is a cleared one.
+                    if (!t.is_false())
+                        plan.terms[std::size_t(5 * s + k)] = t.product;
+                }
+        }
+        for (int s = 0; s < mcs; ++s) {
+            const int c = at[std::size_t(s)];
+            if (c < 0 || cells_[std::size_t(c)].sum.empty())
+                continue;
+            const auto& sum = cells_[std::size_t(c)].sum;
+            // The allocators that feed macrocell s: s, and helpers behind it.
+            std::vector<int> allocators{s};
+            for (int h = (s + mcs - 4) % mcs; wide[std::size_t(h)] && h != s; h = (h + mcs - 4) % mcs)
+                allocators.push_back(h);
+            std::size_t next = 0;
+            for (int a : allocators)
+                for (int k = 0; k < mcs; ++k) {
+                    if (plan.steer[std::size_t(k)] != a)
+                        continue;
+                    const int owner         = at[std::size_t(k)];
+                    const unsigned controls = owner >= 0 ? cells_[std::size_t(owner)].controls : 0;
+                    for (int t = 0; t < 5 && next < sum.size(); ++t)
+                        if (!(controls & (1u << t)))
+                            plan.terms[std::size_t(5 * k + t)] = sum[next++];
+                }
+            if (next < sum.size())
+                return false;
+        }
+        if (plan.shared_clock && !plan.shared_clock->product.empty())
+            plan.terms[LC4K_PT_CLOCK] = plan.shared_clock->product;
+        else
+            plan.terms[LC4K_PT_CLOCK].reset();
+        if (plan.shared_init && !plan.shared_init->product.empty())
+            plan.terms[LC4K_PT_INIT] = plan.shared_init->product;
+        else
+            plan.terms[LC4K_PT_INIT].reset();
+        return true;
+    }
+
+    bool allocate_all()
+    {
+        plans_.assign(std::size_t(glbs()), GlbPlan{});
+        for (auto& cell : cells_)
+            cell.slot = cell.io = -1;
+        bool ok = true;
+        for (int g = 0; g < glbs(); ++g) {
+            control_failure_ = -1;
+            if (allocate(g, 400))
+                continue;
+            ok = false;
+            // A cell whose controls the GLB cannot give, else the cell with
+            // the largest sum that the design does not fix, goes elsewhere
+            // next time.
+            int worst = -1;
+            if (control_failure_ >= 0 && cells_[std::size_t(control_failure_)].fixed_glb < 0)
+                worst = control_failure_;
+            for (int c : plans_[std::size_t(g)].cells) {
+                const auto& cell = cells_[std::size_t(c)];
+                if (cell.fixed_glb >= 0 || control_failure_ >= 0)
+                    continue;
+                if (worst < 0 || term_estimate(cell) > term_estimate(cells_[std::size_t(worst)]))
+                    worst = c;
+            }
+            if (worst < 0)
+                throw LogicError("the logic fixed in GLB " + std::string(1, char('A' + g)) +
+                                 " does not fit its product terms: the design does not fit");
+            forbidden_[std::size_t(worst)].insert(g);
+        }
+        return ok;
+    }
+
+    // ---- routing ------------------------------------------------------
+    // The sources a net can take in the switch matrix.
+    std::vector<int> sources(int net) const
+    {
+        const auto& n = work_.nets[std::size_t(net)];
+        std::vector<int> result;
+        const int s = n.signal;
+        if (n.kind == NetKind::Feedback) {
+            const auto& cell = cells_[std::size_t(cell_of_[std::size_t(s)])];
+            result.push_back(LC4K_SRC_MC | cell.index());
+            // An output always enabled, not open drain, also gives its value
+            // at its pin.
+            const auto& sig = signal(s);
+            if (cell.output && !cell.output_enable && sig.open_drain != 1 && cell.io >= 0)
+                result.push_back(LC4K_SRC_IO | cell.io);
+            return result;
+        }
+        const int index = pin_of_[std::size_t(s)];
+        if (index < 0) {
+            const auto& cell_index = cell_of_[std::size_t(s)];
+            if (cell_index >= 0 && cells_[std::size_t(cell_index)].io >= 0)
+                result.push_back(LC4K_SRC_IO | cells_[std::size_t(cell_index)].io);
+            return result;
+        }
+        const auto& p = pin(index);
+        if (p.kind == LC4K_PAD_IO)
+            result.push_back(LC4K_SRC_IO | p.index);
+        else if (p.kind == LC4K_PAD_CLK)
+            result.push_back(LC4K_SRC_CLK | p.index);
+        else if (p.kind == LC4K_PAD_IN)
+            result.push_back(LC4K_SRC_IN | p.index);
+        return result;
+    }
+
+    // The nets a GLB reads, from its product terms.
+    std::set<int> glb_nets(const GlbPlan& plan) const
+    {
+        std::set<int> nets;
+        for (const auto& t : plan.terms)
+            if (t)
+                for (const auto& l : *t)
+                    nets.insert(l.net);
+        return nets;
+    }
+
+    // Matches the nets of a GLB to its inputs. `fixed` gives each net its
+    // sources; returns the nets left without an input.
+    std::vector<int> match(int g, const std::vector<int>& nets, const std::map<int, std::vector<int>>& source_of,
+                           std::array<int, max_inputs>& gi_net, std::array<int, max_inputs>& gi_source) const
+    {
+        std::map<int, std::vector<std::pair<int, int>>> options;  // net -> (gi, source)
+        for (int net : nets)
+            for (int gi = 0; gi < max_inputs; ++gi) {
+                const auto* o = lc4k_gi_options(&die_, g, gi);
+                for (int k = 0; k < die_.gi_mux; ++k)
+                    for (int src : source_of.at(net))
+                        if (o[k].src == src)
+                            options[net].emplace_back(gi, src);
+            }
+        gi_net.fill(-1);
+        gi_source.fill(LC4K_SRC_NONE);
+        std::function<bool(int, std::vector<char>&)> augment = [&](int net, std::vector<char>& seen) -> bool {
+            for (const auto& [gi, src] : options[net]) {
+                if (seen[std::size_t(gi)])
+                    continue;
+                seen[std::size_t(gi)] = 1;
+                if (gi_net[std::size_t(gi)] < 0 || augment(gi_net[std::size_t(gi)], seen)) {
+                    gi_net[std::size_t(gi)]    = net;
+                    gi_source[std::size_t(gi)] = src;
+                    return true;
+                }
+            }
+            return false;
+        };
+        // The nets with the fewest options first.
+        std::vector<int> order = nets;
+        std::stable_sort(order.begin(), order.end(),
+                         [&](int a, int b) { return options[a].size() < options[b].size(); });
+        std::vector<int> failed;
+        for (int net : order) {
+            std::vector<char> seen(max_inputs);
+            if (!augment(net, seen))
+                failed.push_back(net);
+        }
+        return failed;
+    }
+
+    // The package pins an input could take, in the order of preference:
+    // dedicated inputs, clock pins, then free I/O pins.
+    std::vector<int> free_input_pins() const
+    {
+        std::vector<int> result;
+        for (int kind : {LC4K_PAD_IN, LC4K_PAD_CLK, LC4K_PAD_IO})
+            for (int i = 0; i < part_.package->n_pins; ++i) {
+                const auto& p = pin(i);
+                if (p.kind != kind || pin_signal_[std::size_t(i)] >= 0)
+                    continue;
+                if (kind == LC4K_PAD_IO && io_used(int(p.index)))
+                    continue;
+                result.push_back(i);
+            }
+        return result;
+    }
+
+    bool io_used(int io) const
+    {
+        if (io_signal_[std::size_t(io)] >= 0)
+            return true;
+        for (const auto& cell : cells_)
+            if (cell.io == io)
+                return true;
+        return false;
+    }
+
+    bool route_all()
+    {
+        // Pins of the outputs placed without one.
+        for (auto& cell : cells_) {
+            if (!cell.output || cell.io < 0)
+                continue;
+            if (pin_of_[std::size_t(cell.signal)] >= 0)
+                continue;
+            for (int i = 0; i < part_.package->n_pins; ++i)
+                if (pin(i).kind == LC4K_PAD_IO && int(pin(i).index) == cell.io && !pin(i).input_only) {
+                    pin_of_[std::size_t(cell.signal)] = i;
+                    break;
+                }
+        }
+        // Inputs without a pin: placed one by one where every GLB that reads
+        // them can still route all its inputs.
+        std::vector<std::set<int>> wanted(static_cast<std::size_t>(glbs()));
+        for (int g = 0; g < glbs(); ++g)
+            wanted[std::size_t(g)] = glb_nets(plans_[std::size_t(g)]);
+        std::map<int, std::vector<int>> source_of;
+        std::vector<int> floating;  // input signals without a pin
+        std::set<int> floating_seen;
+        for (int g = 0; g < glbs(); ++g)
+            for (int net : wanted[std::size_t(g)]) {
+                const auto& n = work_.nets[std::size_t(net)];
+                if (n.kind == NetKind::Pad && pin_of_[std::size_t(n.signal)] < 0 && !signal(n.signal).has_logic()) {
+                    if (floating_seen.insert(n.signal).second)
+                        floating.push_back(n.signal);
+                    continue;
+                }
+                source_of[net] = sources(net);
+                if (source_of[net].empty()) {
+                    route_failure_ = signal(n.signal).name + " has no source in the switch matrix";
+                    return false;
+                }
+            }
+        // Inputs that only clock through block clocks need a pin too.
+        for (const auto& cell : cells_)
+            if (cell.clock_input >= 0 && pin_of_[std::size_t(cell.clock_input)] < 0 &&
+                floating_seen.insert(cell.clock_input).second)
+                floating.push_back(cell.clock_input);
+        auto nets_of = [&](int g) {
+            std::vector<int> nets;
+            for (int net : wanted[std::size_t(g)])
+                if (source_of.count(net))
+                    nets.push_back(net);
+            return nets;
+        };
+        // Signals read by the most GLBs first.
+        auto readers = [&](int s) {
+            std::vector<int> result;
+            for (int g = 0; g < glbs(); ++g)
+                for (int net : wanted[std::size_t(g)])
+                    if (work_.nets[std::size_t(net)].signal == s && work_.nets[std::size_t(net)].kind == NetKind::Pad) {
+                        result.push_back(g);
+                        break;
+                    }
+            return result;
+        };
+        std::stable_sort(floating.begin(), floating.end(),
+                         [&](int a, int b) { return readers(a).size() > readers(b).size(); });
+        for (int g = 0, repairs = 0; g < glbs(); ++g) {
+            auto& plan        = plans_[std::size_t(g)];
+            const auto failed = match(g, nets_of(g), source_of, plan.gi_net, plan.gi_source);
+            if (failed.empty())
+                continue;
+            // A macrocell in another slot is another source in the switch
+            // matrix: move the source of a net that found no input.
+            if (repairs < 64 && move_source(failed, source_of)) {
+                ++repairs;
+                g = -1;
+                continue;
+            }
+            route_failure_ = "GLB " + std::string(1, char('A' + g)) + " cannot route " +
+                             signal(work_.nets[std::size_t(failed[0])].signal).name + ": the design does not fit " +
+                             part_.part_name();
+            blame(g, failed);
+            return false;
+        }
+        std::vector<int> placed;
+        for (int s : floating) {
+            const int net    = work_.net(s, NetKind::Pad);
+            const auto users = readers(s);
+            bool done        = false;
+            for (int index : free_input_pins()) {
+                const auto& p  = pin(index);
+                const int src  = p.kind == LC4K_PAD_IO    ? (LC4K_SRC_IO | p.index)
+                                 : p.kind == LC4K_PAD_CLK ? (LC4K_SRC_CLK | p.index)
+                                                          : (LC4K_SRC_IN | p.index);
+                source_of[net] = {src};
+                bool ok        = true;
+                std::vector<std::pair<std::array<int, max_inputs>, std::array<int, max_inputs>>> trial;
+                for (int g : users) {
+                    std::array<int, max_inputs> gn, gs;
+                    auto nets = nets_of(g);
+                    if (!match(g, nets, source_of, gn, gs).empty()) {
+                        ok = false;
+                        break;
+                    }
+                    trial.emplace_back(gn, gs);
+                }
+                if (!ok)
+                    continue;
+                for (std::size_t k = 0; k < users.size(); ++k) {
+                    plans_[std::size_t(users[k])].gi_net    = trial[k].first;
+                    plans_[std::size_t(users[k])].gi_source = trial[k].second;
+                }
+                take_pin(s, index);
+                placed.push_back(s);
+                done = true;
+                break;
+            }
+            if (!done) {
+                source_of.erase(net);
+                for (int t : placed)
+                    release_pin(t);
+                route_failure_ =
+                    "no pin for input " + signal(s).name + " routes: the design does not fit " + part_.part_name();
+                for (int g : users)
+                    blame(g, {net});
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Moves the macrocell of one of `failed`, a feedback net, to another
+    // slot of its GLB (swapping with the cell there), where the GLB still
+    // steers its terms and reaches its pins. Updates the sources.
+    bool move_source(const std::vector<int>& failed, std::map<int, std::vector<int>>& source_of)
+    {
+        for (int net : failed) {
+            const auto& n = work_.nets[std::size_t(net)];
+            if (n.kind != NetKind::Feedback)
+                continue;
+            const int c = cell_of_[std::size_t(n.signal)];
+            if (c < 0 || cells_[std::size_t(c)].fixed_slot >= 0)
+                continue;
+            const int h  = cells_[std::size_t(c)].glb;
+            auto& plan   = plans_[std::size_t(h)];
+            const int at = cells_[std::size_t(c)].slot;
+            // The SuperWIDE chains stay as they are: no cell of a chain moves.
+            std::array<int, mcs> reserved;
+            reserved.fill(-1);
+            for (int k = 0; k < mcs; ++k)
+                if (plan.wide[std::size_t(k)]) {
+                    int target = (k + 4) % mcs;
+                    while (plan.wide[std::size_t(target)])
+                        target = (target + 4) % mcs;
+                    reserved[std::size_t(k)] = target;
+                }
+            auto in_chain = [&](int slot) {
+                if (reserved[std::size_t(slot)] >= 0)
+                    return true;
+                for (int k = 0; k < mcs; ++k)
+                    if (reserved[std::size_t(k)] == slot)
+                        return true;
+                return false;
+            };
+            if (in_chain(at))
+                continue;
+            const auto free_io = free_io_of(h);
+            for (int t = 0; t < mcs; ++t) {
+                if (t == at || in_chain(t))
+                    continue;
+                const int other = plan.at[std::size_t(t)];
+                if (other >= 0 && cells_[std::size_t(other)].fixed_slot >= 0)
+                    continue;
+                auto next = plan.at;
+                std::swap(next[std::size_t(at)], next[std::size_t(t)]);
+                // The I/O cells of the outputs the design does not fix.
+                std::map<int, int> old_io;
+                for (int k : plan.cells)
+                    old_io[k] = cells_[std::size_t(k)].io;
+                cells_[std::size_t(c)].slot = t;
+                if (other >= 0)
+                    cells_[std::size_t(other)].slot = at;
+                const auto saved = plan;
+                if (assign_outputs(plan, next, free_io, [&](int slot, int io) { return reaches(slot, io); }) &&
+                    steer_glb(plan, next, reserved)) {
+                    plan.at = next;
+                    // New sources for the nets of the moved cells and of
+                    // the outputs whose pins moved.
+                    for (int k : plan.cells) {
+                        auto& cell = cells_[std::size_t(k)];
+                        if (cell.output && signal(cell.signal).location.empty() && cell.io != old_io[k]) {
+                            pin_of_[std::size_t(cell.signal)] = -1;
+                            for (int i = 0; i < part_.package->n_pins; ++i)
+                                if (pin(i).kind == LC4K_PAD_IO && int(pin(i).index) == cell.io && !pin(i).input_only)
+                                    pin_of_[std::size_t(cell.signal)] = i;
+                        }
+                    }
+                    for (auto& [m, list] : source_of)
+                        if (work_.nets[std::size_t(m)].kind == NetKind::Feedback &&
+                            cells_[std::size_t(cell_of_[std::size_t(work_.nets[std::size_t(m)].signal)])].glb == h)
+                            list = sources(m);
+                    return true;
+                }
+                plan                        = saved;
+                cells_[std::size_t(c)].slot = at;
+                if (other >= 0)
+                    cells_[std::size_t(other)].slot = t;
+                for (int k : plan.cells)
+                    cells_[std::size_t(k)].io = old_io[k];
+            }
+        }
+        return false;
+    }
+
+    void release_pin(int s)
+    {
+        const int index = pin_of_[std::size_t(s)];
+        if (index < 0)
+            return;
+        pin_signal_[std::size_t(index)] = -1;
+        if (pin(index).kind == LC4K_PAD_IO)
+            io_signal_[pin(index).index] = -1;
+        pin_of_[std::size_t(s)] = -1;
+    }
+
+    // After a routing failure: a cell of the GLB that reads the nets moves
+    // to another GLB next time.
+    void blame(int g, const std::vector<int>& nets)
+    {
+        for (auto& cell : cells_)
+            if (cell.output && pin_of_[std::size_t(cell.signal)] >= 0 && signal(cell.signal).location.empty())
+                pin_of_[std::size_t(cell.signal)] = -1;
+        std::set<int> failed(nets.begin(), nets.end());
+        int pick           = -1;
+        std::size_t fewest = 1000;
+        for (int c : plans_[std::size_t(g)].cells) {
+            const auto& cell = cells_[std::size_t(c)];
+            if (cell.fixed_glb >= 0)
+                continue;
+            const auto r = reads(cell);
+            bool hit     = false;
+            for (int net : r)
+                hit |= failed.count(net) > 0;
+            if (hit && r.size() < fewest) {
+                fewest = r.size();
+                pick   = c;
+            }
+        }
+        if (pick >= 0)
+            forbidden_[std::size_t(pick)].insert(g);
+    }
+
+    // ---- fuse map -----------------------------------------------------
+    FuseImage encode()
+    {
+        std::vector<std::uint8_t> fuses(std::size_t(lc4k_n_fuses(&die_)), 1);
+        auto* f       = fuses.data();
+        const auto* d = &die_;
+        // Every product term cleared; the terms in use get their literals.
+        for (int g = 0; g < glbs(); ++g)
+            for (int pt = 0; pt < LC4K_PTS; ++pt)
+                for (int row = 0; row < LC4K_PT_ROWS; ++row)
+                    f[lc4k_fuse(d, row, die_.pt_col[g] + pt)] = 0;
+        for (int g = 0; g < glbs(); ++g) {
+            const auto& plan = plans_[std::size_t(g)];
+            std::map<int, int> gi_of;
+            for (int gi = 0; gi < max_inputs; ++gi)
+                if (plan.gi_net[std::size_t(gi)] >= 0) {
+                    gi_of[plan.gi_net[std::size_t(gi)]] = gi;
+                    if (!lc4k_set_gi(f, d, g, gi, plan.gi_source[std::size_t(gi)]))
+                        throw std::logic_error("GLB input cannot select its source");
+                }
+            for (int pt = 0; pt < LC4K_PTS; ++pt) {
+                const auto& term = plan.terms[std::size_t(pt)];
+                if (!term)
+                    continue;
+                for (int gi = 0; gi < max_inputs; ++gi)
+                    for (int complement = 0; complement < 2; ++complement)
+                        f[lc4k_pt_fuse(d, g, pt, gi, complement)] = 1;
+                for (const auto& l : *term)
+                    f[lc4k_pt_fuse(d, g, pt, gi_of.at(l.net), l.negated)] = 0;
+            }
+            lc4k_set_glb(f, d, LC4K_GF_BCLK01, g, plan.bclk[0]);
+            lc4k_set_glb(f, d, LC4K_GF_BCLK23, g, plan.bclk[1]);
+            lc4k_set_glb(f, d, LC4K_GF_CLK_POL, g, plan.shared_clock && plan.shared_clock->negated ? 0 : 1);
+            lc4k_set_glb(f, d, LC4K_GF_INIT_POL, g, plan.shared_init && plan.shared_init->negated ? 0 : 1);
+            // Unused macrocells: no sum, no output.
+            for (int s = 0; s < mcs; ++s) {
+                const int cell_index = 16 * g + s;
+                const bool used      = plan.at[std::size_t(s)] >= 0;
+                lc4k_set_mc(f, d, LC4K_MF_CLUSTER, cell_index, cluster_code(plan.steer[std::size_t(s)] - s, used));
+                lc4k_set_mc(f, d, LC4K_MF_WIDE, cell_index, plan.wide[std::size_t(s)] ? 0 : 1);
+                if (!used) {
+                    lc4k_set_mc(f, d, LC4K_MF_FUNC, cell_index, 3);
+                    lc4k_set_mc(f, d, LC4K_MF_CLOCK, cell_index, 7);
+                    lc4k_set_mc(f, d, LC4K_MF_INIT_STATE, cell_index, 1);
+                    lc4k_set_mc(f, d, LC4K_MF_INIT_SOURCE, cell_index, 1);
+                }
+            }
+        }
+        for (const auto& cell : cells_)
+            encode_cell(f, cell);
+        // I/O cells: unused ones and inputs are off; outputs as their cells say.
+        for (int io = 0; io < cells_total(); ++io) {
+            if (!lc4k_has_io(d, io))
+                continue;
+            lc4k_set_io(f, d, LC4K_IF_OE, io, 7);
+            lc4k_set_io(f, d, LC4K_IF_ORP_MODE, io, 3);
+            lc4k_set_io(f, d, LC4K_IF_ORP, io, 0);
+        }
+        for (const auto& cell : cells_)
+            if (cell.output)
+                encode_output(f, cell);
+        // Input thresholds and pulls of the pins. The ZE parts have a pull
+        // per pin: the default first, for all of them.
+        int pull = -1;
+        if (die_.ze && work_.default_pull >= 0)
+            for (int i = 0; i < part_.package->n_pins; ++i) {
+                const auto& p = pin(i);
+                if (p.kind == LC4K_PAD_IO)
+                    lc4k_set_io(f, d, LC4K_IF_PULL, int(p.index), pull_value(work_.default_pull));
+                else if (p.kind == LC4K_PAD_CLK || p.kind == LC4K_PAD_IN)
+                    lc4k_set_input(f, d, LC4K_INF_PULL, p.kind == LC4K_PAD_CLK ? int(p.index) : 4 + int(p.index),
+                                   pull_value(work_.default_pull));
+            }
+        for (std::size_t s = 0; s < work_.signals.size(); ++s) {
+            const auto& sig = work_.signals[s];
+            if (sig.pull >= 0)
+                pull = sig.pull;
+            const int index = pin_of_[s];
+            if (index < 0)
+                continue;
+            const auto& p      = pin(index);
+            const int raw_pull = sig.pull >= 0 ? pull_value(sig.pull) : -1;
+            if (p.kind == LC4K_PAD_IO) {
+                if (sig.threshold >= 0)
+                    lc4k_set_io(f, d, LC4K_IF_THRESHOLD, int(p.index), sig.threshold);
+                if (raw_pull >= 0)
+                    lc4k_set_io(f, d, LC4K_IF_PULL, int(p.index), raw_pull);
+            } else {
+                const int input = p.kind == LC4K_PAD_CLK ? int(p.index) : 4 + int(p.index);
+                if (sig.threshold >= 0)
+                    lc4k_set_input(f, d, LC4K_INF_THRESHOLD, input, sig.threshold);
+                if (raw_pull >= 0)
+                    lc4k_set_input(f, d, LC4K_INF_PULL, input, raw_pull);
+            }
+        }
+        // The others have one for the device.
+        if (work_.default_pull >= 0)
+            pull = work_.default_pull;
+        if (!die_.ze && pull >= 0)
+            lc4k_set_global(f, d, LC4K_XF_PULL, pull_value(pull));
+        FuseImage image;
+        image.device       = part_.part_name();
+        image.design       = work_.name.empty() ? "design" : work_.name;
+        image.pin_count    = unsigned(part_.package->n_pins);
+        image.fuses        = std::move(fuses);
+        image.device_label = part_.label;
+        image.notes.push_back("DESIGN NAME :" + image.design);
+        image.notes.push_back("DEVICE NAME :" + part_.label);
+        image.notes.push_back("PIN ASSIGNMENTS");
+        for (std::size_t s = 0; s < work_.signals.size(); ++s) {
+            const int index = pin_of_[s];
+            if (index < 0)
+                continue;
+            const auto& sig   = work_.signals[s];
+            const int c       = cell_of_[s];
+            const bool output = c >= 0 && cells_[std::size_t(c)].output;
+            const bool bidir  = output && read_as_input(int(s));
+            image.notes.push_back("PINS " + sig.name + " : " + pin(index).name + " : " +
+                                  (bidir    ? "bidi"
+                                   : output ? "out"
+                                            : "in"));
+        }
+        for (const auto& cell : cells_)
+            if (!cell.output) {
+                char name[16];
+                lc4k_cell_name(cell.index(), name, sizeof name);
+                std::string text = name;
+                const auto split = text.find_first_of("0123456789");
+                image.notes.push_back("NODES " + signal(cell.signal).name + " : " + text.substr(0, split) + "_M" +
+                                      text.substr(split));
+            }
+        return image;
+    }
+
+    int pull_value(int pull) const
+    {
+        for (int raw = 0; raw < 4; ++raw)
+            if (die_.pull[raw] == pull)
+                return raw;
+        return 3;
+    }
+
+    static int cluster_code(int offset, bool used)
+    {
+        (void)used;
+        switch (offset) {
+        case -2:
+            return 0;
+        case 1:
+            return 2;
+        case -1:
+            return 3;
+        default:
+            return 1;
+        }
+    }
+
+    void encode_cell(std::uint8_t* f, const Cell& cell) const
+    {
+        const auto* d = &die_;
+        const int at  = cell.index();
+        lc4k_set_mc(f, d, LC4K_MF_PT0_XOR, at, cell.pt0 ? 0 : 1);
+        lc4k_set_mc(f, d, LC4K_MF_INVERT, at, cell.invert ? 1 : 0);
+        const int func = cell.storage == Storage::Combinatorial ? 0
+                         : cell.storage == Storage::Latch       ? 1
+                         : cell.storage == Storage::TRegister   ? 2
+                                                                : 3;
+        lc4k_set_mc(f, d, LC4K_MF_FUNC, at, func);
+        int clock = 7;
+        if (cell.storage != Storage::Combinatorial)
+            switch (cell.clock_kind) {
+            case ClockKind::Block:
+                clock = cell.block_clock;
+                break;
+            case ClockKind::Term:
+                clock = cell.clock->negated ? 5 : 4;
+                break;
+            case ClockKind::Shared:
+                clock = 6;
+                break;
+            case ClockKind::Ground:
+                clock = 7;
+                break;
+            }
+        lc4k_set_mc(f, d, LC4K_MF_CLOCK, at, clock);
+        int enable = 3;
+        if (cell.enable_kind == EnableKind::Term)
+            enable = cell.enable->negated ? 1 : 0;
+        else if (cell.enable_kind == EnableKind::Shared)
+            enable = 2;
+        lc4k_set_mc(f, d, LC4K_MF_CE, at, enable);
+        lc4k_set_mc(f, d, LC4K_MF_INIT_STATE, at, cell.init_set ? 0 : 1);
+        const bool pt3 = cell.storage != Storage::Combinatorial &&
+                         (cell.init_kind == InitKind::Pt3 || cell.init_kind == InitKind::Pt3Zero);
+        lc4k_set_mc(f, d, LC4K_MF_INIT_SOURCE, at, pt3 ? 0 : 1);
+        lc4k_set_mc(f, d, LC4K_MF_ASYNC, at, cell.async_term ? 0 : 1);
+        lc4k_set_mc(f, d, LC4K_MF_PT4_OE, at, cell.controls & 16u ? 0 : 1);
+        lc4k_set_mc(f, d, LC4K_MF_INPUT_REG, at, 1);
+    }
+
+    void encode_output(std::uint8_t* f, const Cell& cell) const
+    {
+        const auto* d   = &die_;
+        const int io    = cell.io;
+        const auto& sig = signal(cell.signal);
+        const int value = (cell.slot - int(die_.orp_base[io % mcs]) + 2 * mcs) % mcs;
+        lc4k_set_io(f, d, LC4K_IF_ORP, io, value);
+        // The macrocell of the I/O cell's own number needs no output routing.
+        lc4k_set_io(f, d, LC4K_IF_ORP_MODE, io, cell.index() == io ? 3 : 2);
+        int oe = 6;
+        if (cell.output_enable)
+            oe = cell.output_enable->is_false() ? 7 : cell.output_enable->negated ? 5 : 4;
+        lc4k_set_io(f, d, LC4K_IF_OE, io, oe);
+        const int slew = sig.slew >= 0 ? sig.slew : work_.default_slew;
+        lc4k_set_io(f, d, LC4K_IF_SLEW, io, slew == 1 ? 1 : 0);
+        lc4k_set_io(f, d, LC4K_IF_DRIVE, io, sig.open_drain == 1 ? 0 : 1);
+    }
+
+    // ---- report -------------------------------------------------------
+    FitStats stats() const
+    {
+        FitStats s;
+        std::set<int> used;
+        for (const auto& cell : cells_) {
+            ++s.macrocells;
+            s.nodes += cell.added;
+            s.logic_terms += int(cell.sum.size()) + (cell.pt0 ? 1 : 0);
+            s.control_terms += popcount(cell.controls & 30u);
+            used.insert(cell.glb);
+        }
+        s.glbs = int(used.size());
+        for (const auto& plan : plans_) {
+            s.shared_terms += (plan.shared_clock ? 1 : 0) + (plan.shared_init ? 1 : 0);
+            for (int gi = 0; gi < max_inputs; ++gi)
+                s.glb_inputs += plan.gi_net[std::size_t(gi)] >= 0;
+            for (bool w : plan.wide)
+                s.wide += w;
+        }
+        return s;
+    }
+
+    std::string report(const FitStats& s) const
+    {
+        std::ostringstream out;
+        out << "Design " << work_.name << " fitted to " << part_.label << " (" << part_.part_name() << ")\n\n";
+        out << "Macrocells        " << s.macrocells << " of " << cells_total() << " (" << s.nodes << " added nodes)\n";
+        out << "Logic terms       " << s.logic_terms << "\n";
+        out << "Control terms     " << s.control_terms << " in macrocells, " << s.shared_terms << " shared\n";
+        out << "GLBs used         " << s.glbs << " of " << glbs() << "\n";
+        out << "GLB inputs        " << s.glb_inputs << " of " << glbs() * max_inputs << "\n";
+        out << "SuperWIDE steps   " << s.wide << "\n\n";
+        out << "GLB  Macrocells  Terms  Inputs\n";
+        for (int g = 0; g < glbs(); ++g) {
+            const auto& plan = plans_[std::size_t(g)];
+            int terms = 0, inputs = 0;
+            for (const auto& t : plan.terms)
+                terms += t.has_value();
+            for (int gi = 0; gi < max_inputs; ++gi)
+                inputs += plan.gi_net[std::size_t(gi)] >= 0;
+            out << std::setw(3) << cell_name(16 * g).substr(0, cell_name(16 * g).size() - 1) << std::setw(12)
+                << plan.cells.size() << std::setw(7) << terms << std::setw(8) << inputs << "\n";
+        }
+        out << "\nSignal                Pin    Macrocell  Kind   Terms\n";
+        for (const auto& cell : cells_) {
+            const auto& sig  = signal(cell.signal);
+            const int index  = pin_of_[std::size_t(cell.signal)];
+            const char* kind = cell.storage == Storage::Combinatorial ? "comb"
+                               : cell.storage == Storage::Latch       ? "latch"
+                               : cell.storage == Storage::TRegister   ? "T"
+                                                                      : "D";
+            out << std::left << std::setw(22) << sig.name << std::setw(7) << (index >= 0 ? pin(index).name : "-")
+                << std::setw(11) << cell_name(cell.index()) << std::setw(7) << kind << std::right
+                << cell.sum.size() + (cell.pt0 ? 1 : 0) << "\n";
+        }
+        out << "\nInput                 Pin\n";
+        for (std::size_t s = 0; s < work_.signals.size(); ++s)
+            if (!work_.signals[s].has_logic() && pin_of_[s] >= 0)
+                out << std::left << std::setw(22) << work_.signals[s].name << pin(pin_of_[s]).name << "\n";
+        return out.str();
+    }
+};
+}  // namespace
+
+FitResult fit(const Design& design, const Part& part, const FitOptions& options)
+{
+    Fitter fitter(design, part, options);
+    return fitter.run();
+}
+
+std::string jedec_text(const FuseImage& image, unsigned row_width)
+{
+    std::ostringstream body;
+    body << '\x02' << "OpenMACHXL machfitr, " << image.device << "*\r\n";
+    for (const auto& note : image.notes)
+        body << "NOTE " << note << "*\r\n";
+    body << "QP" << image.pin_count << "*\r\nQF" << image.fuses.size() << "*\r\nG0*\r\nF0*\r\nL00000\r\n";
+    unsigned checksum = 0;
+    for (std::size_t i = 0; i < image.fuses.size(); ++i) {
+        body << char('0' + image.fuses[i]);
+        if ((i + 1) % row_width == 0)
+            body << "\r\n";
+        checksum += unsigned(image.fuses[i]) << (i % 8);
+    }
+    body << "*\r\nC" << std::uppercase << std::hex << std::setw(4) << std::setfill('0') << (checksum & 0xffff)
+         << "*\r\n\x03";
+    const auto text       = body.str();
+    unsigned transmission = 0;
+    for (unsigned char c : text)
+        transmission += c;
+    std::ostringstream out;
+    out << text << std::uppercase << std::hex << std::setw(4) << std::setfill('0') << (transmission & 0xffff) << "\r\n";
+    return out.str();
+}
+}  // namespace lc4k
+}  // namespace machxl

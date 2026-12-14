@@ -1,0 +1,137 @@
+#pragma once
+// The design an ispMACH 4000 (LC4000) fit works on: signals with their
+// logic as sums of products, the constraints of the pins and macrocells,
+// and the readers of the inputs that describe it.
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+extern "C" {
+#include "lc4k/lc4k_dev.h"
+}
+
+namespace machxl {
+struct MachfitrPla;
+
+namespace lc4k {
+// A part: the device (LC4064ZE, ...) and its package.
+struct Part
+{
+    const Lc4kDevice* device   = nullptr;
+    const Lc4kPackage* package = nullptr;
+    // The part as the input names it, such as LC4064ZE-7TN100C.
+    std::string label;
+    const Lc4kDie& die() const { return *device->die; }
+    // LC4064ZE-TN100: the part without speed grade and temperature range.
+    std::string part_name() const;
+    // lc4064ze-tq100
+    std::string short_name() const;
+};
+
+// The part a name selects: a Lattice part number with or without speed
+// grade and temperature range (LC4064ZE-7TN100C, LC4064ZE-TN100), or the
+// short name (lc4064ze-tq100, lc4064zetq100, LC4064ZE_TQFP100). A name
+// that names an LC4000 device but no package, or a package the device is
+// not made in, is an error; a name that is no LC4000 part gives nullopt.
+std::optional<Part> select_part(const std::string& name);
+
+struct Literal
+{
+    int net      = 0;
+    bool negated = false;
+    bool operator==(const Literal& other) const { return net == other.net && negated == other.negated; }
+    bool operator<(const Literal& other) const { return net != other.net ? net < other.net : negated < other.negated; }
+};
+// The literals of a product term, sorted; no literals: the term is true.
+using Product = std::vector<Literal>;
+
+// A function of a signal: a sum of products, or with `inverted` its
+// complement.
+struct Cover
+{
+    bool present  = false;
+    bool inverted = false;
+    std::vector<Product> products;
+    std::string label;  // the output label of the input
+};
+
+enum class Storage
+{
+    Input,
+    Combinatorial,
+    DRegister,
+    TRegister,
+    Latch
+};
+
+struct Signal
+{
+    std::string name;
+    bool pin        = false;  // a pin of the design, else a buried node
+    Storage storage = Storage::Input;
+    // data: the D, T or latch input or the combinatorial function. With
+    // `exclusive` present the function is data XOR exclusive.
+    Cover data, exclusive;
+    // clock: the clock of a register, the enable of a latch (it passes its
+    // input while the enable is high).
+    Cover clock, enable, reset, preset, output_enable;
+    // Constraints.
+    std::string location;  // the package pin, empty: the fitter chooses
+    int cell = -1;         // the macrocell (16 * GLB + macrocell) of the logic
+    int glb  = -1;         // the GLB of the logic
+    // I/O settings; -1: the default.
+    int slew       = -1;  // 0 fast, 1 slow
+    int open_drain = -1;  // 1 open drain
+    int pull       = -1;  // enum Lc4kPull
+    int threshold  = -1;  // 0 high (2.5 V, 3.3 V), 1 low (1.5 V, 1.8 V)
+    bool has_logic() const { return storage != Storage::Input; }
+    bool registered() const { return storage == Storage::DRegister || storage == Storage::TRegister; }
+};
+
+// What logic reads of a signal: the output of its macrocell or its pin.
+enum class NetKind
+{
+    Feedback,
+    Pad
+};
+struct Net
+{
+    int signal   = 0;
+    NetKind kind = NetKind::Feedback;
+};
+
+struct Design
+{
+    std::string name;
+    std::string part;  // the part the input names, if any
+    int default_slew = -1;  // of outputs without a slew rate of their own
+    int default_pull = -1;  // of pins without a pull of their own
+    std::vector<Signal> signals;
+    std::vector<Net> nets;
+    std::map<std::string, int> index;
+    // The net of a signal; added when it is new.
+    int net(int signal, NetKind kind);
+    int find(const std::string& name) const;
+    int add(const std::string& name, bool pin);
+};
+
+// Reads a .tt4 PLA: a PLA of the functions D, T, C, CE, AR, AP, LH, OE
+// and the XOR halves X1, X2 of a design, with the pins and nodes in "#$
+// PINS" and "#$ NODES" lines.
+Design read_tt4(const std::string& text, const std::string& name);
+
+// The design of a fitter PLA (#AMD records) for an LC4000 part.
+Design design_from_pla(const MachfitrPla& input, const Part& part);
+
+// Applies a constraint file: the part ([Device] PartNumber), the places
+// of pins and nodes ([Location Assignments]), I/O standards, slew rates
+// and pull-ups. Throws LogicError for a signal the design does not have.
+void apply_lci(Design& design, const std::string& text);
+
+// The I/O cell, clock or input pin a package pin is: -1 when the package
+// has no such pin. `name` is the pin name ("12", "B4") or its number in
+// JEDEC order.
+int find_pin(const Part& part, const std::string& name);
+}  // namespace lc4k
+}  // namespace machxl

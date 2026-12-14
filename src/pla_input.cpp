@@ -4,6 +4,7 @@
 #include "fitter_family.hpp"
 #include "fitter_mach5.hpp"
 #include "fitter_modern.hpp"
+#include "lc4k_design.hpp"
 #include "signature.hpp"
 #include <algorithm>
 #include <cctype>
@@ -205,8 +206,9 @@ MachfitrPla read_machfitr_pla(const std::string& text)
     // A MACH 5 part is named by its ordering part number, or by its device
     // and family.
     const bool mach5 = mach5_select(design.device).part;
+    const bool lc4k  = !mach5 && lc4k::select_part(design.device).has_value();
     try {
-        if (!mach5)
+        if (!mach5 && !lc4k)
             mach_device_layout(design.device);
     } catch (const std::invalid_argument&) {
         throw LogicError("unsupported device " + original_device);
@@ -251,7 +253,7 @@ MachfitrPla read_machfitr_pla(const std::string& text)
     for (std::size_t column = 0; column < parsed.outputs.size(); ++column) {
         const auto label = split_label(parsed.outputs[column]);
         // MACH 5 registers have a clock enable.
-        if (!supported_functions().count(label.function) && !(mach5 && label.function == "CE"))
+        if (!supported_functions().count(label.function) && !((mach5 || lc4k) && label.function == "CE"))
             throw LogicError("Extension ." + label.function + " is not supported for '.ob'");
         if (!pin_index.count(label.signal))
             throw LogicError("output " + label.signal + " is not a declared pin or node");
