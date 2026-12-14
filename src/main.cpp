@@ -21,6 +21,7 @@
 #include "timing_report.hpp"
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -204,7 +205,7 @@ std::string lower_extension(const std::string& path)
 // LC4000 part. `options` are the arguments after the input.
 int run_lc4k(const std::string& input_path, const std::vector<std::string>& options)
 {
-    std::string part_name, constraints, reports;
+    std::string part_name, constraints, reports, speed, timing = "ON";
     machxl::lc4k::FitOptions fit_options;
     for (std::size_t i = 0; i < options.size(); ++i) {
         const auto& option = options[i];
@@ -223,7 +224,19 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
             fit_options.spread = true;
         else if (option == "-log")
             value();
-        else
+        else if (option == "-str" || option == "-strategy") {
+            const auto name = value();
+            auto setting    = value();
+            for (auto& c : setting)
+                c = char(std::toupper(static_cast<unsigned char>(c)));
+            if (name == "tPD" || name == "tpd")
+                speed = setting;
+            else if (name == "timing_report" && (setting == "ON" || setting == "OFF" || setting == "ALL"))
+                timing = setting;
+            else
+                throw machxl::LogicError("-str " + name + " " + options[i] +
+                                         " is not supported for an ispMACH 4000 fit");
+        } else
             throw machxl::LogicError("option " + option + " is not supported for an ispMACH 4000 fit");
     }
     const auto text = read_file(input_path);
@@ -250,8 +263,19 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
         if (!part)
             throw machxl::LogicError("unknown ispMACH 4000 part " + design.part);
     }
-    const auto result = machxl::lc4k::fit(design, *part, fit_options);
-    auto jedec_path   = std::filesystem::path(input_path);
+    const auto& grade = machxl::lc4k::speed_grade(*part, speed, design.speed);
+    auto result       = machxl::lc4k::fit(design, *part, fit_options);
+    if (timing != "OFF")
+        result.report += machxl::lc4k::timing_report(result.netlist, grade, timing == "ALL");
+    // $LINCUPL_FIT_SUMMARY: LinCUPL compares two fits of a design by the
+    // longest path.
+    if (const char* summary = std::getenv("LINCUPL_FIT_SUMMARY"); summary && *summary) {
+        const int worst = machxl::lc4k::worst_delay(result.netlist, grade);
+        std::ofstream out(summary, std::ios::binary);
+        if (worst >= 0)
+            out << "delay " << worst / 100 << '.' << std::setw(2) << std::setfill('0') << worst % 100 << "0\n";
+    }
+    auto jedec_path = std::filesystem::path(input_path);
     jedec_path.replace_extension(".jed");
     write_jedec_last(jedec_path, machxl::lc4k::jedec_text(result.image, unsigned(part->die().cols)), [&] {
         if (reports.empty())

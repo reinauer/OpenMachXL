@@ -512,9 +512,12 @@ void apply_lci(Design& design, const std::string& text)
         }
         return design.signals[std::size_t(s)];
     };
-    for (std::string line; std::getline(in, line);) {
-        ++number;
-        line = trimmed(line.substr(0, line.find("//")));
+    std::vector<std::string> lines;
+    for (std::string line; std::getline(in, line);)
+        lines.push_back(trimmed(line.substr(0, line.find("//"))));
+    for (std::size_t at = 0; at < lines.size(); ++at) {
+        number    = unsigned(at + 1);
+        auto line = lines[at];
         if (line.empty() || line[0] == ';' || line[0] == '#')
             continue;
         if (line[0] == '[') {
@@ -524,6 +527,10 @@ void apply_lci(Design& design, const std::string& text)
         const auto equal = line.find('=');
         if (equal == std::string::npos)
             continue;
+        // A list may go on over the following lines up to its ';'.
+        while (line.back() != ';' && at + 1 < lines.size() && !lines[at + 1].empty() && lines[at + 1][0] != '[' &&
+               lines[at + 1].find('=') == std::string::npos)
+            line += " " + lines[++at];
         const auto key = trimmed(line.substr(0, equal));
         auto value     = trimmed(line.substr(equal + 1));
         if (!value.empty() && value.back() == ';')
@@ -536,6 +543,10 @@ void apply_lci(Design& design, const std::string& text)
         if (section == "DEVICE") {
             if (ukey == "PARTNUMBER")
                 design.part = trimmed(value);
+            else if (ukey == "SPEED")
+                design.speed = trimmed(value);
+            else if (ukey == "DEFAULT_DEVICE_IO_TYPES" && !fields.empty())
+                design.default_io_type = upper(fields[0]);
         } else if (section == "LOCATION ASSIGNMENTS") {
             if (ukey == "LAYER")
                 continue;
@@ -574,6 +585,7 @@ void apply_lci(Design& design, const std::string& text)
                 continue;
             auto& signal    = signal_of(key);
             const auto type = upper(fields[0]);
+            signal.io_type  = type;
             if (type.find("_OD") != std::string::npos)
                 signal.open_drain = 1;
             if (type.find("33") != std::string::npos || type.find("25") != std::string::npos ||
@@ -584,8 +596,13 @@ void apply_lci(Design& design, const std::string& text)
         } else if (section == "SLEWRATE") {
             if (ukey == "LAYER")
                 continue;
+            // "signal = SLOW", "Default = SLOW" or "SLOW = signal, signal, ...".
             const auto v = upper(value);
-            if (v == "SLOW" || v == "FAST")
+            if (ukey == "SLOW" || ukey == "FAST") {
+                for (const auto& name : fields)
+                    if (!name.empty())
+                        signal_of(name).slew = ukey == "SLOW";
+            } else if (v == "SLOW" || v == "FAST")
                 (ukey == "DEFAULT" ? design.default_slew : signal_of(key).slew) = v == "SLOW";
         } else if (section == "PULLUP") {
             if (ukey == "LAYER")

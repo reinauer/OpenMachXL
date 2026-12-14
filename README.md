@@ -559,9 +559,48 @@ exchanged, and logic that reads the signal reads its complement.
 | Option | Meaning |
 | --- | --- |
 | `-dev PART` | The part. It overrides the part of the `.lci` file and of the PLA. |
-| `-lci FILE` | Constraints: `[Device]` `PartNumber`; `[Location Assignments]` with `Pin` (pin number or ball) and `Node` (GLB and macrocell) entries; `[IO Types]` (`_OD` types are open drain; LVTTL, LVCMOS33 and PCI set the high input threshold); `[Slewrate]` `SLOW` or `FAST` and `[Pullup]` `UP`, `DOWN`, `HOLD` or `OFF` per signal, or as the `Default` of the signals without one. Constraints of signals the design does not have are ignored. |
-| `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, the pin and macrocell of every signal, and the global output enables. |
+| `-lci FILE` | Constraints: `[Device]` `PartNumber`, `Speed` and `Default_Device_IO_Types`; `[Location Assignments]` with `Pin` (pin number or ball) and `Node` (GLB and macrocell) entries; `[IO Types]` (`_OD` types are open drain; LVTTL, LVCMOS33 and PCI set the high input threshold); `[Slewrate]` `SLOW` or `FAST` and `[Pullup]` `UP`, `DOWN`, `HOLD` or `OFF` per signal, or as the `Default` of the signals without one, and `SLOW = a, b, ...;` lists. Constraints of signals the design does not have are ignored. |
+| `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, the pin and macrocell of every signal, the global output enables and the path delays. |
+| `-str tPD N` | Time the fit at speed grade -N (`7`, `-7`, `7.5` or `75`). Default: the grade of the part number, else the `Speed` of the `.lci` file, else the fastest grade of the device. |
+| `-str timing_report ON\|OFF\|ALL` | The path delays in the report: `ON` (the default) the worst path of each output and register, `ALL` also every path, `OFF` none. |
 | `--spread` | Spread the logic over the GLBs instead of packing it. |
+
+### Path delays
+
+The report ends with the path delays of the fit at its speed grade:
+worst-case values in ns, summed along the paths of the fitted design with
+the internal timing model of the device. For each output the
+propagation delay from the inputs (tPD), clock to output (tCO), set or
+reset to output (tR) and the output enable and disable times (tOE, tOD),
+and whether the output comes from the macrocell of its I/O cell directly
+or through the output routing pool; for each register its clock, the
+setup and hold times of its data and clock enable against the clock pins;
+for each clock pin the longest register to register path and fMAX; and
+the worst tPD, tCO, tSU and fMAX of the design.
+
+A path adds up the input buffer (tIN; tGCLK_IN for a block clock, tGOE for
+a global output enable pin), the switch matrix (tROUTE, and tBLA for each
+further GLB that reads the signal), the product terms (tMCELL, tEXP for
+each SuperWIDE step; tPTCLK, tBCLK, tPTSR, tBSR, tPTOE and tGPTOE for the
+controls), the macrocell (tPDi, tCOi, tGOi, tPDLi, tSRi; tFBK where it
+feeds the switch matrix again), the output routing (tORP) and the output
+buffer (tBUF, tEN, tDIS). The setup and hold times are tS and tH (tS_PT
+with a product term clock, tST and tHT for a T register, tSL and tHL for a
+latch, tCES and tCEH for a clock enable). I/O standards add tIOI at the
+input and tIOO at the output; the default is LVCMOS 1.8 V, which adds
+nothing. The 5 V tolerant types (`LVTTL_5V`, `LVCMOS33_5V`) have the
+adders of their standard. A slow slew rate adds tSLW to tBUF and tEN.
+
+The speed grades are: V, B and C parts -2.5, -2.7, -3, -3.5, -5, -7.5
+and -10 (the fastest one by device size); ZC parts -3.5, -3.7, -4.2,
+-4.5 (by device size), -5 and -7.5; ZE parts -4 (LC4032ZE and LC4064ZE,
+each with its own values), -5 and -7; the automotive parts -7.5. A register output that drives the I/O cell of its
+own number bypasses the output routing pool and saves tORP; the ZE parts
+always use the pool.
+
+When the environment variable `LINCUPL_FIT_SUMMARY` names a file,
+`machfitr` writes the longest path of the fit to it (`delay 10.450`, in
+ns): LinCUPL chooses between two fits of a design by it.
 
 ### How the fitter works
 

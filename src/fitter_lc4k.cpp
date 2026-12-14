@@ -205,9 +205,10 @@ class Fitter
         if (!fitted)
             throw LogicError(failure.empty() ? "the design does not fit " + part_.part_name() : failure);
         FitResult result;
-        result.image  = encode();
-        result.stats  = stats();
-        result.report = report(result.stats);
+        result.image   = encode();
+        result.stats   = stats();
+        result.report  = report(result.stats);
+        result.netlist = netlist();
         return result;
     }
 
@@ -2214,6 +2215,130 @@ class Fitter
         const int slew = sig.slew >= 0 ? sig.slew : work_.default_slew;
         lc4k_set_io(f, d, LC4K_IF_SLEW, io, slew == 1 ? 1 : 0);
         lc4k_set_io(f, d, LC4K_IF_DRIVE, io, sig.open_drain == 1 ? 0 : 1);
+    }
+
+    // ---- timing -------------------------------------------------------
+    // The fitted design as its timing sees it.
+    Netlist netlist() const
+    {
+        Netlist n;
+        n.part   = part_;
+        n.design = work_.name.empty() ? "design" : work_.name;
+        n.nets   = work_.nets;
+        for (std::size_t s = 0; s < work_.signals.size(); ++s) {
+            const auto& sig = work_.signals[s];
+            TimedSignal t;
+            t.name    = sig.name;
+            t.pin     = pin_of_[s];
+            t.cell    = cell_of_[s];
+            t.io_type = sig.io_type.empty() ? work_.default_io_type : sig.io_type;
+            t.pull    = sig.pull >= 0 ? sig.pull : work_.default_pull;
+            n.signals.push_back(std::move(t));
+        }
+        auto timed = [](const Term& term) { return TimedTerm{term.product, term.negated}; };
+        for (const auto& cell : cells_) {
+            const auto& sig  = signal(cell.signal);
+            const auto& plan = plans_[std::size_t(cell.glb)];
+            TimedCell t;
+            t.signal  = cell.signal;
+            t.name    = sig.name;
+            t.cell    = cell.index();
+            t.storage = cell.storage;
+            t.sum     = cell.sum;
+            t.pt0     = cell.pt0;
+            t.invert  = cell.invert;
+            // The SuperWIDE steps of each sum term: the terms fill the
+            // allocator of the macrocell first, then those of its helpers.
+            std::vector<int> allocators{cell.slot};
+            for (int h = (cell.slot + mcs - 4) % mcs; plan.wide[std::size_t(h)] && h != cell.slot;
+                 h     = (h + mcs - 4) % mcs)
+                allocators.push_back(h);
+            for (std::size_t step = 0; step < allocators.size(); ++step)
+                for (int k = 0; k < mcs; ++k) {
+                    if (plan.steer[std::size_t(k)] != allocators[step])
+                        continue;
+                    const int owner         = plan.at[std::size_t(k)];
+                    const unsigned controls = owner >= 0 ? cells_[std::size_t(owner)].controls : 0;
+                    for (int term = 0; term < 5 && t.steps.size() < t.sum.size(); ++term)
+                        if (!(controls & (1u << term)))
+                            t.steps.push_back(int(step));
+                }
+            if (cell.storage != Storage::Combinatorial) {
+                switch (cell.clock_kind) {
+                case ClockKind::Block:
+                    t.clock        = ClockSource::Block;
+                    t.clock_signal = cell.clock_input;
+                    t.clock_low    = cell.clock_input_low;
+                    break;
+                case ClockKind::Term:
+                    t.clock      = ClockSource::Term;
+                    t.clock_term = timed(*cell.clock);
+                    break;
+                case ClockKind::Shared:
+                    t.clock      = ClockSource::Shared;
+                    t.clock_term = timed(*plan.shared_clock);
+                    break;
+                case ClockKind::Ground:
+                    break;
+                }
+                if (cell.enable_kind == EnableKind::Term) {
+                    t.enable      = EnableSource::Term;
+                    t.enable_term = timed(*cell.enable);
+                } else if (cell.enable_kind == EnableKind::Shared) {
+                    t.enable      = EnableSource::Shared;
+                    t.enable_term = timed(*plan.shared_clock);
+                }
+                if (cell.init_kind == InitKind::Pt3 && cell.init_term) {
+                    t.init      = InitSource::Term;
+                    t.init_term = timed(*cell.init_term);
+                } else if (cell.init_kind == InitKind::Shared && plan.shared_init) {
+                    t.init      = InitSource::Shared;
+                    t.init_term = timed(*plan.shared_init);
+                }
+                t.init_set = cell.init_set;
+                if (cell.async_term)
+                    t.async_term = timed(*cell.async_term);
+                t.power_up = cell.init_set;
+            }
+            if (cell.output) {
+                t.pin = pin_of_[std::size_t(cell.signal)];
+                t.io  = cell.io;
+                // The ZE parts route every output.
+                t.orp_bypass = cell.index() == cell.io && !die_.ze;
+                if (cell.goe >= 0) {
+                    t.output_enable = OutputEnableSource::Global;
+                    t.goe           = cell.goe;
+                } else if (cell.output_enable && cell.output_enable->is_false()) {
+                    t.output_enable = OutputEnableSource::Off;
+                } else if (cell.output_enable) {
+                    t.output_enable = OutputEnableSource::Term;
+                    t.enable_out    = timed(*cell.output_enable);
+                }
+                const int slew = sig.slew >= 0 ? sig.slew : work_.default_slew;
+                t.slow         = slew == 1;
+                t.open_drain   = sig.open_drain == 1;
+                t.io_type      = sig.io_type.empty() ? work_.default_io_type : sig.io_type;
+            }
+            n.cells.push_back(std::move(t));
+        }
+        for (int g = 0; g < glbs(); ++g)
+            for (int gi = 0; gi < max_inputs; ++gi)
+                if (plans_[std::size_t(g)].gi_net[std::size_t(gi)] >= 0)
+                    n.routes.push_back({g, plans_[std::size_t(g)].gi_net[std::size_t(gi)],
+                                        plans_[std::size_t(g)].gi_source[std::size_t(gi)]});
+        for (const auto& enable : enables_) {
+            if (enable.line < 0)
+                continue;
+            TimedGlobalEnable e;
+            e.line   = enable.line;
+            e.signal = enable.signal;
+            e.low    = enable.signal >= 0 ? enable.term.product[0].negated : enable.term.negated;
+            e.host   = enable.host;
+            if (enable.signal < 0)
+                e.term = timed(enable.term);
+            n.enables.push_back(std::move(e));
+        }
+        return n;
     }
 
     // ---- report -------------------------------------------------------
