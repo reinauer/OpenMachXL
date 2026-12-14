@@ -383,6 +383,10 @@ struct Checker
                 fail(sig.name + ": macrocell " + name(cell) + " has the wrong function");
                 continue;
             }
+            if (sig.power_up >= 0 && (mc(LC4K_MF_INIT_STATE, cell) == 0) != (sig.power_up == 1)) {
+                fail(sig.name + ": macrocell " + name(cell) + " powers up " + (sig.power_up ? "low" : "high"));
+                continue;
+            }
             // The nets the design's functions of the signal read: all their
             // values, the others at random.
             std::set<int> support;

@@ -85,6 +85,9 @@ struct Signal
     int open_drain = -1;  // 1 open drain
     int pull       = -1;  // enum Lc4kPull
     int threshold  = -1;  // 0 high (2.5 V, 3.3 V), 1 low (1.5 V, 1.8 V)
+    // The state of a register or latch at power-up: 0 low, 1 high, -1 the
+    // fitter chooses (the state its reset, else its preset, drives).
+    int power_up = -1;
     bool has_logic() const { return storage != Storage::Input; }
     bool registered() const { return storage == Storage::DRegister || storage == Storage::TRegister; }
 };

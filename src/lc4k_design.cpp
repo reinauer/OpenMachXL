@@ -350,14 +350,26 @@ Design design_from_pla(const MachfitrPla& input, const Part& part)
     Design design;
     design.name = input.design.chip.empty() ? "design" : input.design.chip;
     design.part = input.device_label;
+    const int cells = part.die().n_glbs * 16;
+    std::vector<int> active_low;  // signals of pins declared active low
     for (const auto& pin : input.design.pins) {
-        if (pin.inverted || !pin.pair.empty())
-            throw LogicError(pin.name + ": LC4000 designs declare no pin polarity and no input pairing");
+        if (!pin.pair.empty())
+            throw LogicError(pin.name + ": LC4000 designs declare no input pairing");
+        if (pin.inverted && pin.node)
+            throw LogicError(pin.name + ": a node has no polarity");
         const int signal = design.add(pin.name, !pin.node);
+        if (pin.inverted)
+            active_low.push_back(signal);
         if (pin.number == 0)
             continue;
-        if (pin.node)
-            throw LogicError(pin.name + ": node numbers are not supported for LC4000 parts");
+        if (pin.node) {
+            // Node numbers count from 2, one per macrocell (the package
+            // pins come before them). They are checked; the fitter places
+            // the nodes, which an -lci Node constraint can fix.
+            if (pin.number < 2 || int(pin.number) > cells + 1)
+                throw LogicError(pin.name + ": " + part.part_name() + " has no node " + std::to_string(pin.number));
+            continue;
+        }
         const auto location = std::to_string(pin.number);
         if (find_pin(part, location) < 0)
             throw LogicError(pin.name + ": the package has no pin " + location);
@@ -438,6 +450,39 @@ Design design_from_pla(const MachfitrPla& input, const Part& part)
     for (auto& signal : design.signals)
         if (signal.exclusive.present && !signal.data.present)
             std::swap(signal.data, signal.exclusive);
+    // Registers and latches power up low. An active-low pin shows the
+    // complement of its register, which the macrocell has no inverter
+    // for behind the register: the macrocell holds the complement, with
+    // its data inverted (a toggle stays), reset and preset exchanged and
+    // power-up high, and the logic that reads it (from the macrocell or,
+    // as the pin's input, from the pad) reads its complement.
+    for (auto& signal : design.signals)
+        if (signal.registered() || signal.storage == Storage::Latch)
+            signal.power_up = 0;
+    std::set<int> complemented;
+    for (int s : active_low) {
+        auto& signal = design.signals[std::size_t(s)];
+        if (!signal.registered() && signal.storage != Storage::Latch)
+            throw LogicError(signal.name + ": an active-low pin needs a register or latch, or the complement "
+                                           "in its function");
+        if (signal.storage != Storage::TRegister)
+            signal.data.inverted = !signal.data.inverted;
+        std::swap(signal.reset, signal.preset);
+        signal.power_up = 1;
+        for (std::size_t n = 0; n < design.nets.size(); ++n)
+            if (design.nets[n].signal == s)
+                complemented.insert(int(n));
+    }
+    if (!complemented.empty())
+        for (auto& signal : design.signals)
+            for (auto* cover : {&signal.data, &signal.exclusive, &signal.clock, &signal.enable, &signal.reset,
+                                &signal.preset, &signal.output_enable})
+                for (auto& product : cover->products) {
+                    for (auto& literal : product)
+                        if (complemented.count(literal.net))
+                            literal.negated = !literal.negated;
+                    std::sort(product.begin(), product.end());
+                }
     check(design);
     return design;
 }

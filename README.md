@@ -520,7 +520,12 @@ The JEDEC file is written beside the input. `.tt4` inputs read the
 functions D, T, C, CE, AR, AP, OE, LH (a latch enable) and the XOR halves
 X1 and X2; inputs with `.Q` and `.D` read a macrocell, `.PIN` reads a pin.
 A fitter PLA uses the functions of the [previous section](#fit-a-pla-from-another-compiler)
-and pin numbers of the package.
+and pin numbers of the package. A node number in its `#AMD NODE` line
+counts the macrocells from 2 and is checked; the fitter places the node
+(an `-lci` `Node` entry fixes it). Its registers and latches power up low.
+A register or latch on an active-low pin (`q-:15`) powers up with its pin
+high: its macrocell holds the complement, with the reset and preset
+exchanged, and logic that reads the signal reads its complement.
 
 | Option | Meaning |
 | --- | --- |
