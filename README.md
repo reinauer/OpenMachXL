@@ -557,6 +557,18 @@ A register or latch on an active-low pin (`q-:15`) powers up with its pin
 high: its macrocell holds the complement, with the reset and preset
 exchanged, and logic that reads the signal reads its complement.
 
+A D register clocked by a block clock whose data is an input pin (`R.D =
+IN`, the pin read as it is) uses the input register of the pin: the
+macrocell of the pin's I/O cell takes its data straight from the pad. It
+needs no product term and no GLB input for the data, and its setup time
+at the pin is shorter. The fitter uses it when the pin is fixed (by the
+PLA or the `.lci` file) and that macrocell is free for the register,
+which can then reach its own pin, if it has one; one register per pin.
+The report lists such a register with the kind `D-in`. A fit with input
+registers is also made without them; the fit with them is kept unless
+it needs more product terms or more GLB inputs. The placement for speed
+is made both ways too and judged like any other.
+
 The ZE parts have an oscillator (nominally 5 MHz) and a timer that
 divides it by 128, 1024 or 1048576 (TIMER_DIV). Their outputs OSCOUT and
 TIMEROUT replace the feedback of two macrocells, whose outputs drive the
@@ -592,6 +604,8 @@ not use it. The report lists them under `Oscillator`.
 | `-str Verilog_sim SDF\|VERILOG\|OFF` | Write the [Verilog netlist](#timing-simulation) of the fit beside the input (`NAME.vo`), with `SDF` also its delays (`NAME.sdo`). Default: `OFF`. |
 | `-str timing_netlist ON\|OFF` | The same as `-str Verilog_sim SDF` or `OFF`. |
 | `--spread` | Spread the logic over the GLBs instead of packing it. |
+| `-t` | No input registers. |
+| `-sh` | Zero hold time for the input registers (`+sh`, the default: their nonzero hold time). |
 
 ### Path delays
 
@@ -614,7 +628,10 @@ controls), the macrocell (tPDi, tCOi, tGOi, tPDLi, tSRi; tFBK where it
 feeds the switch matrix again), the output routing (tORP) and the output
 buffer (tBUF, tEN, tDIS). The setup and hold times are tS and tH (tS_PT
 with a product term clock, tST and tHT for a T register, tSL and tHL for a
-latch, tCES and tCEH for a clock enable). I/O standards add tIOI at the
+latch, tCES and tCEH for a clock enable). An input register takes its
+data from the input buffer through tINREG (and tINDIO with zero hold
+time); its setup and hold times are tSIR and tHIR (tSIR_PT and tHIR_PT
+with a product term clock). I/O standards add tIOI at the
 input and tIOO at the output; the default is LVCMOS 1.8 V, which adds
 nothing. The 5 V tolerant types (`LVTTL_5V`, `LVCMOS33_5V`) have the
 adders of their standard. A slow slew rate adds tSLW to tBUF and tEN.
@@ -646,13 +663,14 @@ enable is an `inout`. Every element of the fit is one instance of a cell
 of `lc4k_cells.v`, which is installed in `share/machxl/verilog`: the
 input buffer of a pin (with its pull-up, pull-down or bus keeper), each
 GLB input of the switch matrix, each product term, the sum and XOR gate,
-the macrocell's register, latch or combinatorial output, the polarity of
-a control, the output enable and the output buffer (open drain where the
-I/O type says so), and the oscillator and timer of a ZE part
-(`lc4k_osctimer`, instance `OSCTIMER`, at its nominal 5 MHz; the instances
-`OSCTIMER$oscout` and `OSCTIMER$timerout` carry the output delays). The
-instance names give the macrocell (`A12$reg`), the GLB (`A$gi3` is input
-3 of GLB A) or the pin (`P12$obuf`) of each one.
+the macrocell's register, latch or combinatorial output (an input
+register takes its data from the input buffer through `A6$inreg`), the
+polarity of a control, the output enable and the output buffer (open
+drain where the I/O type says so), and the oscillator and timer of a ZE
+part (`lc4k_osctimer`, instance `OSCTIMER`, at its nominal 5 MHz; the
+instances `OSCTIMER$oscout` and `OSCTIMER$timerout` carry the output
+delays). The instance names give the macrocell (`A12$reg`), the GLB
+(`A$gi3` is input 3 of GLB A) or the pin (`P12$obuf`) of each one.
 
 The cells have no delays of their own. The SDF file gives each instance
 the delay the path delay report counts for it, so the delays along a
@@ -660,8 +678,9 @@ path add up to the one in the report: the input buffers tIN, tGCLK_IN or
 tGOE with the input adder of the I/O standard, a GLB input tROUTE with
 tBLA (and tFBK for a macrocell output), a product term the delay of what
 it drives (tMCELL and tEXP for each SuperWIDE step into the sum; tPTCLK,
-tBCLK, tPTSR, tBSR, tPTOE or tGPTOE for a control), the macrocell tPDi,
-tCOi, tGOi, tPDLi and tSRi, the output enable tEN and tDIS, and the
+tBCLK, tPTSR, tBSR, tPTOE or tGPTOE for a control), the data of an input
+register tINREG (with tINDIO), the macrocell tPDi, tCOi, tGOi, tPDLi and
+tSRi, the output enable tEN and tDIS, and the
 output buffer tORP (unless the output bypasses the routing pool), tBUF,
 the output adder and the slew rate. The setup and hold times of the
 registers and latches are `SETUP` and `HOLD` checks of the SDF file. For

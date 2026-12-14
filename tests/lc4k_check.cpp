@@ -482,7 +482,12 @@ struct Checker
                     bool data = cover(sig.data);
                     if (sig.exclusive.present)
                         data = data != cover(sig.exclusive);
-                    if (xor_out(cell) != data)
+                    // An input register reads the pad of its I/O cell.
+                    const bool got = sig.storage != Storage::Combinatorial && lc4k_has_io(&die, cell) &&
+                                             mc(LC4K_MF_INPUT_REG, cell) == 0
+                                         ? source(LC4K_SRC_IO | cell)
+                                         : xor_out(cell);
+                    if (got != data)
                         what = "data";
                     else if (fast[s] >= 0 &&
                              (sig.storage != Storage::Combinatorial || (cluster(cell) != (fast[s] == 1)) != data))

@@ -25,7 +25,9 @@
 // hold times of a register (tS, tH; tS_PT with a product term clock; tST,
 // tHT of a T register; tSL, tHL of a latch; tCES, tCEH of its clock
 // enable) and the recovery time after a set or reset (tSRR) count at the
-// macrocell.
+// macrocell. An input register takes its data from its pad after tIN and
+// tINREG (and tINDIO for zero hold time); its setup and hold times are
+// tSIR and tHIR (tSIR_PT, tHIR_PT with a product term clock).
 #include "lc4k_design.hpp"
 #include <optional>
 #include <string>
@@ -73,6 +75,12 @@ enum TimingParameter
     T_EXP,
     T_BLA,
     T_SLW,
+    T_INREG,  // the pad to the input register
+    T_INDIO,  // added to tINREG for zero hold time
+    T_SIR,    // setup and hold of an input register: block clock, term clock
+    T_SIR_PT,
+    T_HIR,
+    T_HIR_PT,
     T_COUNT
 };
 
@@ -143,6 +151,7 @@ struct TimedCell
     std::vector<int> steps;  // per sum term: the SuperWIDE steps it takes
     std::optional<Product> pt0;
     bool invert       = false;
+    int input         = -1;  // an input register: the input pin it samples
     ClockSource clock = ClockSource::None;
     int clock_signal  = -1;  // the input at the clock pin of a block clock
     bool clock_low    = false;
@@ -221,6 +230,7 @@ struct Netlist
     std::vector<TimedRoute> routes;
     std::vector<TimedGlobalEnable> enables;
     TimedOscillator oscillator;
+    bool zero_hold = false;  // the input registers have zero hold time (tINDIO)
 };
 
 // The delay from the oscillator to its output k (0 OSCOUT: tOSCOD, 1
