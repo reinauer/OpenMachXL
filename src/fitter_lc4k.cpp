@@ -116,6 +116,7 @@ struct Cell
     int fixed_glb        = -1;
     int fixed_slot       = -1;
     int fixed_io         = -1;  // the I/O cell of a pin the design fixes
+    int power_up         = -1;  // the state the design asks for at power-up, -1 any
     // Choices of the fit.
     int glb = -1, slot = -1, io = -1;
     ClockKind clock_kind   = ClockKind::Ground;
@@ -305,6 +306,7 @@ class Fitter
             cell.signal  = int(s);
             cell.storage = work_.signals[s].storage;
             cell.output  = work_.signals[s].pin;
+            cell.power_up = work_.signals[s].power_up;
             cell_of_[s]  = int(cells_.size());
             cells_.push_back(cell);
         }
@@ -503,7 +505,7 @@ class Fitter
         int n = int(cell.sum.size()) + (cell.pt0 ? 1 : 0);
         if (cell.clock && !(cell.clock_input >= 0 && clock_pin_of(cell.clock_input) >= 0))
             ++n;
-        if (cell.enable || (cell.reset && cell.preset))
+        if (cell.enable || asynchronous(cell))
             ++n;
         if (cell.output_enable)
             ++n;
@@ -770,7 +772,19 @@ class Fitter
             // by term 2, which drives the complement of the init state.
             std::optional<Term> init, other;
             bool set = false;
-            if (cell.reset && plan.shared_init && *plan.shared_init == *cell.reset) {
+            if (cell.power_up >= 0) {
+                // The power-up state is the initialization state: its
+                // control initializes, the other one is asynchronous.
+                set   = cell.power_up == 1;
+                init  = set ? cell.preset : cell.reset;
+                other = set ? cell.reset : cell.preset;
+                if (init && plan.shared_init && *plan.shared_init == *init)
+                    cell.init_kind = InitKind::Shared;
+                else if (init)
+                    cell.init_kind = InitKind::Pt3;
+                else
+                    cell.init_kind = plan.shared_init ? InitKind::Pt3Zero : InitKind::SharedZero;
+            } else if (cell.reset && plan.shared_init && *plan.shared_init == *cell.reset) {
                 cell.init_kind = InitKind::Shared;
                 other          = cell.preset;
             } else if (cell.preset && plan.shared_init && *plan.shared_init == *cell.preset) {
@@ -817,6 +831,15 @@ class Fitter
         if (cell.output_enable && !cell.output_enable->is_false())
             use(4, Term{cell.output_enable->product, false});
         return true;
+    }
+
+    // Whether a register has an asynchronous control in term 2 besides its
+    // initialization.
+    static bool asynchronous(const Cell& cell)
+    {
+        if (cell.power_up >= 0)
+            return bool(cell.power_up ? cell.reset : cell.preset);
+        return cell.reset && cell.preset;
     }
 
     // Block clock b of a plan as (clock pin, complemented).
@@ -878,7 +901,7 @@ class Fitter
             // A register with both a reset and a preset has term 2 for one
             // of them: its clock enable must be the shared term.
             if (cell.enable)
-                clocks[*cell.enable] += cell.reset && cell.preset ? 1000 : 1;
+                clocks[*cell.enable] += asynchronous(cell) ? 1000 : 1;
         }
         plan.shared_clock.reset();
         int best = 0;
@@ -895,6 +918,14 @@ class Fitter
             const auto& cell = cells_[std::size_t(c)];
             if (cell.storage == Storage::Combinatorial)
                 continue;
+            if (cell.power_up >= 0) {
+                // Only the control of its power-up state can initialize it.
+                if (const auto& init = cell.power_up ? cell.preset : cell.reset)
+                    ++inits[*init];
+                else
+                    ++bare;
+                continue;
+            }
             if (!cell.reset && !cell.preset)
                 ++bare;
             if (cell.reset)

@@ -278,6 +278,40 @@ with tempfile.TemporaryDirectory() as directory:
         else:
             print('fitter PLA for LC4032V-75T44C fitted and checked')
 
+    # A numbered node, a register on an active-low pin (q2 on pin 15, its
+    # reset and preset exchanged in a macrocell that powers up high) read
+    # back by another register, and a register with only a preset, which
+    # powers up low like every register.
+    pla = """#AMD TITLE  polarity
+#AMD DEVICE  LC4032V-75T44C
+#AMD PIN   5 clk:43 a:2 b:3 q2-:15 p:0
+#AMD NODE  1 n:2
+.i 5
+.o 8
+.type f
+.ilb  clk a b q2 n
+.ob   q2.REG q2.C q2.RE p.REG p.C p.PR n.T n.C
+.phase 11111111
+.p 7
+-11-- 10000000
+---1- 10000000
+1---- 01001001
+-1--- 00100000
+---11 00010000
+-1-1- 00000100
+-1--1 00000010
+.e
+"""
+    _, error = fit_and_check(root / 'polarity', 'polarity.pla', pla, [])
+    if error:
+        failures.append(f'active-low PLA: {error}')
+    else:
+        pins, _ = assignments((root / 'polarity' / 'polarity.jed').read_text())
+        if pins.get('q2') != '15':
+            failures.append(f'active-low PLA: pins not kept: {pins}')
+        else:
+            print('fitter PLA with a numbered node and an active-low register fitted and checked')
+
     # Designs that cannot fit: no map, an error.
     too_many = Design(random.Random(1), 4, 40, 0, {}).build().tt4()
     rejects = [
