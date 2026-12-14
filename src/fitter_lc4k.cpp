@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <exception>
 #include <functional>
 #include <iomanip>
 #include <map>
@@ -165,8 +166,11 @@ struct Enable
 class Fitter
 {
    public:
-    Fitter(const Design& design, const Part& part, const FitOptions& options)
-        : design_(design), part_(part), die_(part.die()), options_(options)
+    // With `share_controls` the partition counts the control terms a GLB
+    // needs once its shared terms serve the registers that can use them,
+    // and moves registers that share controls into one GLB.
+    Fitter(const Design& design, const Part& part, const FitOptions& options, bool share_controls)
+        : design_(design), part_(part), die_(part.die()), options_(options), share_controls_(share_controls)
     {
     }
 
@@ -218,6 +222,7 @@ class Fitter
     Part part_;
     const Lc4kDie& die_;
     FitOptions options_;
+    const bool share_controls_;
     std::vector<Cell> cells_;
     std::vector<int> cell_of_;  // per signal: its cell or -1
     std::vector<int> pin_of_;   // per signal: its package pin or -1
@@ -675,12 +680,45 @@ class Fitter
         forbidden_.resize(std::size_t(n));
         std::vector<std::vector<int>> needs(cells_.size());
         std::vector<int> terms(cells_.size()), clusters(cells_.size());
+        // The controls of a register that a shared term of its GLB can
+        // give: its clock and clock enable terms (one shared clock term),
+        // its reset and preset (one shared init term). Each is a key; the
+        // cells of a key in one GLB need one term for all of them.
+        std::map<Term, int> key_of;
+        std::vector<std::vector<int>> clock_keys(cells_.size()), init_keys(cells_.size());
+        auto key = [&](const Term& term) { return key_of.emplace(term, int(key_of.size())).first->second; };
         for (int c = 0; c < n; ++c) {
-            const auto nets       = inputs_of(cells_[std::size_t(c)]);
+            const auto& cell      = cells_[std::size_t(c)];
+            const auto nets       = inputs_of(cell);
             needs[std::size_t(c)] = std::vector<int>(nets.begin(), nets.end());
-            terms[std::size_t(c)] = term_estimate(cells_[std::size_t(c)]);
+            terms[std::size_t(c)] = term_estimate(cell);
             // A sum takes whole clusters of five terms.
-            clusters[std::size_t(c)] = (int(cells_[std::size_t(c)].sum.size()) + 4) / 5;
+            clusters[std::size_t(c)] = (int(cell.sum.size()) + 4) / 5;
+            if (cell.storage == Storage::Combinatorial)
+                continue;
+            auto& ck = clock_keys[std::size_t(c)];
+            if (cell.clock && !cell.clock->is_false() && !cell.clock->product.empty() &&
+                !(cell.clock_input >= 0 && clock_pin_of(cell.clock_input) >= 0))
+                ck.push_back(key(*cell.clock));
+            if (cell.enable && !cell.enable->product.empty())
+                ck.push_back(key(*cell.enable));
+            auto& ik = init_keys[std::size_t(c)];
+            for (const auto* t : {&cell.reset, &cell.preset})
+                if (*t && !(*t)->product.empty())
+                    ik.push_back(key(**t));
+            std::sort(ck.begin(), ck.end());
+            ck.erase(std::unique(ck.begin(), ck.end()), ck.end());
+            std::sort(ik.begin(), ik.end());
+            ik.erase(std::unique(ik.begin(), ik.end()), ik.end());
+        }
+        // The cells of each key, for the moves of whole groups.
+        std::vector<std::vector<int>> key_cells(key_of.size());
+        for (int c = 0; c < n; ++c) {
+            for (int k : clock_keys[std::size_t(c)])
+                key_cells[std::size_t(k)].push_back(c);
+            for (int k : init_keys[std::size_t(c)])
+                if (key_cells[std::size_t(k)].empty() || key_cells[std::size_t(k)].back() != c)
+                    key_cells[std::size_t(k)].push_back(c);
         }
         struct Load
         {
@@ -688,6 +726,30 @@ class Fitter
             int inputs = 0;          // nets with a reader
             std::vector<int> count;  // per net: the cells that read it
             std::vector<int> members;
+            int controls = 0;  // control terms before sharing
+            std::map<int, int> clock_uses, init_uses;  // per key: its cells
+            // The most cells one shared clock term serves, with the clock
+            // keys `more` of one more cell.
+            int shared_clock(const std::vector<int>& more = {}) const
+            {
+                int best = 0;
+                for (const auto& [k, uses] : clock_uses)
+                    best = std::max(best, uses);
+                for (int k : more) {
+                    const auto found = clock_uses.find(k);
+                    best             = std::max(best, found == clock_uses.end() ? 1 : found->second + 1);
+                }
+                return best;
+            }
+            // The control terms of the GLB: one shared term serves all the
+            // cells of its key.
+            int control_terms() const
+            {
+                int best_init = 0;
+                for (const auto& [k, uses] : init_uses)
+                    best_init = std::max(best_init, uses);
+                return controls - std::max(0, shared_clock() - 1) - std::max(0, best_init - 1);
+            }
         };
         std::vector<Load> loads(static_cast<std::size_t>(glbs()));
         for (auto& load : loads)
@@ -706,7 +768,10 @@ class Fitter
                 return false;
             if (load.cells >= mcs || (cell.output && load.outputs >= capacity[std::size_t(g)]))
                 return false;
-            return load.terms + terms[std::size_t(c)] <= term_limit &&
+            // The registers the shared clock term serves take no term of
+            // their own.
+            const int shared = share_controls_ ? load.shared_clock(clock_keys[std::size_t(c)]) : 0;
+            return load.terms + terms[std::size_t(c)] - shared <= term_limit &&
                    load.clusters + clusters[std::size_t(c)] <= cluster_limit;
         };
         auto added_inputs = [&](int c, int g) {
@@ -729,6 +794,15 @@ class Fitter
                 else if (sign < 0 && --count == 0)
                     --load.inputs;
             }
+            auto uses = [&](std::map<int, int>& map, const std::vector<int>& keys) {
+                for (int k : keys) {
+                    load.controls += sign;
+                    if ((map[k] += sign) == 0)
+                        map.erase(k);
+                }
+            };
+            uses(load.clock_uses, clock_keys[std::size_t(c)]);
+            uses(load.init_uses, init_keys[std::size_t(c)]);
             if (sign > 0)
                 load.members.push_back(c);
             else
@@ -803,6 +877,35 @@ class Fitter
                         best_cost = cost(c, g);
                     }
             }
+            if (best < 0 && share_controls_) {
+                // No GLB has room: a cell placed before moves on to another
+                // GLB to make room, the move that costs least.
+                int evict = -1, evict_to = -1;
+                long evict_cost = 0;
+                for (int g = 0; g < glbs(); ++g) {
+                    const auto members = loads[std::size_t(g)].members;
+                    for (int d : members) {
+                        if (cells_[std::size_t(d)].fixed_glb >= 0)
+                            continue;
+                        place(d, g, -1);
+                        if (room(c, g)) {
+                            const long k = cost(c, g);
+                            for (int h = 0; h < glbs(); ++h)
+                                if (h != g && room(d, h) && (evict < 0 || k + cost(d, h) < evict_cost)) {
+                                    evict      = d;
+                                    evict_to   = h;
+                                    best       = g;
+                                    evict_cost = k + cost(d, h);
+                                }
+                        }
+                        place(d, g, 1);
+                    }
+                }
+                if (evict >= 0) {
+                    place(evict, best, -1);
+                    place(evict, evict_to, 1);
+                }
+            }
             if (best < 0) {
                 partition_failure_ = signal(cells_[std::size_t(c)].signal).name +
                                      " finds no GLB with room for it: the design does not fit " + part_.part_name();
@@ -812,8 +915,11 @@ class Fitter
             outputs_left -= cells_[std::size_t(c)].output;
         }
         // Moves and swaps of cells between GLBs that lower the inputs beyond
-        // what the GLBs have, then the inputs in use.
-        auto glb_cost = [&](int g) { return overflow(g) * 1000 + loads[std::size_t(g)].inputs; };
+        // what the GLBs have, then the inputs in use and the control terms.
+        auto glb_cost = [&](int g) {
+            const auto& load = loads[std::size_t(g)];
+            return overflow(g) * 1000 + load.inputs + (share_controls_ ? load.control_terms() : 0);
+        };
         auto try_move = [&](int c, int to) {
             const int from   = cells_[std::size_t(c)].glb;
             const int before = glb_cost(from) + glb_cost(to);
@@ -844,18 +950,91 @@ class Fitter
             place(d, b, 1);
             return gain;
         };
-        std::vector<int> movable = order;
-        long budget              = 4000000;  // evaluations, to bound the time on the largest parts
-        for (int pass = 0; pass < 12 && budget > 0; ++pass) {
+        long budget = 4000000;  // evaluations, to bound the time on the largest parts
+        // A group: the cells of a control key that the design does not fix
+        // to a GLB. Moving all those of GLB `from` (or of every GLB but
+        // `to`, when `from` is -1) to `to` lets one shared term serve them.
+        auto try_group = [&](const std::vector<int>& group, int from, int to) {
+            std::vector<int> moving;
+            std::set<int> touched{to};
+            for (int c : group) {
+                const int g = cells_[std::size_t(c)].glb;
+                if (g != to && (from < 0 || g == from) && cells_[std::size_t(c)].fixed_glb < 0) {
+                    moving.push_back(c);
+                    touched.insert(g);
+                }
+            }
+            if (moving.empty())
+                return std::make_pair(0, moving);
+            int before = 0;
+            for (int g : touched)
+                before += glb_cost(g);
+            std::vector<int> origin;
+            for (int c : moving) {
+                origin.push_back(cells_[std::size_t(c)].glb);
+                place(c, origin.back(), -1);
+            }
+            std::size_t placed = 0;
+            while (placed < moving.size() && room(moving[placed], to))
+                place(moving[placed++], to, 1);
+            int gain = 0;
+            if (placed == moving.size()) {
+                int after = 0;
+                for (int g : touched)
+                    after += glb_cost(g);
+                gain = before - after;
+            }
+            while (placed > 0)
+                place(moving[--placed], to, -1);
+            for (std::size_t i = 0; i < moving.size(); ++i)
+                place(moving[i], origin[i], 1);
+            return std::make_pair(gain, moving);
+        };
+        auto group_moves = [&]() {
             bool improved = false;
+            for (const auto& group : key_cells) {
+                if (group.size() < 2)
+                    continue;
+                std::set<int> held;
+                for (int c : group)
+                    held.insert(cells_[std::size_t(c)].glb);
+                if (held.size() < 2)
+                    continue;
+                int best_gain = 0, best_from = -1, best_to = -1;
+                for (int to = 0; to < glbs(); ++to)
+                    for (int from = -1; from < glbs(); ++from) {
+                        if (from == to || (from >= 0 && !held.count(from)) || budget-- <= 0)
+                            continue;
+                        const int gain = try_group(group, from, to).first;
+                        if (gain > best_gain) {
+                            best_gain = gain;
+                            best_from = from;
+                            best_to   = to;
+                        }
+                    }
+                if (best_to < 0)
+                    continue;
+                const auto moving = try_group(group, best_from, best_to).second;
+                for (int c : moving) {
+                    place(c, cells_[std::size_t(c)].glb, -1);
+                    place(c, best_to, 1);
+                }
+                improved = true;
+            }
+            return improved;
+        };
+        std::vector<int> movable = order;
+        for (int pass = 0; pass < 12 && budget > 0; ++pass) {
+            bool improved = share_controls_ && group_moves();
             for (int c : movable) {
                 const int from = cells_[std::size_t(c)].glb;
-                // Only a cell that reads a net no other cell of its GLB reads
-                // can lower the inputs by leaving.
+                // Only a cell that reads a net no other cell of its GLB reads,
+                // or that has controls, can lower the cost by leaving.
                 int unique = 0;
                 for (int net : needs[std::size_t(c)])
                     unique += loads[std::size_t(from)].count[std::size_t(net)] == 1;
-                if (!unique && !overflow(from))
+                if (!unique && !overflow(from) &&
+                    (!share_controls_ || (clock_keys[std::size_t(c)].empty() && init_keys[std::size_t(c)].empty())))
                     continue;
                 int best_gain = 0, best_g = -1, best_d = -1;
                 for (int g = 0; g < glbs(); ++g) {
@@ -2358,6 +2537,8 @@ class Fitter
             s.shared_terms += (plan.shared_clock ? 1 : 0) + (plan.shared_init ? 1 : 0) + (plan.shared_oe ? 1 : 0);
             for (int gi = 0; gi < max_inputs; ++gi)
                 s.glb_inputs += plan.gi_net[std::size_t(gi)] >= 0;
+            for (const auto& t : plan.terms)
+                s.product_terms += t.has_value();
             for (bool w : plan.wide)
                 s.wide += w;
         }
@@ -2420,8 +2601,26 @@ class Fitter
 
 FitResult fit(const Design& design, const Part& part, const FitOptions& options)
 {
-    Fitter fitter(design, part, options);
-    return fitter.run();
+    // Two partitions: one by the GLB inputs alone, one that also groups the
+    // registers that share controls. The second fit is taken when it needs
+    // no more product terms and no more GLB inputs than the first.
+    std::optional<FitResult> plain;
+    std::exception_ptr failure;
+    try {
+        plain = Fitter(design, part, options, false).run();
+    } catch (const LogicError&) {
+        failure = std::current_exception();
+    }
+    try {
+        auto grouped = Fitter(design, part, options, true).run();
+        const auto& b = grouped.stats;
+        if (!plain || (b.product_terms <= plain->stats.product_terms && b.glb_inputs <= plain->stats.glb_inputs))
+            return grouped;
+    } catch (const LogicError&) {
+        if (failure)
+            std::rethrow_exception(failure);
+    }
+    return *plain;
 }
 
 std::string jedec_text(const FuseImage& image, unsigned row_width)

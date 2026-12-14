@@ -345,6 +345,54 @@ with tempfile.TemporaryDirectory() as directory:
         else:
             print('fitter PLA with a numbered node and an active-low register fitted and checked')
 
+    # Registers that share a clock term and a clock enable term, whose
+    # inputs every GLB reads anyway: one GLB takes them all, so that its
+    # shared clock term serves them, while the outputs that read them stay
+    # at their pins in four GLBs.
+    nodes = [f'n{k}' for k in range(10)]
+    ins = ['gclk', 'a', 'b', 'c', 'e'] + [f'd{k}' for k in range(10)] + [f'x{k}' for k in range(12)]
+    ilb = ins + [n + '.Q' for n in nodes]
+    functions = []
+    for k in range(12):
+        functions += [(f'o{k}.D', {f'x{k}': 1, 'a': 1, 'b': 1, 'c': 0, 'e': 0, f'n{k % 10}.Q': 1}),
+                      (f'o{k}.C', {'gclk': 0})]
+    for k, node in enumerate(nodes):
+        functions += [(f'{node}.D', {f'd{k}': 1, 'a': 0}), (f'{node}.C', {'a': 1, 'b': 1}),
+                      (f'{node}.CE-', {'c': 1, 'e': 1})]
+    rows = [''.join('-' if n not in p else str(p[n]) for n in ilb) + ' ' +
+            ''.join('1' if i == j else '0' for i in range(len(functions))) for j, (_, p) in enumerate(functions)]
+    outputs = [f'o{k}' for k in range(12)]
+    text = '\n'.join([f'#$ PINS {len(ins) + 12} ' + ' '.join(ins + outputs), '#$ NODES 10 ' + ' '.join(nodes),
+                      '.type f', f'.i {len(ilb)}', f'.o {len(functions)}', '.ilb ' + ' '.join(ilb),
+                      '.ob ' + ' '.join(f for f, _ in functions), '.phase ' + '1' * len(functions),
+                      f'.p {len(rows)}', *rows, '.end']) + '\n'
+    # Pins of GLBs A-D of the LC4064V TQFP100.
+    glb_pins = [['3', '4', '5', '6', '8', '9'], ['14', '15', '16', '17', '19', '20'],
+                ['41', '42', '43', '44', '47', '48'], ['64', '65', '66', '67', '69', '70']]
+    lines = ['[Device]', 'PartNumber = LC4064V-75T100C;', '', '[Location Assignments]', 'layer = OFF;',
+             'gclk = Pin, 53, -, -, -;']
+    for k in range(12):
+        lines += [f'o{k} = Pin, {glb_pins[k % 4][k // 4 * 2]}, -, -, -;',
+                  f'x{k} = Pin, {glb_pins[k % 4][k // 4 * 2 + 1]}, -, -, -;']
+    work = root / 'controls'
+    work.mkdir(parents=True)
+    (work / 'pins.lci').write_text('\n'.join(lines) + '\n')
+    (work / 'design.tt4').write_text(text)
+    result = run([fitter, 'design.tt4', '-lci', 'pins.lci', '--fitter-reports', '.'], work)
+    check = run([checker, 'design.tt4', 'design.jed', '-lci', 'pins.lci'], work) if not result.returncode else result
+    if result.returncode or check.returncode:
+        failures.append(f'shared controls: {(result.stderr or check.stderr or check.stdout).strip()}')
+    else:
+        report = (work / 'design.rpt').read_text()
+        glb_of = glbs(report)
+        held = {glb_of.get(n) for n in nodes}
+        controls = re.search(r'Control terms\s+(\d+) in macrocells, (\d+) shared', report)
+        if len(held) != 1 or int(controls.group(1)) + int(controls.group(2)) > 17:
+            failures.append(f'shared controls: the registers are in GLBs {sorted(held, key=str)}, '
+                            f'{controls.group(0)}')
+        else:
+            print(f'registers sharing controls in GLB {held.pop()}: {controls.group(0)}')
+
     # Designs that cannot fit: no map, an error.
     too_many = Design(random.Random(1), 4, 40, 0, {}).build().tt4()
     rejects = [
