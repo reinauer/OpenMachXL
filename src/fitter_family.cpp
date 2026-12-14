@@ -1,5 +1,4 @@
 #include "fitter_family.hpp"
-#include "pla_text.hpp"
 #include "device_family.hpp"
 #include "fitter_budget.hpp"
 #include "fitter_failure_report.hpp"
@@ -10,11 +9,13 @@
 #include "fitter_metadata.hpp"
 #include "fitter_order.hpp"
 #include "fitter_route.hpp"
+#include "pla_text.hpp"
 #include "simulation_products.hpp"
 #include <algorithm>
 #include <map>
 #include <set>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 namespace machxl {
@@ -238,8 +239,7 @@ void FamilyFit::pair_legacy_inputs()
             equation.function == "T")
             driven.insert(equation.signal);
     for (unsigned column = 0; column < p.outputs.size(); ++column) {
-        auto label     = p.outputs[column];
-        label          = strip_pla_phase(label);
+        auto label     = strip_pla_phase(p.outputs[column]);
         const auto dot = label.find('.');
         if (dot == std::string::npos)
             continue;
@@ -355,8 +355,7 @@ void FamilyFit::merge_output_pairs(const std::set<std::string>& reachable)
             primary[e.signal] = &e;
     std::map<std::string, unsigned> primary_columns;
     for (unsigned out = 0; out < p.outputs.size(); ++out) {
-        auto label = p.outputs[out];
-        label = strip_pla_phase(label);
+        auto label     = strip_pla_phase(p.outputs[out]);
         const auto dot = label.find('.');
         const auto fn  = dot == std::string::npos ? "COM" : label.substr(dot + 1);
         if (fn == "COM" || fn == "REG" || fn == "T" || fn == "G")
@@ -394,8 +393,7 @@ void FamilyFit::merge_output_pairs(const std::set<std::string>& reachable)
             paired_pins.insert(pin.pair);
         }
     for (unsigned out = 0; out < p.outputs.size();) {
-        auto label = p.outputs[out];
-        label = strip_pla_phase(label);
+        auto label       = strip_pla_phase(p.outputs[out]);
         const auto dot   = label.find('.');
         const auto alias = output_aliases.find(label.substr(0, dot));
         if (alias != output_aliases.end()) {
@@ -515,13 +513,12 @@ std::map<std::string, std::vector<unsigned>> FamilyFit::output_columns(std::set<
 {
     std::map<std::string, std::vector<unsigned>> outputs;
     for (unsigned out = 0; out < p.outputs.size(); ++out) {
-        auto name      = p.outputs[out];
-        name           = strip_pla_phase(name);
+        auto name        = strip_pla_phase(p.outputs[out]);
         const auto dot = name.find('.');
-        const auto fn  = dot == std::string::npos ? "COM" : name.substr(dot + 1);
+        const bool clock = dot != std::string::npos && name.compare(dot, std::string::npos, ".C") == 0;
         if (dot != std::string::npos)
             name.resize(dot);
-        if (fn == "C") {
+        if (clock) {
             const auto input   = single_literal(p.terms[out]);
             const bool single  = input != std::string::npos;
             unsigned clock_pin = 0;
@@ -1022,16 +1019,15 @@ void FamilyCandidate::configure_outputs()
     mode_words.assign(d.blocks * d.cells, 0x2c);
     input_storage_cell.assign(d.blocks * d.cells, false);
     for (unsigned out = 0; out < p.outputs.size(); ++out) {
-        auto name        = p.outputs[out];
-        const bool phase = name.back() == '-';
+        std::string_view label = p.outputs[out];
+        const bool phase       = !label.empty() && label.back() == '-';
         if (phase)
-            name.pop_back();
-        const auto dot      = name.find('.');
-        const auto function = dot == std::string::npos ? "COM" : name.substr(dot + 1);
-        if (dot != std::string::npos)
-            name.resize(dot);
+            label.remove_suffix(1);
+        const auto dot                  = label.find('.');
+        const std::string_view function = dot == std::string_view::npos ? "COM" : label.substr(dot + 1);
+        const std::string name(label.substr(0, dot));
         if (function != "COM" && function != "REG" && function != "T" && function != "G")
-            unsupported("synthesized function " + function);
+            unsupported("synthesized function " + std::string(function));
         const auto cell = io_cell(name);
         if (allocated[cell])
             unsupported("duplicate output cell");

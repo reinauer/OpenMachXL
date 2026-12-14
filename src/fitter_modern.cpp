@@ -572,7 +572,7 @@ void ModernFit::reserve_input_pair_clocks()
             continue;
         }
         demoted_clocks.insert(std::move(clock));
-        const auto pad = input_registers.at(pin.name);
+        auto pad = std::move(input_registers.at(pin.name));
         input_registers.erase(pin.name);
         input_pairs.erase(pad);
         for (auto& declaration : design.pins) {
