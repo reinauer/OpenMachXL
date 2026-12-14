@@ -490,13 +490,15 @@ class Simulator
     std::vector<Literal> signal_literals(const std::vector<std::string>& args) const
     {
         std::vector<Literal> expanded;
-        for (const auto& literal : literals(args)) {
+        for (auto& literal : literals(args)) {
             const auto symbol = design.simulation_symbols.find(literal.name);
             if (pins.count(literal.name) || symbol == design.simulation_symbols.end()) {
-                expanded.push_back(literal);
+                expanded.push_back(std::move(literal));
                 continue;
             }
-            const auto cubes = literal.value == Value::High ? sum_of_products(symbol->second) : Sop{};
+            if (literal.value != Value::High)
+                error("E1820: Illegal simulation element: " + literal.name);
+            const auto cubes = sum_of_products(symbol->second);
             if (cubes.size() != 1)
                 error("E1820: Illegal simulation element: " + literal.name);
             for (const auto& bit : cubes.front())

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <stdexcept>
+#include <utility>
 
 namespace machxl {
 namespace {
@@ -83,7 +84,12 @@ SynthesisOptions synthesis_options(const CompilerSettings& settings, const std::
     return result;
 }
 
-Design transform_synthesis(Design design, const SynthesisOptions& options)
+Design transform_synthesis(const Design& design, const SynthesisOptions& options)
+{
+    return transform_synthesis(Design(design), options);
+}
+
+Design transform_synthesis(Design&& design, const SynthesisOptions& options)
 {
     auto primary = [&](const std::string& name) -> const Equation* {
         for (const auto& e : design.equations)
@@ -164,6 +170,6 @@ Design transform_synthesis(Design design, const SynthesisOptions& options)
             }
         }
     }
-    return design;
+    return std::move(design);
 }
 }  // namespace machxl
