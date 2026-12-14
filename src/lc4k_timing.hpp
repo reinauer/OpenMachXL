@@ -231,6 +231,7 @@ struct Netlist
     std::vector<TimedGlobalEnable> enables;
     TimedOscillator oscillator;
     bool zero_hold = false;  // the input registers have zero hold time (tINDIO)
+    std::vector<TimingTarget> targets;
 };
 
 // The delay from the oscillator to its output k (0 OSCOUT: tOSCOD, 1
@@ -249,16 +250,27 @@ int worst_delay(const Netlist& netlist, const SpeedGrade& speed);
 // every output, every register's setup time and every clock's register to
 // register path, in units of 10 ps: of two fits, the one with the shorter
 // longest path is faster, with equal ones the one with the smaller sum.
+//
+// With timing targets (Netlist::targets) the faster fit is the one that
+// misses its targets by less: the most it misses one by first, then the
+// sum of the misses.
 struct TimingSummary
 {
     int worst       = -1;
     long long total = 0;
+    int miss         = 0;             // the most a target is missed by
+    long long misses = 0;             // the sum of what the targets are missed by
+    int free_worst   = -1;            // the longest path no target constrains
+    std::vector<std::string> missed;  // the targets missed, as text
 };
+// Of two fits, whether the one timed `a` is faster than the one timed `b`.
+bool faster(const TimingSummary& a, const TimingSummary& b);
 TimingSummary timing_summary(const Netlist& netlist, const SpeedGrade& speed);
 
 // How critical the nets of a fit are, for a fit for speed: per net
 // (Netlist::nets) the slack of the longest data path through it against
 // the longest path of the fit, in units of 10 ps (0: on the longest path),
+// or against the timing target of its end point, which may be negative,
 // and the latest time it arrives at the GLB inputs, counted from the input
 // pins or from the clock pins of the registers it comes from. A net on no
 // path has the slack `no_path` and the arrival -1. The paths are those of

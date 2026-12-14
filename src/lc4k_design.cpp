@@ -558,6 +558,39 @@ void check_sources(const Design& design)
         throw LogicError("TIMER_DIV " + std::to_string(o.divider) + ": the timer divides by 128, 1024 or 1048576");
 }
 
+TimingTarget timing_target(const std::string& kind, const std::string& value, const std::string& name)
+{
+    TimingTarget target;
+    target.name     = name;
+    const auto type = upper(kind);
+    if (type == "TPD")
+        target.kind = TimingTarget::PD;
+    else if (type == "TCO")
+        target.kind = TimingTarget::CO;
+    else if (type == "TSU")
+        target.kind = TimingTarget::SU;
+    else if (type == "FMAX")
+        target.kind = TimingTarget::FMAX;
+    else
+        throw LogicError(name + ": unknown timing target " + kind);
+    // A number, then perhaps its unit: "7.5", "7.5 ns", "100MHz".
+    const auto text  = trimmed(value);
+    std::size_t used = 0;
+    double number    = 0;
+    try {
+        number = std::stod(text, &used);
+    } catch (const std::exception&) {
+        used = 0;
+    }
+    const auto unit = upper(trimmed(text.substr(used)));
+    const bool mhz  = target.kind == TimingTarget::FMAX;
+    if (!used || !(number > 0) || number > 1e6 || !(unit.empty() || unit == (mhz ? "MHZ" : "NS")))
+        throw LogicError(name + ": " + value + " is no " + (mhz ? "frequency in MHz" : "time in ns"));
+    // In units of 10 ps; of fMAX the period.
+    target.limit = int((mhz ? 1e5 / number : number * 100) + 0.5);
+    return target;
+}
+
 void apply_lci(Design& design, const std::string& text)
 {
     std::istringstream in(text);
@@ -683,6 +716,20 @@ void apply_lci(Design& design, const std::string& text)
                 for (const auto& name : fields)
                     if (!name.empty())
                         signal_of(name).fast_path = ukey == "FORCED";
+        } else if (section == "TIMING CONSTRAINTS") {
+            // "tPD_0 = 7.5, a, y;": a target, then the signals of its
+            // paths, from and to; none or "*" for any. "fMAX_1 = 100, clk;"
+            const auto kind = upper(key.substr(0, key.find('_')));
+            if (kind != "TPD" && kind != "TCO" && kind != "TSU" && kind != "FMAX")
+                continue;
+            if (fields.empty() || fields.size() > 3)
+                throw LogicError("constraint line " + std::to_string(number) + ": malformed timing target");
+            auto target = timing_target(kind, fields[0], "constraint line " + std::to_string(number));
+            target.name = key;
+            auto name   = [&](std::size_t i) { return i < fields.size() && fields[i] != "*" ? fields[i] : ""; };
+            target.from = name(1);
+            target.to   = name(2);
+            design.targets.push_back(std::move(target));
         } else if (section == "PULLUP") {
             if (ukey == "LAYER")
                 continue;

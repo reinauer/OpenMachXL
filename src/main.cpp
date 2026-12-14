@@ -207,6 +207,7 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
 {
     std::string part_name, constraints, reports, speed, timing = "ON", netlist = "OFF";
     machxl::lc4k::FitOptions fit_options;
+    std::vector<machxl::lc4k::TimingTarget> targets;  // of -str tpd_target and the like
     for (std::size_t i = 0; i < options.size(); ++i) {
         const auto& option = options[i];
         auto value         = [&]() -> const std::string& {
@@ -243,6 +244,8 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
                 netlist = setting == "ON" ? "SDF" : "OFF";
             else if (name == "timing_driven" && (setting == "ON" || setting == "OFF"))
                 fit_options.timing_driven = setting == "ON";
+            else if (name == "tpd_target" || name == "tco_target" || name == "tsu_target" || name == "fmax_target")
+                targets.push_back(machxl::lc4k::timing_target(name.substr(0, name.find('_')), setting, name));
             else
                 throw machxl::LogicError("-str " + name + " " + options[i] +
                                          " is not supported for an ispMACH 4000 fit");
@@ -264,6 +267,7 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
     }
     if (!constraints.empty())
         machxl::lc4k::apply_lci(design, read_file(constraints));
+    design.targets.insert(design.targets.end(), targets.begin(), targets.end());
     if (!part_name.empty())
         design.part = part_name;
     if (!part || !part_name.empty() || (!constraints.empty() && design.part != part->label)) {
@@ -278,6 +282,9 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
     auto result       = machxl::lc4k::fit(design, *part, fit_options);
     if (timing != "OFF")
         result.report += machxl::lc4k::timing_report(result.netlist, grade, timing == "ALL");
+    // A timing target the fit misses is a warning: the fit is still made.
+    for (const auto& missed : machxl::lc4k::timing_summary(result.netlist, grade).missed)
+        std::cerr << input_path << ": warning: timing target " << missed << '\n';
     // $LINCUPL_FIT_SUMMARY: LinCUPL compares two fits of a design by the
     // longest path.
     if (const char* summary = std::getenv("LINCUPL_FIT_SUMMARY"); summary && *summary) {

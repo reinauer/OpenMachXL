@@ -2791,6 +2791,7 @@ class Fitter
         n.part   = part_;
         n.design = work_.name.empty() ? "design" : work_.name;
         n.nets   = work_.nets;
+        n.targets = work_.targets;
         for (std::size_t s = 0; s < work_.signals.size(); ++s) {
             const auto& sig = work_.signals[s];
             TimedSignal t;
@@ -3085,7 +3086,8 @@ FitResult fit(const Design& design, const Part& part, const FitOptions& options)
     // density in fewer GLBs, each made with input registers and, when it
     // uses any, without them. The fastest of them is taken when it uses no
     // more macrocells, product terms or GLB inputs and shortens the longest
-    // path (or, at an equal longest path, the sum of the paths).
+    // path (or, at an equal longest path, the sum of the paths); with timing
+    // targets when it misses them by less first.
     if (!options.timing_driven || !options.speed)
         return result;
     const auto& speed = *options.speed;
@@ -3099,18 +3101,26 @@ FitResult fit(const Design& design, const Part& part, const FitOptions& options)
             b.glb_inputs > a.glb_inputs)
             return;
         const auto timing = timing_summary(fast.netlist, speed);
-        if (timing.worst > best_timing.worst ||
-            (timing.worst == best_timing.worst && timing.total >= best_timing.total))
+        if (!faster(timing, best_timing))
             return;
         best_timing = timing;
         best        = std::move(fast);
     };
-    const auto critical = criticality(result.netlist, speed);
-    for (const auto* earlier : {static_cast<const Netlist*>(nullptr), &result.netlist}) {
+    // With timing targets the nets are critical by their slack against the
+    // targets, and also, for one more placement, as without targets: the
+    // fit is then never further from the targets than the one made without
+    // them.
+    std::vector<Criticality> critical{criticality(result.netlist, speed)};
+    if (!result.netlist.targets.empty()) {
+        auto free = result.netlist;
+        free.targets.clear();
+        critical.push_back(criticality(free, speed));
+    }
+    auto place = [&](const Criticality* by) {
         for (bool input_registers : {true, false}) {
             auto fast_options            = options;
             fast_options.input_registers = input_registers && options.input_registers;
-            Fitter fitter(design, part, fast_options, share_controls, true, earlier ? &critical : nullptr, earlier);
+            Fitter fitter(design, part, fast_options, share_controls, true, by, by ? &result.netlist : nullptr);
             try {
                 consider(fitter.run());
             } catch (const LogicError&) {
@@ -3118,7 +3128,10 @@ FitResult fit(const Design& design, const Part& part, const FitOptions& options)
             if (!fitter.paired())
                 break;
         }
-    }
+    };
+    place(nullptr);
+    for (const auto& by : critical)
+        place(&by);
     return best ? std::move(*best) : result;
 }
 

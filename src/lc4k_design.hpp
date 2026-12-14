@@ -123,6 +123,31 @@ struct Oscillator
     bool used() const { return oscout >= 0 || timerout >= 0; }
 };
 
+// A timing target of a design: the longest path of its kind between the
+// signals it names takes at most `limit`. tPD: input pin to output; tCO:
+// clock pin to output; tSU: data input pin to register (the setup time
+// against its clock); fMAX: register to register on a clock, as the clock
+// period. An empty name is any signal.
+struct TimingTarget
+{
+    enum Kind
+    {
+        PD,
+        CO,
+        SU,
+        FMAX
+    };
+    Kind kind = PD;
+    int limit = 0;         // in units of 10 ps
+    std::string from, to;  // fMAX: the clock in either
+    std::string name;      // where it comes from: "tPD_0", "-str tpd_target"
+};
+
+// A target of kind `kind` ("tPD", "tCO", "tSU", "fMAX", any case) from a
+// value in ns (fMAX: MHz; a unit may follow the number). Throws LogicError
+// for an unknown kind or a value that is no positive number.
+TimingTarget timing_target(const std::string& kind, const std::string& value, const std::string& name);
+
 struct Design
 {
     std::string name;
@@ -131,6 +156,7 @@ struct Design
     int default_pull = -1;  // of pins without a pull of their own
     std::string default_io_type;  // of pins without an I/O standard of their own
     std::string speed;            // the speed grade the constraints name ("-10"), if any
+    std::vector<TimingTarget> targets;
     std::vector<Signal> signals;
     std::vector<Net> nets;
     Oscillator oscillator;
@@ -169,7 +195,8 @@ void check_sources(const Design& design);
 // the outputs that must or must not take the 5-PT fast path ([Fast
 // Bypass] FORCED = ..., NONE = ...) and the oscillator ([OSCTIMER
 // Assignments]: OSCTIMER = DYNOSCDIS, TIMERRES, OSCOUT, TIMEROUT,
-// TIMER_DIV, with '-' for an unused signal).
+// TIMER_DIV, with '-' for an unused signal) and the timing targets
+// ([Timing Constraints] tPD_0 = 7.5, a, y; fMAX_1 = 100, clk, clk; ...).
 // Constraints of signals the design does not have are ignored.
 void apply_lci(Design& design, const std::string& text);
 

@@ -25,7 +25,8 @@ the list form of the slew rate constraints, the longest path that
 machfitr writes to $LINCUPL_FIT_SUMMARY, outputs that the constraints
 force onto the fast path, and timing-driven fitting (-str timing_driven),
 also of a wide sum whose latest term must skip the tEXP of its SuperWIDE
-chain.
+chain, and timing targets ([Timing Constraints], -str tpd_target and the
+like).
 """
 from decimal import Decimal, ROUND_HALF_UP
 import os
@@ -308,6 +309,42 @@ def check_superwide(root):
     print(f'SuperWIDE chain for speed checked: tPD {worst[0]} -> {worst[1]} ns')
 
 
+def check_targets(root):
+    # The targets of the constraint file and of -str options, met, missed
+    # and without a path; a target missed is a warning, the fit is made.
+    part = 'LC4064V-5T100C'
+    lci = ('[Timing Constraints]\nlayer = OFF;\ntPD_0 = 2, a, y;\ntCO_0 = 20.0 ns, clk;\n'
+           'fMAX_1 = 100, clk, clk;\ntSU_0 = 9, *, nosuch;\n')
+    result, report = fit(root / 'targets' / 'lci', ['-dev', part, '-str', 'tco_target', '1'], lci)
+    if result.returncode:
+        fail(f'timing targets: {result.stderr.strip()}')
+        return
+    rows = {line.split()[0]: line.split() for line in
+            report.split('\nTiming targets\n')[1].split('\n\n')[0].splitlines()[1:-1]}
+    outputs = table(report, 'Outputs')
+    want = {'tPD_0': ('tPD', 'a', 'y', '2.00', outputs['y'][5], 'missed'),
+            'tCO_0': ('tCO', 'clk', '*', '20.00', None, 'met'),
+            'fMAX_1': ('fMAX', 'clk', 'clk', '10.00', None, 'met'),
+            'tSU_0': ('tSU', '*', 'nosuch', '9.00', '-', 'no'),
+            'tco_target': ('tCO', '*', '*', '1.00', None, 'missed')}
+    for name, (kind, start, end, limit, actual, state) in want.items():
+        row = rows.get(name)
+        if (not row or row[1:5] != [kind, start, end, limit] or (actual and row[5] != actual) or row[7] != state
+                or (row[5] != '-' and ns(row[6]) != ns(limit) - ns(row[5]))):
+            fail(f'timing target {name}: {row}')
+    warned = re.findall(r'warning: timing target (\S+):', result.stderr)
+    if sorted(warned) != ['tPD_0', 'tco_target'] or not (root / 'targets' / 'lci' / 'design.jed').exists():
+        fail(f'timing target warnings: {result.stderr.strip()}')
+    for option, value, why in (('fmax_target', 'fast', 'is no frequency in MHz'), ('tpd_target', '-1', 'is no time in ns')):
+        result, _ = fit(root / 'targets' / option, ['-dev', part, '-str', option, value])
+        if not result.returncode or why not in result.stderr:
+            fail(f'-str {option} {value}: {result.stderr.strip() or "fitted"}')
+    result, _ = fit(root / 'targets' / 'malformed', ['-dev', part], '[Timing Constraints]\ntPD_0 = 5, a, y, z;\n')
+    if not result.returncode or 'malformed timing target' not in result.stderr:
+        fail(f'malformed timing target: {result.stderr.strip() or "fitted"}')
+    print('timing targets checked')
+
+
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     check_specified(root)
@@ -316,6 +353,7 @@ with tempfile.TemporaryDirectory() as directory:
     check_fast_path(root)
     check_timing_driven(root)
     check_superwide(root)
+    check_targets(root)
 
 if failures:
     print(f'{len(failures)} failures')

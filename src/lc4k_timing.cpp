@@ -623,6 +623,25 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
     out << "The delays follow the internal timing model of the device: worst-case\n"
            "estimates in ns, summed along the paths of the fitted design.\n\n";
 
+    // The timing targets: the longest path each one constrains, and the
+    // longest path none constrains.
+    std::vector<int> actual(n.targets.size(), -1);
+    int free_worst = -1;
+    auto record    = [&](TimingTarget::Kind kind, int delay, const std::string& from, const std::string& to) {
+        bool constrained = false;
+        for (std::size_t i = 0; i < n.targets.size(); ++i) {
+            const auto& target = n.targets[i];
+            if (target.kind != kind)
+                continue;
+            if ((target.from.empty() || target.from == from) && (target.to.empty() || target.to == to)) {
+                actual[i]   = std::max(actual[i], delay);
+                constrained = true;
+            }
+        }
+        if (!constrained)
+            free_worst = std::max(free_worst, delay);
+    };
+
     struct Path
     {
         std::string kind;
@@ -670,6 +689,7 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
                 if (k.max[p] >= 0) {
                     const int d = k.max[p] + a.clock_to_out(n.cells[std::size_t(r)]) + rest;
                     co.add(d, int(p));
+                    record(TimingTarget::CO, d, n.signals[p].name, cell.name);
                     if (all)
                         paths.push_back({"tCO", d, n.signals[p].name, cell.name, n.cells[std::size_t(r)].name});
                 }
@@ -679,6 +699,7 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
                 continue;
             if (!a.register_start(s)) {
                 pd.add(o.max[s] + buffer, int(s));
+                record(TimingTarget::PD, o.max[s] + buffer, n.signals[s].name, cell.name);
                 if (all)
                     paths.push_back({"tPD", o.max[s] + buffer, n.signals[s].name, cell.name, {}});
             } else {
@@ -758,6 +779,7 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
                     continue;
                 const int setup = std::max(0, d.max[s] + st - kmin);
                 su.add(setup, int(s));
+                record(TimingTarget::SU, setup, n.signals[s].name, cell.name);
                 hold = std::max(hold, kmax + ht - d.min[s]);
                 if (all) {
                     paths.push_back({"tSU", setup, n.signals[s].name, cell.name, a.start_name(kfrom)});
@@ -819,6 +841,7 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
                         continue;
                     const int x =
                         clocks[r].max[p] + t[T_COI] + arrive + (which ? t[T_CES] : a.setup(cell)) - clocks[m].min[p];
+                    record(TimingTarget::FMAX, x, n.signals[p].name, n.signals[p].name);
                     if (x > path) {
                         path = x;
                         from = int(r);
@@ -866,7 +889,46 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
         out << rpad(mhz, 6) << " MHz  " << worst_clock << " (period " << ns(worst_freq) << " ns)";
     } else
         out << rpad("-", 6);
-    out << "\n\ntPD: input to output through logic only.  tCO: clock input to output,\n"
+    out << "\n";
+    if (!n.targets.empty()) {
+        out << "\nTiming targets\n"
+            << pad("Target", 18) << pad("Kind", 6) << pad("From", 16) << pad("To", 16) << rpad("Limit", 7)
+            << rpad("Actual", 8) << rpad("Slack", 8) << "\n";
+        for (std::size_t i = 0; i < n.targets.size(); ++i) {
+            const auto& target               = n.targets[i];
+            static const char* const kinds[] = {"tPD", "tCO", "tSU", "fMAX"};
+            const bool fmax                  = target.kind == TimingTarget::FMAX;
+            const int slack                  = actual[i] < 0 ? 0 : target.limit - actual[i];
+            std::string note                 = actual[i] < 0 ? "no such path" : slack < 0 ? "missed" : "met";
+            if (fmax && actual[i] >= 0) {
+                char mhz[64];
+                std::snprintf(mhz, sizeof mhz, " (%.1f MHz, target %.1f MHz)", 1e5 / actual[i], 1e5 / target.limit);
+                note += mhz;
+            }
+            out << pad(target.name, 18) << pad(kinds[target.kind], 6)
+                << pad(target.from.empty() ? "*" : target.from, 16) << pad(target.to.empty() ? "*" : target.to, 16)
+                << rpad(ns(target.limit), 7) << rpad(ns(actual[i]), 8)
+                << rpad(actual[i] < 0 ? "-" : (slack < 0 ? "-" + ns(-slack) : ns(slack)), 8) << "  " << note << "\n";
+            if (actual[i] > target.limit) {
+                const int miss = actual[i] - target.limit;
+                summary.miss   = std::max(summary.miss, miss);
+                summary.misses += miss;
+                std::string text = target.name + ": " + kinds[target.kind];
+                if (fmax) {
+                    char mhz[96];
+                    std::snprintf(mhz, sizeof mhz, " %.1f MHz (period %s ns), the target %.1f MHz (%s ns)",
+                                  1e5 / actual[i], ns(actual[i]).c_str(), 1e5 / target.limit, ns(target.limit).c_str());
+                    text += " of " + (target.from.empty() ? (target.to.empty() ? "*" : target.to) : target.from) + mhz;
+                } else
+                    text += " from " + (target.from.empty() ? "*" : target.from) + " to " +
+                            (target.to.empty() ? "*" : target.to) + " " + ns(actual[i]) + " ns, the target " +
+                            ns(target.limit) + " ns";
+                summary.missed.push_back(text);
+            }
+        }
+        out << "Limit, Actual, Slack: ns; of fMAX the clock period. * : any signal.\n";
+    }
+    out << "\ntPD: input to output through logic only.  tCO: clock input to output,\n"
            "also through the output enable.  tR: set or reset input to output.\n"
            "Path: the output comes from the macrocell of its I/O cell directly,\n"
            "through the output routing (ORP), or from the 5 product terms of its\n"
@@ -890,7 +952,8 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
             out << pad(p.kind, 8) << rpad(ns(p.delay), 7) << "  " << p.from << " -> " << p.to
                 << (p.via.empty() ? "" : " (" + p.via + ")") << "\n";
     }
-    summary.worst = std::max({worst_pd.delay, worst_co.delay, worst_su.delay, worst_freq});
+    summary.worst      = std::max({worst_pd.delay, worst_co.delay, worst_su.delay, worst_freq});
+    summary.free_worst = free_worst;
     summary.total = total;
     return out.str();
 }
@@ -900,6 +963,17 @@ std::string timing_report(const Netlist& netlist, const SpeedGrade& speed, bool 
 {
     TimingSummary summary;
     return analyse(netlist, speed, all, summary);
+}
+
+bool faster(const TimingSummary& a, const TimingSummary& b)
+{
+    if (a.miss != b.miss)
+        return a.miss < b.miss;
+    if (a.misses != b.misses)
+        return a.misses < b.misses;
+    if (a.worst != b.worst)
+        return a.worst < b.worst;
+    return a.total < b.total;
 }
 
 TimingSummary timing_summary(const Netlist& netlist, const SpeedGrade& speed)
@@ -923,14 +997,17 @@ Criticality criticality(const Netlist& n, const SpeedGrade& speed)
     Criticality result;
     result.slack.assign(nets, none);
     result.arrival.assign(nets, -1);
-    const int reference = timing_summary(n, speed).worst;
-    if (reference < 0)
+    // Paths that no target constrains are measured against the longest of
+    // them, the others against their targets.
+    const auto summary  = timing_summary(n, speed);
+    const int reference = summary.free_worst >= 0 ? summary.free_worst : summary.worst;
+    if (summary.worst < 0)
         return result;
     Analysis a(n, speed);
     const auto* t = speed.t;
     // Paths start at the input pins (class 0) or at register outputs
     // (class 1), which count from the clock pins of their registers.
-    std::vector<int> offset(ncells, 0), clock_min(ncells, -1);
+    std::vector<int> offset(ncells, 0), clock_min(ncells, -1), clock_pin(ncells, -1);
     for (std::size_t c = 0; c < ncells; ++c) {
         const auto& cell = n.cells[c];
         if (cell.storage == Storage::Combinatorial)
@@ -939,6 +1016,8 @@ Criticality criticality(const Netlist& n, const SpeedGrade& speed)
         int latest    = 0;
         for (std::size_t p = 0; p < nsig; ++p)
             if (k.max[p] >= 0) {
+                if (clock_pin[c] < 0 || k.max[p] > latest)
+                    clock_pin[c] = int(p);
                 latest       = std::max(latest, k.max[p]);
                 clock_min[c] = clock_min[c] < 0 ? k.min[p] : std::min(clock_min[c], k.min[p]);
             }
@@ -993,7 +1072,36 @@ Criticality criticality(const Netlist& n, const SpeedGrade& speed)
             if (other[std::size_t(k)] < none)
                 r[std::size_t(k)] = std::min(r[std::size_t(k)], other[std::size_t(k)] - d);
     };
-    const Required end{reference, reference};
+    // The limits of the end points: at an output from the input pins tPD,
+    // from the registers tCO; at a register tSU and the clock period. A
+    // target that names the signal it starts from counts for all paths to
+    // its end point here.
+    auto limit = [&](TimingTarget::Kind kind, const std::string& to) {
+        int r = none;
+        for (const auto& target : n.targets)
+            if (target.kind == kind && (target.to.empty() || target.to == to))
+                r = std::min(r, target.limit);
+        return r;
+    };
+    auto clock_limit = [&](const std::string& clock) {
+        int r = none;
+        for (const auto& target : n.targets)
+            if (target.kind == TimingTarget::FMAX && (target.from.empty() || target.from == clock) &&
+                (target.to.empty() || target.to == clock))
+                r = std::min(r, target.limit);
+        return r;
+    };
+    auto at_output = [&](const TimedCell& cell) {
+        const int pd = limit(TimingTarget::PD, cell.name), co = limit(TimingTarget::CO, cell.name);
+        return Required{pd < none ? pd : reference, co < none ? co : reference};
+    };
+    auto at_register = [&](int c) {
+        const auto& cell = n.cells[std::size_t(c)];
+        const int su     = limit(TimingTarget::SU, cell.name);
+        const int period =
+            clock_pin[std::size_t(c)] < 0 ? none : clock_limit(n.signals[std::size_t(clock_pin[std::size_t(c)])].name);
+        return Required{su < none ? su : reference, period < none ? period : reference};
+    };
     std::vector<Required> at_net(nets, open), at_out(ncells, open);
     std::vector<char> net_state(nets, 0), out_state(ncells, 0);
     std::function<const Required&(int)> net_required;
@@ -1007,7 +1115,7 @@ Criticality criticality(const Netlist& n, const SpeedGrade& speed)
         const auto& cell = n.cells[std::size_t(c)];
         Required r       = open;
         if (cell.pin >= 0 && !cell.fast_path)
-            earlier(r, end, a.output_buffer(cell));
+            earlier(r, at_output(cell), a.output_buffer(cell));
         for (int f : feedback[std::size_t(c)])
             earlier(r, net_required(f), t[T_FBK] + a.route_[std::size_t(f)]);
         state                  = 2;
@@ -1020,7 +1128,7 @@ Criticality criticality(const Netlist& n, const SpeedGrade& speed)
         if (cell.storage == Storage::Combinatorial || cell.storage == Storage::Latch)
             earlier(r, out_required(c), t[cell.storage == Storage::Latch ? T_PDLI : T_PDI]);
         if (cell.storage != Storage::Combinatorial && clock_min[std::size_t(c)] >= 0)
-            earlier(r, end, a.setup(cell) - clock_min[std::size_t(c)]);
+            earlier(r, at_register(c), a.setup(cell) - clock_min[std::size_t(c)]);
         return r;
     };
     net_required = [&](int i) -> const Required& {
@@ -1034,7 +1142,7 @@ Criticality criticality(const Netlist& n, const SpeedGrade& speed)
         for (const auto& use : users[std::size_t(i)]) {
             const auto& cell = n.cells[std::size_t(use.cell)];
             if (use.pin)
-                earlier(r, end, a.output_buffer(cell) + use.delay);
+                earlier(r, at_output(cell), a.output_buffer(cell) + use.delay);
             else
                 earlier(r, data_required(use.cell), use.delay);
         }
