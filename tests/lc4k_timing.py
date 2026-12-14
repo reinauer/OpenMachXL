@@ -22,8 +22,8 @@ an output whose path differs, tORP of the grade is added or taken off.
 The script also checks how the speed grade is chosen (the part number,
 -str tPD, the constraint file), the adders of I/O standards and slew rates,
 the list form of the slew rate constraints, the longest path that
-machfitr writes to $LINCUPL_FIT_SUMMARY, and outputs that the constraints
-force onto the fast path.
+machfitr writes to $LINCUPL_FIT_SUMMARY, outputs that the constraints
+force onto the fast path, and timing-driven fitting (-str timing_driven).
 """
 from decimal import Decimal, ROUND_HALF_UP
 import os
@@ -253,12 +253,33 @@ def check_fast_path(root):
     print('fast path constraints checked')
 
 
+def check_timing_driven(root):
+    # On the LC4256 the fit for density puts y where its output takes the
+    # routing pool; the fit for speed puts it on the fast path, with the
+    # same resources.
+    part = 'LC4256V-3T100C'
+    off, density = fit(root / 'driven' / 'off', ['-dev', part, '-str', 'timing_driven', 'OFF'])
+    on, speed = fit(root / 'driven' / 'on', ['-dev', part])
+    if off.returncode or on.returncode:
+        fail(f'timing-driven fitting: {off.stderr.strip()} {on.stderr.strip()}')
+        return
+    def resources(report):
+        return re.findall(r'^(?:Macrocells|Logic terms|Control terms|GLB inputs) .*$', report, re.M)
+    worst = [re.search(r'^tPD +(\S+) ns', r, re.M).group(1) for r in (density, speed)]
+    y = [table(r, 'Outputs')['y'][4] for r in (density, speed)]
+    if ('Placement         for density' not in density or 'Placement         for speed' not in speed
+            or y != ['ORP', '5-PT'] or ns(worst[1]) >= ns(worst[0]) or resources(density) != resources(speed)):
+        fail(f'timing-driven fitting: y {y}, tPD {worst}')
+    print(f'timing-driven fitting checked: tPD {worst[0]} -> {worst[1]} ns')
+
+
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     check_specified(root)
     check_grades(root)
     check_adders(root)
     check_fast_path(root)
+    check_timing_driven(root)
 
 if failures:
     print(f'{len(failures)} failures')

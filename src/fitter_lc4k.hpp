@@ -10,6 +10,13 @@ struct FitOptions
 {
     // Spread the logic over the GLBs instead of filling as few as it needs.
     bool spread = false;
+    // Timing-driven fitting: besides the fit for density, fit for speed
+    // (outputs on the 5-PT fast path and in the macrocells of their I/O
+    // cells) and keep that fit when its longest path at `speed` is
+    // shorter (or as long, with shorter paths elsewhere) and it takes no
+    // more macrocells, product terms or GLB inputs.
+    bool timing_driven      = true;
+    const SpeedGrade* speed = nullptr;
 };
 
 // What a fit uses, for the report and for comparisons.
@@ -25,6 +32,7 @@ struct FitStats
     int glb_inputs    = 0;  // GLB inputs in use, all GLBs
     int wide          = 0;  // allocators steered on to another macrocell
     int fast_paths    = 0;  // outputs on the 5-PT fast path
+    bool for_speed    = false;  // the fit for speed was kept (timing-driven fitting)
 };
 
 struct FitResult

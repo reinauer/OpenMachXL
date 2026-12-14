@@ -169,9 +169,15 @@ class Fitter
    public:
     // With `share_controls` the partition counts the control terms a GLB
     // needs once its shared terms serve the registers that can use them,
-    // and moves registers that share controls into one GLB.
-    Fitter(const Design& design, const Part& part, const FitOptions& options, bool share_controls)
-        : design_(design), part_(part), die_(part.die()), options_(options), share_controls_(share_controls)
+    // and moves registers that share controls into one GLB. With
+    // `for_speed` the placement favours short paths: outputs that can take
+    // the 5-PT fast path go to the macrocells of free I/O cells and keep
+    // their clusters, other outputs take the macrocell of their I/O cell
+    // where they can.
+    Fitter(const Design& design, const Part& part, const FitOptions& options, bool share_controls,
+           bool for_speed = false)
+        : design_(design), part_(part), die_(part.die()), options_(options), share_controls_(share_controls),
+          for_speed_(for_speed)
     {
     }
 
@@ -225,6 +231,7 @@ class Fitter
     const Lc4kDie& die_;
     FitOptions options_;
     const bool share_controls_;
+    const bool for_speed_;
     std::vector<Cell> cells_;
     std::vector<int> cell_of_;  // per signal: its cell or -1
     std::vector<int> pin_of_;   // per signal: its package pin or -1
@@ -660,6 +667,22 @@ class Fitter
         return plan.steer[std::size_t(cell.slot)] == cell.slot && !plan.wide[std::size_t(cell.slot)] &&
                int(cell.sum.size()) <= 5 - popcount(cell.controls);
     }
+
+    // Whether an output could take the fast path in a suitable place: the
+    // terms of its function and of its output enable fit in one cluster.
+    bool fast_candidate(const Cell& cell) const
+    {
+        if (die_.ze || !cell.output || cell.fast_path == 0 || cell.storage != Storage::Combinatorial ||
+            (cell.pt0 && !cell.sum.empty()))
+            return false;
+        const bool oe = cell.output_enable && !cell.output_enable->is_false() && cell.goe < 0;
+        return int(cell.sum.size()) + (cell.pt0 ? 1 : 0) + (oe ? 1 : 0) <= 5;
+    }
+
+    // Outputs that go to the macrocell of their I/O cell and keep their
+    // cluster for the fast path: those the design forces onto it, and
+    // for speed all that can take it.
+    bool wants_fast_path(const Cell& cell) const { return cell.fast_path == 1 || (for_speed_ && fast_candidate(cell)); }
 
     // The clusters steered to the allocator of macrocell `slot`: its own
     // first, then the others in order. A sum fills them in this order, so
@@ -1524,7 +1547,7 @@ class Fitter
                     const auto& cell = cells_[std::size_t(c)];
                     if (cell.fixed_slot >= 0)
                         return 0;
-                    if (cell.fast_path == 1)
+                    if (wants_fast_path(cell))
                         return 1;
                     if (helpers_for(c))
                         return 2;
@@ -1602,13 +1625,24 @@ class Fitter
                             score += 1000;
                         if (cell.fixed_io >= 0 && s == cell.fixed_io % mcs)
                             score += 3;
+                        // For speed: the macrocell of a free I/O cell for an
+                        // output, which then needs no output routing; for
+                        // one that can take the fast path above all.
+                        if (for_speed_ && cell.output && fast_slot(s))
+                            score += wants_fast_path(cell) ? 1000 : 20;
                         if (score > best) {
                             best = score;
                             pick = s;
                         }
                     }
                 } else {
-                    pick = slots[std::size_t(random_() % slots.size())];
+                    // For speed, an output still takes the macrocell of a
+                    // free I/O cell where there is one, in half of the tries.
+                    std::vector<int> own;
+                    if (for_speed_ && cell.output && attempt % 2 == 0)
+                        std::copy_if(slots.begin(), slots.end(), std::back_inserter(own), fast_slot);
+                    const auto& from = own.empty() ? slots : own;
+                    pick             = from[std::size_t(random_() % from.size())];
                 }
                 at[std::size_t(pick)] = c;
                 for (int k = 1; k <= h; ++k) {
@@ -1694,6 +1728,24 @@ class Fitter
     // slot whose sum the allocator of that slot may help with.
     bool steer_glb(GlbPlan& plan, const std::array<int, mcs>& at, const std::array<int, mcs>& reserved)
     {
+        // Outputs the design forces onto the fast path keep their own
+        // cluster; for speed, so do the others in the macrocell of their
+        // I/O cell that can take it, where the steering allows.
+        std::array<bool, mcs> forced{}, wanted{};
+        for (int s = 0; s < mcs; ++s) {
+            const int c = at[std::size_t(s)];
+            if (c < 0)
+                continue;
+            const auto& cell       = cells_[std::size_t(c)];
+            forced[std::size_t(s)] = cell.fast_path == 1;
+            wanted[std::size_t(s)] = wants_fast_path(cell) && cell.io == cell.index();
+        }
+        return (wanted != forced && steer_glb(plan, at, reserved, wanted)) || steer_glb(plan, at, reserved, forced);
+    }
+
+    bool steer_glb(GlbPlan& plan, const std::array<int, mcs>& at, const std::array<int, mcs>& reserved,
+                   const std::array<bool, mcs>& own)
+    {
         std::array<int, mcs> need{}, avail{};
         for (int s = 0; s < mcs; ++s) {
             const int c           = at[std::size_t(s)];
@@ -1705,11 +1757,6 @@ class Fitter
             avail[std::size_t(s)] = 5 - popcount(cell.controls);
         }
         std::array<bool, mcs> wide{};
-        // Outputs the design forces onto the fast path keep their own
-        // cluster.
-        std::array<bool, mcs> own{};
-        for (int s = 0; s < mcs; ++s)
-            own[std::size_t(s)] = at[std::size_t(s)] >= 0 && cells_[std::size_t(at[std::size_t(s)])].fast_path == 1;
         auto direct = steer(need, avail, own);
         if (!direct) {
             // SuperWIDE: an allocator whose macrocell has no sum passes its
@@ -2610,6 +2657,7 @@ class Fitter
     FitStats stats() const
     {
         FitStats s;
+        s.for_speed = for_speed_;
         std::set<int> used;
         for (const auto& cell : cells_) {
             ++s.macrocells;
@@ -2642,7 +2690,8 @@ class Fitter
         out << "GLBs used         " << s.glbs << " of " << glbs() << "\n";
         out << "GLB inputs        " << s.glb_inputs << " of " << glbs() * max_inputs << "\n";
         out << "SuperWIDE steps   " << s.wide << "\n";
-        out << "5-PT fast paths   " << s.fast_paths << "\n\n";
+        out << "5-PT fast paths   " << s.fast_paths << "\n";
+        out << "Placement         for " << (s.for_speed ? "speed" : "density") << "\n\n";
         out << "GLB  Macrocells  Terms  Inputs\n";
         for (int g = 0; g < glbs(); ++g) {
             const auto& plan = plans_[std::size_t(g)];
@@ -2694,21 +2743,50 @@ FitResult fit(const Design& design, const Part& part, const FitOptions& options)
     // no more product terms and no more GLB inputs than the first.
     std::optional<FitResult> plain;
     std::exception_ptr failure;
+    bool share_controls = false;
     try {
         plain = Fitter(design, part, options, false).run();
     } catch (const LogicError&) {
         failure = std::current_exception();
     }
+    std::optional<FitResult> chosen;
     try {
         auto grouped = Fitter(design, part, options, true).run();
         const auto& b = grouped.stats;
-        if (!plain || (b.product_terms <= plain->stats.product_terms && b.glb_inputs <= plain->stats.glb_inputs))
-            return grouped;
+        if (!plain || (b.product_terms <= plain->stats.product_terms && b.glb_inputs <= plain->stats.glb_inputs)) {
+            chosen = std::move(grouped);
+            share_controls = true;
+        }
     } catch (const LogicError&) {
         if (failure)
             std::rethrow_exception(failure);
     }
-    return *plain;
+    if (!chosen)
+        chosen = std::move(plain);
+    const FitResult& result = *chosen;
+
+    // A placement for speed with the same partition rule is taken when it
+    // uses no more macrocells, product terms or GLB inputs and shortens the
+    // longest path (or, at an equal longest path, the sum of the paths).
+    if (!options.timing_driven || !options.speed)
+        return result;
+    std::optional<FitResult> fast;
+    try {
+        fast = Fitter(design, part, options, share_controls, true).run();
+    } catch (const LogicError&) {
+        return result;
+    }
+    const auto& a = result.stats;
+    const auto& b = fast->stats;
+    if (b.macrocells > a.macrocells ||
+        b.logic_terms + b.control_terms + b.shared_terms > a.logic_terms + a.control_terms + a.shared_terms ||
+        b.glb_inputs > a.glb_inputs)
+        return result;
+    const auto before = timing_summary(result.netlist, *options.speed);
+    const auto after  = timing_summary(fast->netlist, *options.speed);
+    if (after.worst > before.worst || (after.worst == before.worst && after.total >= before.total))
+        return result;
+    return *fast;
 }
 
 std::string jedec_text(const FuseImage& image, unsigned row_width)

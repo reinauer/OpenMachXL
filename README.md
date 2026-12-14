@@ -563,6 +563,7 @@ exchanged, and logic that reads the signal reads its complement.
 | `-lci FILE` | Constraints: `[Device]` `PartNumber`, `Speed` and `Default_Device_IO_Types`; `[Location Assignments]` with `Pin` (pin number or ball) and `Node` (GLB and macrocell) entries; `[IO Types]` (`_OD` types are open drain; LVTTL, LVCMOS33 and PCI set the high input threshold); `[Slewrate]` `SLOW` or `FAST` and `[Pullup]` `UP`, `DOWN`, `HOLD` or `OFF` per signal, or as the `Default` of the signals without one, and `SLOW = a, b, ...;` lists; `[Fast Bypass]` `FORCED = a, b, ...;` puts outputs on the 5-PT fast path, `NONE = ...;` keeps them off it. Constraints of signals the design does not have are ignored. |
 | `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, the pin and macrocell of every signal, the global output enables and the path delays. |
 | `-str tPD N` | Time the fit at speed grade -N (`7`, `-7`, `7.5` or `75`). Default: the grade of the part number, else the `Speed` of the `.lci` file, else the fastest grade of the device. |
+| `-str timing_driven ON\|OFF` | Timing-driven fitting, `ON` by default: the fitter also fits the design for speed and keeps that fit when its longest path at the speed grade is shorter (or as long, with shorter paths elsewhere) and it takes no more macrocells, product terms or GLB inputs. `OFF` fits for density only. The report says which fit it kept (`Placement`). |
 | `-str timing_report ON\|OFF\|ALL` | The path delays in the report: `ON` (the default) the worst path of each output and register, `ALL` also every path, `OFF` none. |
 | `-str Verilog_sim SDF\|VERILOG\|OFF` | Write the [Verilog netlist](#timing-simulation) of the fit beside the input (`NAME.vo`), with `SDF` also its delays (`NAME.sdo`). Default: `OFF`. |
 | `-str timing_netlist ON\|OFF` | The same as `-str Verilog_sim SDF` or `OFF`. |
@@ -715,6 +716,17 @@ The fit runs in these steps:
 
 When a step fails, the fitter moves the macrocell that caused it to
 another GLB and starts again. It reports the step that failed last.
+
+Timing-driven fitting runs these steps twice: once for density, as
+above, and once for speed. For speed, outputs that can take the 5-PT
+fast path (combinatorial, their terms and output enable term within one
+cluster) are placed first, in the macrocells of free I/O cells, and keep
+their clusters where the steering allows; other outputs also prefer the
+macrocell of a free I/O cell, which needs no output routing pool. The
+fit for speed is kept when the path delays at the speed grade improve
+(the longest path first, then the sum of the longest path of each output,
+register and clock) and it takes no more macrocells, product terms or GLB
+inputs.
 
 The larger parts have fewer I/O cells than macrocells: 8 per GLB (10 on
 the 160-I/O LC4256, 4 in some GLBs of the 208-I/O LC4512), so their
