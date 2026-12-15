@@ -645,6 +645,16 @@ The oscillator outputs start their paths like input pins: OSCOUT after
 tOSCOD (4.0 ns), TIMEROUT after tTMRCO (6.0, 7.5 or 12.5 ns for the
 dividers 128, 1024 and 1048576; 2.0 ns more at -7), each with tFBK into
 the switch matrix.
+The inputs of the oscillator have a table of their own, `Oscillator
+inputs`: the paths from the input pins (tPD) and the clock pins (tCO) of
+the logic that drives DYNOSCDIS and TIMERRES, through that logic, to the
+output the input acts on: DYNOSCDIS to OSCOUT with tOSCEN and tOSCOD
+(9.0 ns), TIMERRES to TIMEROUT with tTMRRSTO (5.0 ns, 7.0 ns at -7).
+These paths end inside the device. They count toward no worst path, no
+fMAX and no timing target, and the fitter does not choose between fits
+by them. The timing netlist does not carry them either: its oscillator
+takes DYNOSCDIS and TIMERRES at its own clock edges, so they appear in
+the report only.
 
 The speed grades are: V, B and C parts -2.5, -2.7, -3, -3.5, -5, -7.5
 and -10 (the fastest one by device size); ZC parts -3.5, -3.7, -4.2,

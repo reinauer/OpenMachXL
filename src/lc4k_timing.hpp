@@ -6,7 +6,11 @@
 // simulation (lc4k_netlist.cpp).
 //
 // The outputs of the oscillator of the ZE parts start paths like input
-// pins, after tOSCOD (OSCOUT) or tTMRCO (TIMEROUT) and tFBK.
+// pins, after tOSCOD (OSCOUT) or tTMRCO (TIMEROUT) and tFBK. The paths
+// into its inputs, from the pins and registers whose logic drives
+// DYNOSCDIS and TIMERRES, end at the outputs they start or reset, after
+// tOSCEN and tOSCOD (OSCOUT) or tTMRRSTO (TIMEROUT); the report lists
+// them on their own, and they count toward no worst path.
 //
 // The model follows the internal timing of the device: a signal enters at
 // an input buffer (tIN, or tGCLK_IN for a block clock, tGOE for a global
@@ -237,6 +241,10 @@ struct Netlist
 // The delay from the oscillator to its output k (0 OSCOUT: tOSCOD, 1
 // TIMEROUT: tTMRCO of the divider) at the speed grade, in units of 10 ps.
 int oscillator_delay(int k, long divider, const SpeedGrade& speed);
+// The delay from input k of the oscillator to the output it acts on, in
+// units of 10 ps: 0 DYNOSCDIS to OSCOUT, tOSCEN and tOSCOD; 1 TIMERRES to
+// TIMEROUT, tTMRRSTO.
+int oscillator_control_delay(int k, const SpeedGrade& speed);
 
 // The path delay section of the fit report; with `all` every path, not
 // only the worst one of each output and register.
