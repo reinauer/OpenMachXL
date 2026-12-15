@@ -656,6 +656,55 @@ OSCTIMER = -, tmr_reset, -, tmr, 1048576;
         else:
             print(f'{label}: fitted and checked, input registers {found or "none"}')
 
+    # Input registers on pins the design leaves free: qa and qb sample a
+    # and b, which the fitter places on I/O cells whose macrocells take
+    # the registers; the fit takes fewer terms and GLB inputs than one
+    # without input registers (-t). s also clocks the latch ql, so it keeps
+    # the pin the fitter gives it and qs its product term.
+    free_inreg = """#$ MODULE freein
+#$ PINS 6 a b s clk y z
+#$ NODES 4 qa qb qs ql
+.type f
+.i 8
+.o 11
+.ilb a b s clk qa.Q qb.Q qs.Q ql.Q
+.ob qa.D qa.C qb.D qb.C qs.D qs.C ql.D ql.LH y z.D z.C
+.phase 11111111111
+.p 12
+1------- 10000000000
+---1---- 01010100001
+-1------ 00100000000
+--1----- 00001000000
+1------- 00000010000
+--1----- 00000001000
+----11-- 00000000100
+------1- 00000000100
+-------1 00000000100
+----1--- 00000000010
+-----1-- 00000000010
+---1---- 00000000000
+.e
+"""
+    stats = {}
+    for options in ([], ['-t']):
+        label = 'input registers on free pins' + (' with -t' if options else '')
+        work = root / ('freein' + ''.join(options))
+        _, error = fit_and_check(work, 'freein.tt4', free_inreg, ['-dev', 'LC4064V-75T100C', *options])
+        if error:
+            failures.append(f'{label}: {error}')
+            continue
+        report = (work / 'freein.rpt').read_text()
+        found = sorted(re.findall(r'^(\S+)\s+-\s+\S+\s+D-in\s', report, re.M))
+        stats[bool(options)] = [int(re.search(pattern, report, re.M).group(1))
+                                for pattern in (r'^Logic terms +(\d+)', r'^GLB inputs +(\d+)')]
+        if found != ([] if options else ['qa', 'qb']):
+            failures.append(f'{label}: input registers {found}')
+        else:
+            print(f'{label}: fitted and checked, input registers {found or "none"}, terms and GLB inputs '
+                  f'{stats[bool(options)]}')
+    if len(stats) == 2 and not all(a < b for a, b in zip(stats[False], stats[True])):
+        failures.append(f'input registers on free pins: terms and GLB inputs {stats[False]}, with -t {stats[True]}')
+
     # Input registers of every kind: a T register, a latch, a register
     # with a clock enable, one with a product term clock and one with a
     # reset of its own take the pads of their fixed pins (a to f, the I/O
