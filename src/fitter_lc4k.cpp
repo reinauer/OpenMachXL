@@ -19,6 +19,28 @@ constexpr int mcs        = LC4K_MCS;
 constexpr int max_inputs = LC4K_GIS;
 constexpr int max_sum    = 20;  // product terms the clusters of four neighbours give a macrocell
 
+// The I/O supply (VCCIO, in tenths of a volt) an output of an I/O
+// standard needs at its bank, or 0 for an unknown standard.
+int supply_of(const std::string& io_type)
+{
+    std::string type;
+    for (char c : io_type)
+        if (c != ' ')
+            type += char(std::toupper(static_cast<unsigned char>(c)));
+    for (const char* suffix : {"_5V", "_OD"})
+        if (const auto at = type.find(suffix); at != std::string::npos)
+            type.erase(at, std::string(suffix).size());
+    if (type == "LVTTL" || type == "LVCMOS33" || type == "PCI")
+        return 33;
+    if (type == "LVCMOS25")
+        return 25;
+    if (type == "LVCMOS18")
+        return 18;
+    if (type == "LVCMOS15")
+        return 15;
+    return 0;
+}
+
 int popcount(unsigned bits)
 {
     int n = 0;
@@ -268,7 +290,8 @@ class Fitter
     std::vector<int> cell_of_;  // per signal: its cell or -1
     std::vector<int> pin_of_;   // per signal: its package pin or -1
     std::vector<int> pin_signal_;
-    std::vector<int> io_signal_;  // per I/O cell: the signal of its pin
+    std::vector<int> io_signal_;    // per I/O cell: the signal of its pin
+    std::vector<int> bank_supply_;  // per I/O bank: the supply its outputs need
     std::vector<int> locked_inputs_;
     std::vector<GlbPlan> plans_;
     std::vector<Enable> enables_;
@@ -700,6 +723,7 @@ class Fitter
             cell.fixed_glb  = at / mcs;
             cell.fixed_slot = at % mcs;
         }
+        plan_banks();
         // Inputs that clock registers alone get the clock pins first.
         std::map<int, int> clocks;
         for (const auto& cell : cells_)
@@ -713,11 +737,123 @@ class Fitter
         for (const auto& entry : order) {
             const int s = entry.second;
             for (int i = 0; i < part_.package->n_pins; ++i)
-                if (pin(i).kind == LC4K_PAD_CLK && pin_signal_[std::size_t(i)] < 0) {
+                if (pin(i).kind == LC4K_PAD_CLK && pin_signal_[std::size_t(i)] < 0 && bank_fits(s, i)) {
                     take_pin(s, i);
                     break;
                 }
         }
+    }
+
+    // The supply a pin signal needs at its I/O bank: the one of its I/O
+    // standard for an output that drives its pin high (not open drain),
+    // 3.3 V for a 5 V tolerant pin, else none (0).
+    int supply_need(int s) const
+    {
+        const auto& sig = signal(s);
+        if (!sig.pin)
+            return 0;
+        const auto& type = sig.io_type.empty() ? work_.default_io_type : sig.io_type;
+        std::string upper_type;
+        for (char ch : type)
+            upper_type += char(std::toupper(static_cast<unsigned char>(ch)));
+        if (upper_type.find("_5V") != std::string::npos)
+            return 33;
+        const int c = cell_of_[std::size_t(s)];
+        if (c < 0 || !cells_[std::size_t(c)].output || upper_type.find("_OD") != std::string::npos)
+            return 0;
+        return supply_of(type.empty() ? "LVCMOS18" : type);
+    }
+
+    // Whether signal s may take package pin `index`: its bank has the
+    // supply it needs.
+    bool bank_fits(int s, int index) const
+    {
+        const int need = supply_need(s);
+        return !need || bank_supply_[pin(index).bank] == need;
+    }
+
+    // Whether an output may take I/O cell io.
+    bool io_fits(int s, int io) const
+    {
+        const int index = pin_of_io(io);
+        return index < 0 || bank_fits(s, index);
+    }
+
+    // The supply of every I/O bank: the outputs of a bank must all need
+    // the same one. Pins the design fixes set the supply of their bank;
+    // the other supplies take the free banks, the one most pins need
+    // first, in the bank with the most free I/O cells. A free bank left
+    // over takes the supply most pins need.
+    void plan_banks()
+    {
+        int banks = 0;
+        for (int i = 0; i < part_.package->n_pins; ++i)
+            banks = std::max(banks, int(pin(i).bank) + 1);
+        bank_supply_.assign(std::size_t(banks), 0);
+        std::vector<int> setter(std::size_t(banks), -1);
+        std::map<int, int> open;  // supply -> pins that need it and are not fixed
+        for (std::size_t s = 0; s < work_.signals.size(); ++s) {
+            const int need = supply_need(int(s));
+            if (!need)
+                continue;
+            const int index = pin_of_[s];
+            if (index < 0) {
+                ++open[need];
+                continue;
+            }
+            const int bank = pin(index).bank;
+            auto& supply   = bank_supply_[std::size_t(bank)];
+            if (supply && supply != need)
+                throw LogicError(signal(int(s)).name + ": pin " + pin(index).name + " needs an I/O supply of " +
+                                 volts(need) + ", " + signal(setter[std::size_t(bank)]).name + " in its bank " +
+                                 volts(supply));
+            supply                    = need;
+            setter[std::size_t(bank)] = int(s);
+        }
+        std::vector<std::pair<int, int>> wanted;  // (-pins, supply)
+        for (const auto& [need, n] : open)
+            if (std::find(bank_supply_.begin(), bank_supply_.end(), need) == bank_supply_.end())
+                wanted.emplace_back(-n, need);
+        std::sort(wanted.begin(), wanted.end());
+        auto free_cells = [&](int bank) {
+            int n = 0;
+            for (int i = 0; i < part_.package->n_pins; ++i)
+                n += pin(i).kind == LC4K_PAD_IO && !pin(i).input_only && pin(i).bank == bank &&
+                     pin_signal_[std::size_t(i)] < 0;
+            return n;
+        };
+        for (const auto& [n, need] : wanted) {
+            int best = -1;
+            for (int b = 0; b < banks; ++b)
+                if (!bank_supply_[std::size_t(b)] && (best < 0 || free_cells(b) > free_cells(best)))
+                    best = b;
+            if (best < 0) {
+                std::set<int> all(bank_supply_.begin(), bank_supply_.end());
+                for (const auto& entry : open)
+                    all.insert(entry.first);
+                std::string list;
+                for (auto it = all.rbegin(); it != all.rend(); ++it)
+                    list += (list.empty() ? "" : ", ") + volts(*it);
+                throw LogicError("the pins need " + std::to_string(all.size()) + " I/O supplies (" + list + ") where " +
+                                 part_.part_name() + " has " + std::to_string(banks) +
+                                 " I/O banks: the design does not fit");
+            }
+            bank_supply_[std::size_t(best)] = need;
+        }
+        int most = 0, common = 0;
+        for (const auto& [need, n] : open)
+            if (n > most) {
+                most   = n;
+                common = need;
+            }
+        for (auto& supply : bank_supply_)
+            if (!supply)
+                supply = common;
+    }
+
+    static std::string volts(int tenths)
+    {
+        return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " V";
     }
 
     // A register or latch whose data is an input pin takes its data
@@ -1058,11 +1194,25 @@ class Fitter
         const int term_limit    = 80 - 2 * std::min(squeeze_, 10);
         const int cluster_limit = mcs - std::min(squeeze_ / 4, 3);
         const int input_limit   = max_inputs - (squeeze_ > 3 ? 2 : 0);
+        // The supplies of the banks of the free I/O cells of each GLB, and
+        // the supply each output needs.
+        std::vector<std::set<int>> glb_supplies(static_cast<std::size_t>(glbs()));
+        for (int i = 0; i < part_.package->n_pins; ++i) {
+            const auto& p = pin(i);
+            if (p.kind == LC4K_PAD_IO && !p.input_only && pin_signal_[std::size_t(i)] < 0)
+                glb_supplies[p.index / mcs].insert(bank_supply_[p.bank]);
+        }
+        std::vector<int> supply(cells_.size());
+        for (std::size_t c = 0; c < cells_.size(); ++c)
+            supply[c] = cells_[c].output ? supply_need(cells_[c].signal) : 0;
         // Room for a cell in a GLB, the inputs aside.
         auto room = [&](int c, int g) {
             const auto& cell = cells_[std::size_t(c)];
             const auto& load = loads[std::size_t(g)];
             if (forbidden_[std::size_t(c)].count(g) || (cell.fixed_glb >= 0 && cell.fixed_glb != g))
+                return false;
+            const int need = supply[std::size_t(c)];
+            if (cell.fixed_io < 0 && need && !glb_supplies[std::size_t(g)].count(need))
                 return false;
             if (load.cells >= mcs || (cell.output && load.outputs >= capacity[std::size_t(g)]))
                 return false;
@@ -1932,7 +2082,7 @@ class Fitter
             // An output on the fast path takes no other.
             std::vector<int> options;
             for (int io : free_io)
-                if (reaches(cell.slot, io) && (cell.fast_path != 1 || io == cell.index()))
+                if (reaches(cell.slot, io) && (cell.fast_path != 1 || io == cell.index()) && io_fits(cell.signal, io))
                     options.push_back(io);
             std::stable_sort(options.begin(), options.end(),
                              [&](int a, int b) { return (a % mcs == cell.slot) > (b % mcs == cell.slot); });
@@ -2374,6 +2524,8 @@ class Fitter
             const auto users = readers(s);
             bool done        = false;
             for (int index : free_input_pins()) {
+                if (!bank_fits(s, index))
+                    continue;
                 const auto& p  = pin(index);
                 const int src  = p.kind == LC4K_PAD_IO    ? (LC4K_SRC_IO | p.index)
                                  : p.kind == LC4K_PAD_CLK ? (LC4K_SRC_CLK | p.index)

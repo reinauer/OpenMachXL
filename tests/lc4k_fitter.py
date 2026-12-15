@@ -598,6 +598,71 @@ f = pin, 8, -, -, -;
         else:
             print('input registers of every kind: fitted and checked')
 
+    # I/O banks: the outputs of a bank share its supply. Two outputs of
+    # LVCMOS 3.3 V and two of LVCMOS 2.5 V take the two banks of the
+    # LC4032 (GLB A has the I/O cells of bank 0, GLB B those of bank 1);
+    # an open-drain output and inputs of any standard go anywhere.
+    banks = """#$ MODULE banks
+#$ PINS 7 x y a b c d e
+.type f
+.i 2
+.o 5
+.ilb x y
+.ob a b c d e
+.phase 11111
+.p 3
+11 10101
+1- 01010
+-1 00001
+.e
+"""
+    banks_lci = """[Device]
+PartNumber = LC4032V-75T44C;
+
+[IO Types]
+a = LVCMOS33, pin, -, -;
+b = LVTTL, pin, -, -;
+c = LVCMOS25, pin, -, -;
+d = LVCMOS25, pin, -, -;
+e = LVCMOS33_OD, pin, -, -;
+x = LVCMOS18, pin, -, -;
+"""
+    work = root / 'banks'
+    work.mkdir(parents=True)
+    (work / 'banks.lci').write_text(banks_lci)
+    _, error = fit_and_check(work / 'fit', 'banks.tt4', banks, ['-lci', work / 'banks.lci'],
+                             ['-lci', work / 'banks.lci'])
+    if error:
+        failures.append(f'I/O banks: {error}')
+    else:
+        report = (work / 'fit' / 'banks.rpt').read_text()
+        glb = {name: cell[0] for name, cell in re.findall(r'^([a-e])\s+\d+\s+([AB]\d+)\s', report, re.M)}
+        if len(glb) != 5 or glb['a'] != glb['b'] or glb['c'] != glb['d'] or glb['a'] == glb['c']:
+            failures.append(f'I/O banks: outputs in GLBs {glb}')
+        else:
+            print(f'I/O banks: 3.3 V outputs in GLB {glb["a"]}, 2.5 V outputs in GLB {glb["c"]}')
+    # The same with a and c fixed to pins of one bank, and with a third
+    # supply (LVCMOS 1.8 V, the default, for b).
+    one_bank = banks_lci + """
+[Location Assignments]
+a = pin, 2, -, -, -;
+c = pin, 3, -, -, -;
+"""
+    three = banks_lci.replace('b = LVTTL, pin, -, -;\n', '')
+    for label, lci, expected in (('outputs of two supplies in one bank', one_bank, 'needs an I/O supply of'),
+                                 ('three supplies for two banks', three, '3 I/O supplies')):
+        work = root / 'banks-reject' / label.replace(' ', '_')
+        work.mkdir(parents=True)
+        (work / 'banks.tt4').write_text(banks)
+        (work / 'banks.lci').write_text(lci)
+        result = run([fitter, 'banks.tt4', '-lci', 'banks.lci'], work)
+        if result.returncode == 0 or (work / 'banks.jed').exists():
+            failures.append(f'{label}: fitted')
+        elif expected not in result.stderr:
+            failures.append(f'{label}: expected "{expected}" in: {result.stderr.strip()}')
+        else:
+            print(f'{label}: rejected ({result.stderr.strip()})')
+
     # Designs that cannot fit: no map, an error.
     too_many = Design(random.Random(1), 4, 40, 0, {}).build().tt4()
     rejects = [
