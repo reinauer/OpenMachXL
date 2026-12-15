@@ -2813,6 +2813,8 @@ class Fitter
         }
         if (options_.zero_hold)
             lc4k_set_global(f, d, LC4K_XF_ZERO_HOLD, 0);
+        encode_power_guard(f);
+        erase_unread_terms(f);
         FuseImage image;
         image.device       = part_.part_name();
         image.design       = work_.name.empty() ? "design" : work_.name;
@@ -2847,6 +2849,103 @@ class Fitter
         return image;
     }
 
+    // The power guard of the ZE parts, as the device has it by default:
+    // on (the pin follows the block input enable of its GLB) for every pin
+    // the design does not read, off for the pins it reads: inputs, clock
+    // and output enable pins, pads a GLB input or an input register takes
+    // (outputs read back too). The block input enable is the shared output
+    // enable term of the GLB, cleared where no OE bus line takes it, so the
+    // unread pins are held.
+    void encode_power_guard(std::uint8_t* f) const
+    {
+        if (!die_.ze)
+            return;
+        const auto* d = &die_;
+        std::set<int> read;  // LC4K_SRC_IO, _CLK or _IN of the pads read
+        for (const auto& plan : plans_)
+            for (int gi = 0; gi < max_inputs; ++gi)
+                if (plan.gi_net[std::size_t(gi)] >= 0)
+                    read.insert(plan.gi_source[std::size_t(gi)]);
+        for (const auto& cell : cells_)
+            if (cell.input_register >= 0)
+                read.insert(LC4K_SRC_IO | cell.index());
+        for (std::size_t s = 0; s < work_.signals.size(); ++s) {
+            const int index = pin_of_[s];
+            const int c     = cell_of_[s];
+            if (index < 0 || (c >= 0 && cells_[std::size_t(c)].output && !read_as_input(int(s))))
+                continue;
+            const auto& p = pin(index);
+            read.insert(p.kind == LC4K_PAD_IO    ? (LC4K_SRC_IO | p.index)
+                        : p.kind == LC4K_PAD_CLK ? (LC4K_SRC_CLK | p.index)
+                                                 : (LC4K_SRC_IN | p.index));
+        }
+        for (int io = 0; io < cells_total(); ++io)
+            if (lc4k_has_io(d, io))
+                lc4k_set_io(f, d, LC4K_IF_POWER_GUARD, io, read.count(LC4K_SRC_IO | io) ? 1 : 0);
+        for (int input = 0; input < die_.n_inputs; ++input) {
+            const auto& in = die_.inputs[input];
+            const int src  = (in.kind == LC4K_PAD_CLK ? LC4K_SRC_CLK : LC4K_SRC_IN) | in.index;
+            lc4k_set_input(f, d, LC4K_INF_POWER_GUARD, input, read.count(src) ? 1 : 0);
+        }
+    }
+
+    // Product terms that no sum, control or shared function reads stay
+    // erased, as in a blank device; the others are cleared where the fit
+    // puts no term (a cleared term is false, an erased one true). A term of
+    // a cluster that is no control of its macrocell goes into the sum of
+    // the macrocell its cluster is steered to, or of the one the SuperWIDE
+    // allocators pass that sum on to: it is read when a cell is there. The
+    // shared clock term is read by the clocks and clock enables that select
+    // it, the shared initialization term by the registers that select it,
+    // the shared output enable term by the OE bus lines it drives and on
+    // the ZE parts by the power guard of its GLB.
+    void erase_unread_terms(std::uint8_t* f) const
+    {
+        const auto* d = &die_;
+        auto erase    = [&](int g, int pt) {
+            for (int row = 0; row < LC4K_PT_ROWS; ++row)
+                f[lc4k_fuse(d, row, die_.pt_col[g] + pt)] = 1;
+        };
+        static const int offset[4] = {-2, 0, 1, -1};
+        for (int g = 0; g < glbs(); ++g) {
+            const auto& plan = plans_[std::size_t(g)];
+            auto used        = [&](int s) { return plan.at[std::size_t(s)] >= 0; };
+            auto mc          = [&](int field, int s) { return lc4k_mc_value(f, d, field, mcs * g + s); };
+            for (int s = 0; s < mcs; ++s) {
+                const int clock = mc(LC4K_MF_CLOCK, s), ce = mc(LC4K_MF_CE, s);
+                const bool control[5] = {mc(LC4K_MF_PT0_XOR, s) == 0, clock == 4 || clock == 5,
+                                         ce <= 1 || mc(LC4K_MF_ASYNC, s) == 0, mc(LC4K_MF_INIT_SOURCE, s) == 0,
+                                         mc(LC4K_MF_PT4_OE, s) == 0};
+                // The macrocell whose sum the cluster's other terms join.
+                int to    = s + offset[mc(LC4K_MF_CLUSTER, s) & 3];
+                bool read = to < 0 || to >= mcs;
+                for (int step = 0; !read && mc(LC4K_MF_WIDE, to) == 0; ++step) {
+                    to   = (to + 4) % mcs;
+                    read = step == 3;
+                }
+                read = read || used(to);
+                for (int k = 0; k < 5; ++k)
+                    if (!plan.terms[std::size_t(5 * s + k)] && !control[k] && !read)
+                        erase(g, 5 * s + k);
+            }
+            bool clock = false, init = false, oe = die_.ze;
+            for (int s = 0; s < mcs; ++s) {
+                if (!used(s))
+                    continue;
+                clock = clock || mc(LC4K_MF_CLOCK, s) == 6 || mc(LC4K_MF_CE, s) == 2;
+                init  = init || (mc(LC4K_MF_FUNC, s) != 0 && mc(LC4K_MF_INIT_SOURCE, s) == 1);
+            }
+            for (int line = 0; line < die_.n_oe_bus; ++line)
+                oe = oe || lc4k_glb_value(f, d, LC4K_GF_OE_BUS0 + line, g) == 0;
+            if (!plan.terms[LC4K_PT_CLOCK] && !clock)
+                erase(g, LC4K_PT_CLOCK);
+            if (!plan.terms[LC4K_PT_INIT] && !init)
+                erase(g, LC4K_PT_INIT);
+            if (!plan.terms[LC4K_PT_OE] && !oe)
+                erase(g, LC4K_PT_OE);
+        }
+    }
+
     int pull_value(int pull) const
     {
         for (int raw = 0; raw < 4; ++raw)
@@ -2874,9 +2973,19 @@ class Fitter
     {
         const auto* d = &die_;
         const int at  = cell.index();
+        // A register whose data is constant true, the empty sum inverted,
+        // takes it as the device does by default: term 0 of its cluster,
+        // erased and so true, into the XOR gate. Not where term 0 serves
+        // another macrocell; it then keeps the inverted empty sum.
+        const bool constant = cell.storage != Storage::Combinatorial && cell.input_register < 0 && !cell.pt0 &&
+                              cell.sum.empty() && cell.invert &&
+                              !plans_[std::size_t(cell.glb)].terms[std::size_t(5 * cell.slot)];
+        if (constant)
+            for (int row = 0; row < LC4K_PT_ROWS; ++row)
+                f[lc4k_fuse(d, row, die_.pt_col[cell.glb] + 5 * cell.slot)] = 1;
         // On the fast path an XOR term alone joins the sum of the cluster.
-        lc4k_set_mc(f, d, LC4K_MF_PT0_XOR, at, cell.pt0 && !fast_path(cell) ? 0 : 1);
-        lc4k_set_mc(f, d, LC4K_MF_INVERT, at, cell.invert ? 1 : 0);
+        lc4k_set_mc(f, d, LC4K_MF_PT0_XOR, at, (cell.pt0 && !fast_path(cell)) || constant ? 0 : 1);
+        lc4k_set_mc(f, d, LC4K_MF_INVERT, at, cell.invert && !constant ? 1 : 0);
         const int func = cell.storage == Storage::Combinatorial ? 0
                          : cell.storage == Storage::Latch       ? 1
                          : cell.storage == Storage::TRegister   ? 2

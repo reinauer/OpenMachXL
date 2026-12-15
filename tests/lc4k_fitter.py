@@ -7,7 +7,10 @@ Random .tt4 designs (seeded, so every run fits the same designs) cover
 combinational, D, T and latch storage, XOR halves, block and term clocks,
 clock enables, resets and presets, output enables and wide sums. Each is
 fitted free and then again with its pins and nodes moved by constraints;
-lc4k_check decodes every fuse map and compares it with the design. Every
+lc4k_check decodes every fuse map and compares it with the design, and
+checks that the map leaves what the design does not use as the device
+does by default (-defaults: product terms nothing reads erased, on the
+ZE parts the power guard off just for the pins the design reads). Every
 fourth design is also fitted for density only (-str timing_driven OFF):
 the timing-driven fit, the default, must not take more macrocells, terms
 or GLB inputs, nor have a longer longest path. A few
@@ -183,7 +186,7 @@ def fit_and_check(work, name, text, options, check_options=()):
     result = run([fitter, source.name, *options, '--fitter-reports', '.'], work)
     if result.returncode or not source.with_suffix('.jed').exists():
         return None, result.stderr.strip()
-    check = run([checker, source.name, source.with_suffix('.jed').name, *check_options], work)
+    check = run([checker, source.name, source.with_suffix('.jed').name, '-defaults', *check_options], work)
     if check.returncode:
         return None, 'lc4k_check: ' + (check.stderr or check.stdout).strip()
     return source.with_suffix('.jed').read_text(), ''
@@ -289,7 +292,7 @@ with tempfile.TemporaryDirectory() as directory:
                 print(f'{label} with constraints: {result.stderr.strip()}')
             continue
         locked_fits += 1
-        check = run([checker, source.name, 'design.jed', '-lci', 'pins.lci'], work)
+        check = run([checker, source.name, 'design.jed', '-lci', 'pins.lci', '-defaults'], work)
         if check.returncode:
             failures.append(f'{label} with constraints: lc4k_check: {(check.stderr or check.stdout).strip()}')
             continue
@@ -402,7 +405,7 @@ with tempfile.TemporaryDirectory() as directory:
     _, error = fit_and_check(work, 'latch.pla', latch_pla, [])
     if not error:
         (work / 'latch.tt4').write_text(latch_tt4)
-        check = run([checker, 'latch.tt4', 'latch.jed'], work)
+        check = run([checker, 'latch.tt4', 'latch.jed', '-defaults'], work)
         if check.returncode:
             error = 'lc4k_check of the .tt4 design: ' + (check.stderr or check.stdout).strip()
     if error:
@@ -448,7 +451,8 @@ with tempfile.TemporaryDirectory() as directory:
     (work / 'pins.lci').write_text('\n'.join(lines) + '\n')
     (work / 'design.tt4').write_text(text)
     result = run([fitter, 'design.tt4', '-lci', 'pins.lci', '--fitter-reports', '.'], work)
-    check = run([checker, 'design.tt4', 'design.jed', '-lci', 'pins.lci'], work) if not result.returncode else result
+    check = (run([checker, 'design.tt4', 'design.jed', '-lci', 'pins.lci', '-defaults'], work)
+             if not result.returncode else result)
     if result.returncode or check.returncode:
         failures.append(f'shared controls: {(result.stderr or check.stderr or check.stdout).strip()}')
     else:
@@ -538,6 +542,39 @@ OSCTIMER = -, tmr_reset, -, tmr, 1048576;
             failures.append('oscillator .tt4: the timer is not in F15')
         else:
             print('.tt4 design with the timer of the LC4256ZE fitted and checked')
+
+    # The device defaults: y is an output only, z an output read back at
+    # its pin, a, b, clk and oe inputs; t toggles (t.T = 1) and k loads 1,
+    # constant data that an erased term 0 gives through the XOR gate. On
+    # the ZE parts the power guard holds every pin but those the design
+    # reads, which lc4k_check models; terms nothing reads stay erased.
+    defaults = """#$ MODULE defaults
+#$ PINS 9 a b clk oe y z t w k
+.type f
+.i 5
+.o 9
+.ilb a b clk oe z.PIN
+.ob y z z.OE t.T t.C w.D w.C k.D k.C
+.phase 111111111
+.p 10
+11--- 100000000
+1---- 010000000
+-0--- 010000000
+---1- 001000000
+----- 000100000
+--1-- 000010000
+----1 000001000
+--1-- 000000100
+----- 000000010
+--1-- 000000001
+.end
+"""
+    for part in ('LC4032ZE-5TN48C', 'LC4064ZE-7TN100C', 'LC4256ZE-5TN144C', 'LC4064V-75T100C'):
+        _, error = fit_and_check(root / 'defaults' / part, 'design.tt4', defaults, ['-dev', part])
+        if error:
+            failures.append(f'device defaults on {part}: {error}')
+        else:
+            print(f'device defaults on {part} checked')
 
     # Input registers: a D register on a block clock whose data is a fixed
     # input pin takes the pad of the pin, in the macrocell of its I/O cell

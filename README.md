@@ -820,7 +820,16 @@ The fit runs in these steps:
 6. The fuse map: unused macrocells and I/O cells are set to their quiet
    state, outputs use the output routing (or its bypass where the
    macrocell is the I/O cell's own), and the JEDEC file names the pins and
-   nodes in `NOTE PINS` and `NOTE NODES`. A combinatorial output in the
+   nodes in `NOTE PINS` and `NOTE NODES`. What the design leaves open
+   follows the device defaults. Product terms that nothing reads stay
+   erased, as in a blank device. A term that a sum or a control reads
+   but the fit leaves unused is cleared, which makes it false. A register
+   whose data is constant true takes it from term 0 of its cluster,
+   erased and therefore true, through the XOR gate. On the ZE parts the
+   power guard is off for the pins the design reads and on for all
+   others. Each GLB's block input enable, its shared output enable term,
+   is cleared unless an OE bus line takes it, so the unread pins stay
+   held. A combinatorial output in the
    macrocell of its I/O cell whose sum lies in the macrocell's own
    cluster takes the 5-PT fast path (not on the ZE parts): the pin reads
    the sum of the cluster, true or inverted, and the macrocell keeps the
