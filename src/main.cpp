@@ -242,9 +242,10 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
                 netlist = setting;
             else if (name == "timing_netlist" && (setting == "ON" || setting == "OFF"))
                 netlist = setting == "ON" ? "SDF" : "OFF";
-            else if (name == "timing_driven" && (setting == "ON" || setting == "OFF"))
-                fit_options.timing_driven = setting == "ON";
-            else if (name == "tpd_target" || name == "tco_target" || name == "tsu_target" || name == "fmax_target")
+            else if (name == "timing_driven" && (setting == "ON" || setting == "OFF" || setting == "SPEED")) {
+                fit_options.timing_driven = setting != "OFF";
+                fit_options.speed_first   = setting == "SPEED";
+            } else if (name == "tpd_target" || name == "tco_target" || name == "tsu_target" || name == "fmax_target")
                 targets.push_back(machxl::lc4k::timing_target(name.substr(0, name.find('_')), setting, name));
             else
                 throw machxl::LogicError("-str " + name + " " + options[i] +

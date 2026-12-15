@@ -10,7 +10,11 @@ fitted free and then again with its pins and nodes moved by constraints;
 lc4k_check decodes every fuse map and compares it with the design. Every
 fourth design is also fitted for density only (-str timing_driven OFF):
 the timing-driven fit, the default, must not take more macrocells, terms
-or GLB inputs, nor have a longer longest path. A few
+or GLB inputs, nor have a longer longest path; and for speed above all
+(-str timing_driven SPEED), which may take more GLB inputs, but no more
+macrocells or terms, and must not have a longer longest path than the
+default fit. A design of wide sums checks that spreading for speed saves
+SuperWIDE steps, with SPEED and with a tPD target it misses otherwise. A few
 fitter PLAs that name an LC4000 part, and designs that cannot fit, check
 the input path and the errors.
 """
@@ -200,6 +204,26 @@ def glbs(report):
     return {name: re.sub(r'\d+$', '', cell) for name, cell in re.findall(r'^(\S+)\s+\S+\s+([A-P]X?\d+)\s', report, re.M)}
 
 
+def wide_sums(seed, inputs, outputs):
+    """A design of combinational outputs, each a sum of 4 to 40 random
+    products of 4 to 7 of the input pins."""
+    rng = random.Random(seed)
+    rows = []
+    for k in range(outputs):
+        count, width = rng.randint(4, 40), rng.randint(4, 7)
+        products = set()
+        while len(products) < count:
+            products.add(tuple((i, rng.random() < 0.5) for i in sorted(rng.sample(range(inputs), width))))
+        for product in sorted(products):
+            literals = dict(product)
+            rows.append(''.join('-' if i not in literals else '1' if literals[i] else '0' for i in range(inputs)) +
+                        ' ' + ''.join('1' if c == k else '0' for c in range(outputs)))
+    names = [f'i{k}' for k in range(inputs)] + [f'o{k}' for k in range(outputs)]
+    return '\n'.join(['#$ MODULE wide', f'#$ PINS {len(names)} ' + ' '.join(names), '.type f', f'.i {inputs}',
+                      f'.o {outputs}', '.ilb ' + ' '.join(names[:inputs]), '.ob ' + ' '.join(names[inputs:]),
+                      '.phase ' + '1' * outputs, f'.p {len(rows)}', *rows, '.e']) + '\n'
+
+
 def pair(rng, names, glb_of):
     """Two of names to swap, from one GLB where two share one: moving
     logic between GLBs can make a full GLB read more signals than it has
@@ -244,6 +268,18 @@ with tempfile.TemporaryDirectory() as directory:
             if not speed or not density or any(a > b for a, b in zip(*(fit[0] for fit in (speed, density)))) \
                     or speed[1] > density[1]:
                 failures.append(f'{label}: the fit for speed {speed} against the fit for density {density}')
+            # For speed above all: no more macrocells or terms than the fit
+            # for density (GLB inputs may grow), no longer path than the
+            # default fit.
+            work = root / str(index) / 'speed-first'
+            first = fit_summary(work, 'design.tt4', text, ['-dev', part, '-str', 'timing_driven', 'SPEED'])
+            check = run([checker, 'design.tt4', 'design.jed'], work) if first else None
+            if not first or not speed or not density or first[0][0] > density[0][0] or \
+                    first[0][1] > density[0][1] or first[1] > speed[1]:
+                failures.append(f'{label}: the fit for speed above all {first} against the default fit {speed} '
+                                f'and the fit for density {density}')
+            elif check.returncode:
+                failures.append(f'{label}, for speed above all: lc4k_check: {(check.stderr or check.stdout).strip()}')
         # Fit again with pins and nodes swapped by constraints.
         pins, placed = assignments(jedec)
         glb_of = glbs((root / str(index) / 'free' / 'design.rpt').read_text())
@@ -299,6 +335,36 @@ with tempfile.TemporaryDirectory() as directory:
     print(f'{fitted} generated designs fitted and checked, {locked_fits} of them again with constraints')
     if fitted < 44 or locked_fits < fitted * 3 // 4:
         failures.append(f'only {fitted} of 56 generated designs fitted, {locked_fits} with constraints')
+
+    # Wide sums that share GLBs: packed into as few GLBs as the inputs
+    # allow, some take two SuperWIDE steps. Spread over more GLBs (-str
+    # timing_driven SPEED, or a tPD target that the fits within the
+    # resources of the fit for density miss) each takes one at most, with
+    # more GLB inputs; a target that is met leaves the fit as it is.
+    text = wide_sums(7, 20, 20)
+    part = 'LC4128V-75T144C'
+    fits = {}
+    for label, options in (('default', []), ('SPEED', ['-str', 'timing_driven', 'SPEED']),
+                           ('target met', ['-str', 'tpd_target', '9.5']),
+                           ('target missed', ['-str', 'tpd_target', '8.6'])):
+        work = root / 'spread' / label.replace(' ', '_')
+        fits[label] = fit_summary(work, 'wide.tt4', text, ['-dev', part, *options])
+        check = run([checker, 'wide.tt4', 'wide.jed'], work) if fits[label] else None
+        if not fits[label] or check.returncode:
+            failures.append(f'wide sums, {label}: ' + ((check.stderr or check.stdout).strip() if check else 'no fit'))
+            break
+        fits[label] += ((work / 'wide.jed').read_text(),)
+    else:
+        (mc, terms, inputs), worst, jedec = fits['default']
+        for label in ('SPEED', 'target missed'):
+            (mc2, terms2, inputs2), worst2, _ = fits[label]
+            if mc2 > mc or terms2 > terms or inputs2 <= inputs or worst2 > worst - 0.3:
+                failures.append(f'wide sums, {label}: {fits[label][:2]} against the default fit {fits["default"][:2]}')
+        if fits['target met'][2] != jedec:
+            failures.append('wide sums: a tPD target that is met changed the fit')
+        if not any(f.startswith('wide sums') for f in failures):
+            print(f'wide sums: tPD {worst} ns with {inputs} GLB inputs; for speed above all '
+                  f'{fits["SPEED"][1]} ns with {fits["SPEED"][0][2]}')
 
     # A fitter PLA naming an LC4000 part, with pins numbered by the PLA.
     pla = """#AMD TITLE  counter

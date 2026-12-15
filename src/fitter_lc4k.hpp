@@ -20,7 +20,13 @@ struct FitOptions
     // cells) and keep that fit when its longest path at `speed` is
     // shorter (or as long, with shorter paths elsewhere) and it takes no
     // more macrocells, product terms or GLB inputs.
-    bool timing_driven      = true;
+    bool timing_driven = true;
+    // For speed above all (-str timing_driven SPEED): the fit for speed
+    // may also take more GLB inputs, and more GLBs, than the fit for
+    // density, as long as the part has room. Without it the fitter takes
+    // them only when the design has timing targets that the fits within
+    // the resources of the fit for density miss.
+    bool speed_first        = false;
     const SpeedGrade* speed = nullptr;
 };
 

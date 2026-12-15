@@ -209,14 +209,21 @@ class Fitter
     // the longest paths in fewer GLBs: every further GLB that reads a net
     // adds tBLA to the paths through it. The terms of each sum then go to
     // the allocators of a SuperWIDE chain by the time they settle.
+    //
+    // With `spread` GLBs (for speed only) the partition spreads the logic
+    // over that many GLBs by its product terms, whatever GLB inputs that
+    // takes, and the allocation of each GLB keeps the placement whose sums
+    // settle first.
     Fitter(const Design& design, const Part& part, const FitOptions& options, bool share_controls,
-           bool for_speed = false, const Criticality* critical = nullptr, const Netlist* earlier = nullptr)
+           bool for_speed = false, const Criticality* critical = nullptr, const Netlist* earlier = nullptr,
+           int spread = 0)
         : design_(design),
           part_(part),
           die_(part.die()),
           options_(options),
           share_controls_(share_controls),
           for_speed_(for_speed),
+          spread_(for_speed ? spread : 0),
           critical_(critical),
           earlier_(earlier)
     {
@@ -282,6 +289,7 @@ class Fitter
     FitOptions options_;
     const bool share_controls_;
     const bool for_speed_;
+    const int spread_;  // for speed: the GLBs to spread the logic over, 0: no spreading
     const Criticality* critical_;
     const Netlist* earlier_;   // the fit `critical_` comes from
     std::vector<int> weight_;  // per net: how critical it is, 0 (not) to 8 (on the longest path)
@@ -636,7 +644,7 @@ class Fitter
     // the same macrocells, and each in a GLB the design allows.
     bool earlier_partition() const
     {
-        if (!for_speed_ || !critical_ || !earlier_ || earlier_->cells.size() != cells_.size())
+        if (!for_speed_ || spread_ || !critical_ || !earlier_ || earlier_->cells.size() != cells_.size())
             return false;
         for (std::size_t c = 0; c < cells_.size(); ++c) {
             const int g = earlier_->cells[c].cell / mcs;
@@ -1189,6 +1197,7 @@ class Fitter
         for (auto& load : loads)
             load.count.assign(work_.nets.size(), 0);
         std::vector<int> capacity(static_cast<std::size_t>(glbs()));
+        int open_glbs = 0;  // GLBs with cells
         for (int g = 0; g < glbs(); ++g)
             capacity[std::size_t(g)] = output_capacity(g);
         const int term_limit    = 80 - 2 * std::min(squeeze_, 10);
@@ -1216,6 +1225,9 @@ class Fitter
                 return false;
             if (load.cells >= mcs || (cell.output && load.outputs >= capacity[std::size_t(g)]))
                 return false;
+            // Spreading over `spread_` GLBs: no cell opens one more.
+            if (spread_ && !load.cells && open_glbs >= spread_ && cell.fixed_glb != g)
+                return false;
             // The registers the shared clock term serves take no term of
             // their own.
             const int shared = share_controls_ ? load.shared_clock(clock_keys[std::size_t(c)]) : 0;
@@ -1231,6 +1243,7 @@ class Fitter
         auto place = [&](int c, int g, int sign) {
             auto& load       = loads[std::size_t(g)];
             const auto& cell = cells_[std::size_t(c)];
+            open_glbs += (sign > 0 && load.cells == 0) - (sign < 0 && load.cells == 1);
             load.cells += sign;
             load.outputs += cell.output ? sign : 0;
             load.terms += sign * terms[std::size_t(c)];
@@ -1286,9 +1299,13 @@ class Fitter
             // Later attempts: another order, so that another partition comes up.
             std::shuffle(order.begin() + std::min<std::ptrdiff_t>(order.size(), attempt % 3), order.end(), random_);
         }
-        const bool spread = options_.spread || attempt % 2 == 1;
+        const bool spread = options_.spread || spread_ || attempt % 2 == 1;
         // Inputs beyond what a GLB has cost far more than inputs.
         auto overflow = [&](int g) { return std::max(0, loads[std::size_t(g)].inputs - input_limit); };
+        // How full the product terms of a GLB are, and what a cell adds:
+        // its terms, and its sum again in whole clusters.
+        auto fill_of     = [&](int c) { return terms[std::size_t(c)] + 5 * clusters[std::size_t(c)]; };
+        auto fill        = [&](int g) { return loads[std::size_t(g)].terms + 5 * loads[std::size_t(g)].clusters; };
         int outputs_left = 0;
         for (int c : order)
             outputs_left += cells_[std::size_t(c)].output;
@@ -1302,8 +1319,11 @@ class Fitter
                                 mcs - load.cells <= capacity[std::size_t(g)] - load.outputs;
             // Packing: new inputs first, then the fuller GLB; spreading:
             // the emptier GLB, then new inputs.
-            const int base = spread ? (load.cells * 4 + load.terms / 4) * 100 + added
-                                    : added * 1000 - (load.cells ? 50 : 0) + load.terms + load.cells;
+            // Spreading for speed: the GLB whose product terms, counted
+            // in whole clusters for the sums, stay fewest.
+            const int base = spread_  ? (fill(g) + fill_of(c)) * 100 + load.cells * 10 + added
+                             : spread ? (load.cells * 4 + load.terms / 4) * 100 + added
+                                      : added * 1000 - (load.cells ? 50 : 0) + load.terms + load.cells;
             return over * 10000000 + (steals ? 1000000 : 0) + base;
         };
         // For speed with the criticality of an earlier fit, the first
@@ -1380,8 +1400,12 @@ class Fitter
         // the weights of all GLBs counts every reader GLB of every net.
         auto glb_cost = [&](int g) {
             const auto& load = loads[std::size_t(g)];
-            return (overflow(g) * 1000LL + load.inputs + (share_controls_ ? load.control_terms() : 0)) * 1024 +
-                   load.weight;
+            const long long controls = share_controls_ ? load.control_terms() : 0;
+            // Spreading for speed: the terms as even as they go, then the
+            // control terms and the inputs.
+            if (spread_)
+                return overflow(g) * (1LL << 30) + (fill(g) * 1LL * fill(g)) * 64 + controls * 32 + load.inputs;
+            return (overflow(g) * 1000LL + load.inputs + controls) * 1024 + load.weight;
         };
         auto try_move = [&](int c, int to) {
             const int from   = cells_[std::size_t(c)].glb;
@@ -1501,7 +1525,7 @@ class Fitter
                 int unique = 0;
                 for (int net : needs[std::size_t(c)])
                     unique += loads[std::size_t(from)].count[std::size_t(net)] == 1;
-                if (!unique && !overflow(from) &&
+                if (!unique && !overflow(from) && !spread_ &&
                     (!share_controls_ || (clock_keys[std::size_t(c)].empty() && init_keys[std::size_t(c)].empty())))
                     continue;
                 long long best_gain = 0;
@@ -1870,6 +1894,80 @@ class Fitter
     // Whether the output routing of macrocell `slot` reaches I/O cell `io`.
     bool reaches(int slot, int io) const { return (slot - int(die_.orp_base[io % mcs]) + 2 * mcs) % mcs < 8; }
 
+    // The SuperWIDE step of each term of the sum of a placed cell: the
+    // terms fill the allocator of its macrocell first, then those of its
+    // helpers.
+    std::vector<int> term_steps(const GlbPlan& plan, const Cell& cell) const
+    {
+        std::vector<int> steps;
+        std::vector<int> allocators{cell.slot};
+        for (int h = (cell.slot + mcs - 4) % mcs; plan.wide[std::size_t(h)] && h != cell.slot; h = (h + mcs - 4) % mcs)
+            allocators.push_back(h);
+        for (std::size_t step = 0; step < allocators.size(); ++step)
+            for (int k : clusters_to(plan, allocators[step])) {
+                const int owner         = plan.at[std::size_t(k)];
+                const unsigned controls = owner >= 0 ? cells_[std::size_t(owner)].controls : 0;
+                for (int term = 0; term < 5 && steps.size() < cell.sum.size(); ++term)
+                    if (!(controls & (1u << term)))
+                        steps.push_back(int(step));
+            }
+        return steps;
+    }
+
+    // When the data of a placed cell settles at its output, roughly: the
+    // terms of its sum with their SuperWIDE steps, then the fast path, or
+    // the macrocell and, off its own I/O cell, the output routing.
+    int cell_delay(const GlbPlan& plan, std::size_t c) const
+    {
+        const auto& cell = cells_[c];
+        const auto& t    = options_.speed->t;
+        const auto steps = term_steps(plan, cell);
+        int latest       = 0;
+        for (std::size_t i = 0; i < steps.size(); ++i) {
+            const int arrival = term_arrival_.size() > c && i < term_arrival_[c].size() ? term_arrival_[c][i] : 0;
+            latest            = std::max(latest, std::max(arrival, 0) + steps[i] * t[T_EXP]);
+        }
+        if (fast_path(cell))
+            return latest + t[T_PDB];
+        int delay = latest + t[T_MCELL] + t[T_PDI];
+        if (cell.output && cell.io != cell.index())
+            delay += t[T_ORP];
+        return delay;
+    }
+
+    // The latest a cell of a placed GLB settles, and the sum over them.
+    std::pair<int, int> glb_delay(const GlbPlan& plan) const
+    {
+        std::pair<int, int> delay{0, 0};
+        for (int c : plan.cells) {
+            const int d = cell_delay(plan, std::size_t(c));
+            delay.first = std::max(delay.first, d);
+            delay.second += d;
+        }
+        return delay;
+    }
+
+    // A bound below glb_delay: every sum in as few SuperWIDE steps as its
+    // terms allow, every output in the macrocell of its I/O cell.
+    int glb_bound(const GlbPlan& plan) const
+    {
+        const auto& t = options_.speed->t;
+        int bound     = 0;
+        for (int c : plan.cells) {
+            const auto& cell = cells_[std::size_t(c)];
+            int latest       = 0;
+            for (std::size_t i = 0; i < cell.sum.size(); ++i) {
+                const int arrival = term_arrival_.size() > std::size_t(c) && i < term_arrival_[std::size_t(c)].size()
+                                        ? term_arrival_[std::size_t(c)][i]
+                                        : 0;
+                latest            = std::max(latest, std::max(arrival, 0) + int(i / max_sum) * t[T_EXP]);
+            }
+            bound = std::max(bound, latest + (wants_fast_path(cell) ? std::min(t[T_PDB], t[T_MCELL] + t[T_PDI])
+                                                                    : t[T_MCELL] + t[T_PDI]));
+        }
+        return bound;
+    }
+
     // Places the cells of a GLB in its macrocells and steers the clusters.
     bool allocate(int g, int attempts)
     {
@@ -1906,6 +2004,14 @@ class Fitter
             return need_of(a) > need_of(b);
         });
         auto reaches = [&](int slot, int io) { return this->reaches(slot, io); };
+        struct Best
+        {
+            std::pair<int, int> delay;
+            GlbPlan plan;
+            std::vector<std::pair<int, int>> places;  // per cell of the plan: slot and I/O cell
+        };
+        std::optional<Best> best;
+        int found = 0;
         for (int attempt = 0; attempt < attempts; ++attempt) {
             // How many SuperWIDE helpers a sum gets: the terms its own
             // allocator keeps, and the terms a helper gives, vary between
@@ -2051,9 +2157,27 @@ class Fitter
                 }))
                 continue;
             plan.at = at;
-            return true;
+            if (!spread_)
+                return true;
+            // Spreading for speed: the placement whose sums settle first,
+            // of those found until one takes the fewest steps it can.
+            const auto delay = glb_delay(plan);
+            if (!best || delay < best->delay) {
+                best = Best{delay, plan, {}};
+                for (int c : plan.cells)
+                    best->places.emplace_back(cells_[std::size_t(c)].slot, cells_[std::size_t(c)].io);
+            }
+            if (delay.first <= glb_bound(plan) || ++found > 60)
+                break;
         }
-        return false;
+        if (!best)
+            return false;
+        plan = best->plan;
+        for (std::size_t i = 0; i < plan.cells.size(); ++i) {
+            auto& cell                   = cells_[std::size_t(plan.cells[i])];
+            std::tie(cell.slot, cell.io) = best->places[i];
+        }
+        return true;
     }
 
     // The I/O cells of the outputs of a GLB whose pins the design leaves
@@ -2983,20 +3107,7 @@ class Fitter
             t.invert  = cell.invert;
             t.empty   = !sig.has_logic();
             t.input   = cell.input_register;
-            // The SuperWIDE steps of each sum term: the terms fill the
-            // allocator of the macrocell first, then those of its helpers.
-            std::vector<int> allocators{cell.slot};
-            for (int h = (cell.slot + mcs - 4) % mcs; plan.wide[std::size_t(h)] && h != cell.slot;
-                 h     = (h + mcs - 4) % mcs)
-                allocators.push_back(h);
-            for (std::size_t step = 0; step < allocators.size(); ++step)
-                for (int k : clusters_to(plan, allocators[step])) {
-                    const int owner         = plan.at[std::size_t(k)];
-                    const unsigned controls = owner >= 0 ? cells_[std::size_t(owner)].controls : 0;
-                    for (int term = 0; term < 5 && t.steps.size() < t.sum.size(); ++term)
-                        if (!(controls & (1u << term)))
-                            t.steps.push_back(int(step));
-                }
+            t.steps   = term_steps(plan, cell);
             if (cell.storage != Storage::Combinatorial) {
                 switch (cell.clock_kind) {
                 case ClockKind::Block:
@@ -3286,6 +3397,50 @@ FitResult fit(const Design& design, const Part& part, const FitOptions& options)
     place(nullptr);
     for (const auto& by : critical)
         place(&by);
+
+    // For speed above all, or for timing targets that no fit so far
+    // meets: placements that spread the logic over more GLBs, which may
+    // take more GLB inputs than the fit for density (no more macrocells
+    // or product terms). Each further GLB that reads a signal adds tBLA
+    // to its paths: the GLBs are added one at a time, until two more
+    // bring nothing faster, from as many GLBs as the fit for density uses.
+    if (!options.speed_first && (result.netlist.targets.empty() || best_timing.miss <= 0))
+        return best ? std::move(*best) : result;
+    const int glbs = part.die().n_glbs;
+    int stale      = 0;
+    for (int spread = std::max(result.stats.glbs, 1); spread <= glbs && stale < 2; ++spread) {
+        bool improved        = false;
+        auto consider_spread = [&](FitResult&& fast) {
+            const auto& a = result.stats;
+            const auto& b = fast.stats;
+            if (b.macrocells > a.macrocells ||
+                b.logic_terms + b.control_terms + b.shared_terms > a.logic_terms + a.control_terms + a.shared_terms)
+                return;
+            const auto timing = timing_summary(fast.netlist, speed);
+            if (!faster(timing, best_timing))
+                return;
+            best_timing = timing;
+            best        = std::move(fast);
+            improved    = true;
+        };
+        auto place_spread = [&](const Criticality* by) {
+            for (bool input_registers : {true, false}) {
+                auto fast_options            = options;
+                fast_options.input_registers = input_registers && options.input_registers;
+                Fitter fitter(design, part, fast_options, share_controls, true, by, nullptr, spread);
+                try {
+                    consider_spread(fitter.run());
+                } catch (const LogicError&) {
+                }
+                if (!fitter.paired())
+                    break;
+            }
+        };
+        place_spread(nullptr);
+        for (const auto& by : critical)
+            place_spread(&by);
+        stale = improved ? 0 : stale + 1;
+    }
     return best ? std::move(*best) : result;
 }
 
