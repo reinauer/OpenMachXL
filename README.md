@@ -557,14 +557,16 @@ A register or latch on an active-low pin (`q-:15`) powers up with its pin
 high: its macrocell holds the complement, with the reset and preset
 exchanged, and logic that reads the signal reads its complement.
 
-A D register clocked by a block clock whose data is an input pin (`R.D =
+A register or latch whose data is an input pin (`R.D = IN` or `R.T =
 IN`, the pin read as it is) uses the input register of the pin: the
-macrocell of the pin's I/O cell takes its data straight from the pad. It
-needs no product term and no GLB input for the data, and its setup time
-at the pin is shorter. The fitter uses it when the pin is fixed (by the
-PLA or the `.lci` file) and that macrocell is free for the register,
-which can then reach its own pin, if it has one; one register per pin.
-The report lists such a register with the kind `D-in`. A fit with input
+macrocell of the pin's I/O cell takes its data straight from the pad. Its
+clock (a block clock or a product term), clock enable, reset and preset
+are those of any macrocell. It needs no product term and no GLB input
+for the data, and its setup time at the pin is shorter. The fitter uses
+it when the pin is fixed (by the PLA or the `.lci` file) and that
+macrocell is free for the register, which can then reach its own pin, if
+it has one; one register per pin. The report lists such a register with
+the kind `D-in`, `T-in` or `L-in` (a latch). A fit with input
 registers is also made without them; the fit with them is kept unless
 it needs more product terms or more GLB inputs. The placement for speed
 is made both ways too and judged like any other.
@@ -632,7 +634,8 @@ with a product term clock, tST and tHT for a T register, tSL and tHL for a
 latch, tCES and tCEH for a clock enable). An input register takes its
 data from the input buffer through tINREG (and tINDIO with zero hold
 time); its setup and hold times are tSIR and tHIR (tSIR_PT and tHIR_PT
-with a product term clock). I/O standards add tIOI at the
+with a product term clock), but a T register keeps its setup time tST
+and a latch its tSL and tHL. I/O standards add tIOI at the
 input and tIOO at the output; the default is LVCMOS 1.8 V, which adds
 nothing. The 5 V tolerant types (`LVTTL_5V`, `LVCMOS33_5V`) have the
 adders of their standard. A slow slew rate adds tSLW to tBUF and tEN.
