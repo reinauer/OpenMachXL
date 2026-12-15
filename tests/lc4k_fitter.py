@@ -370,6 +370,50 @@ with tempfile.TemporaryDirectory() as directory:
         else:
             print('fitter PLA with a numbered node and an active-low register fitted and checked')
 
+    # A latch in a fitter PLA: ql.LH is the gate of the latch ql, whose
+    # data is ql.D, next to a D register. The fit is checked once more
+    # against the same design as a .tt4 file.
+    rows = """.p 4
+--11- 1000
+-1--- 0100
+----1 0010
+1---- 0001
+"""
+    latch_pla = """#AMD TITLE  latch
+#AMD DEVICE  LC4032V-75T44C
+#AMD PIN   6 clk:43 g:2 a:3 b:4 ql:13 qd:14
+.i 5
+.o 4
+.type f
+.ilb  clk g a b ql
+.ob   ql.D ql.LH qd.D qd.C
+.phase 1111
+""" + rows + '.e\n'
+    latch_tt4 = """#$ MODULE latch
+#$ PINS 6 clk g a b ql qd
+.type f
+.i 5
+.o 4
+.ilb clk g a b ql
+.ob ql.D ql.LH qd.D qd.C
+.phase 1111
+""" + rows + '.e\n'
+    work = root / 'latch-pla'
+    _, error = fit_and_check(work, 'latch.pla', latch_pla, [])
+    if not error:
+        (work / 'latch.tt4').write_text(latch_tt4)
+        check = run([checker, 'latch.tt4', 'latch.jed'], work)
+        if check.returncode:
+            error = 'lc4k_check of the .tt4 design: ' + (check.stderr or check.stdout).strip()
+    if error:
+        failures.append(f'latch PLA: {error}')
+    else:
+        kinds = dict(re.findall(r'^(q[ld])\s+\S+\s+\S+\s+(\S+)\s', (work / 'latch.rpt').read_text(), re.M))
+        if kinds.get('ql') not in ('latch', 'L-in') or kinds.get('qd') not in ('D', 'D-in'):
+            failures.append(f'latch PLA: storage {kinds}, expected a latch ql and a D register qd')
+        else:
+            print('fitter PLA with a latch fitted and checked')
+
     # Registers that share a clock term and a clock enable term, whose
     # inputs every GLB reads anyway: one GLB takes them all, so that its
     # shared clock term serves them, while the outputs that read them stay

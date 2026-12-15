@@ -547,7 +547,9 @@ The JEDEC file is written beside the input. `.tt4` inputs read the
 functions D, T, C, CE, AR, AP, OE, LH (a latch enable) and the XOR halves
 X1 and X2; inputs with `.Q` and `.D` read a macrocell, `.PIN` reads a pin.
 A fitter PLA uses the functions of the [previous section](#fit-a-pla-from-another-compiler)
-and pin numbers of the package. The bare name of an output with an output
+and pin numbers of the package. There, as in a `.tt4` input, `x.LH` is the
+enable of a latch: `x.D` (or `x.REG`) is then the data of that latch, not of
+a register. The bare name of an output with an output
 enable reads its pin, of another signal with logic its macrocell; `x.io`
 (or `x.PIN`) reads the pin and `x.reg` (or `x.FB`) the macrocell, which are
 separate sources of the switch matrix. A node number in its `#AMD NODE` line
