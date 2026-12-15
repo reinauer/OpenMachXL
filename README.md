@@ -603,7 +603,7 @@ not use it. The report lists them under `Oscillator`.
 | `-lci FILE` | Constraints: `[Device]` `PartNumber`, `Speed` and `Default_Device_IO_Types`; `[Location Assignments]` with `Pin` (pin number or ball) and `Node` (GLB and macrocell) entries; `[IO Types]` (`_OD` types are open drain; LVTTL, LVCMOS33 and PCI set the high input threshold; the outputs of an I/O bank share its supply, 3.3 V for LVTTL, LVCMOS33 and PCI, else 2.5, 1.8 or 1.5 V, which open-drain outputs and inputs do not need, but 5 V tolerant `_5V` pins need a 3.3 V bank; the fitter places outputs by the supplies, and a design whose outputs need more supplies than the part has banks does not fit); `[Slewrate]` `SLOW` or `FAST` and `[Pullup]` `UP`, `DOWN`, `HOLD` or `OFF` per signal, or as the `Default` of the signals without one, and `SLOW = a, b, ...;` lists; `[Fast Bypass]` `FORCED = a, b, ...;` puts outputs on the 5-PT fast path, `NONE = ...;` keeps them off it; `[Timing Constraints]` the [timing targets](#timing-targets). Constraints of signals the design does not have are ignored. |
 | `--fitter-reports DIR` | Write `DIR/NAME.rpt`: the use of macrocells, terms and GLB inputs, the pin and macrocell of every signal, the global output enables, the oscillator and the path delays. |
 | `-str tPD N` | Time the fit at speed grade -N (`7`, `-7`, `7.5` or `75`). Default: the grade of the part number, else the `Speed` of the `.lci` file, else the fastest grade of the device. |
-| `-str timing_driven ON\|OFF` | [Timing-driven fitting](#timing-driven-fitting), `ON` by default: the fitter also fits the design for speed and keeps that fit when its longest path at the speed grade is shorter (or as long, with shorter paths elsewhere) and it takes no more macrocells, product terms or GLB inputs. `OFF` fits for density only. The report says which fit it kept (`Placement`). |
+| `-str timing_driven ON\|OFF\|SPEED` | [Timing-driven fitting](#timing-driven-fitting), `ON` by default: the fitter also fits the design for speed and keeps that fit when its longest path at the speed grade is shorter (or as long, with shorter paths elsewhere) and it takes no more macrocells, product terms or GLB inputs. `SPEED` also lets the fit for speed [spread the logic](#spreading-for-speed) over more GLBs, with more GLB inputs. `OFF` fits for density only. The report says which fit it kept (`Placement`). |
 | `-str tpd_target NS`, `-str tco_target NS`, `-str tsu_target NS`, `-str fmax_target MHZ` | A [timing target](#timing-targets) for all paths of its kind: tPD, tCO and tSU in ns, fMAX in MHz. |
 | `-str timing_report ON\|OFF\|ALL` | The path delays in the report: `ON` (the default) the worst path of each output and register, `ALL` also every path, `OFF` none. |
 | `-str Verilog_sim SDF\|VERILOG\|OFF` | Write the [Verilog netlist](#timing-simulation) of the fit beside the input (`NAME.vo`), with `SDF` also its delays (`NAME.sdo`). Default: `OFF`. |
@@ -685,6 +685,34 @@ whose terms settle at the macrocell first, each step adding tEXP. The
 timing model charges tEXP for each SuperWIDE step only: clusters steered
 to the next macrocells add no delay.
 
+### Spreading for speed
+
+A fit for density packs the logic into as few GLBs as the GLB inputs
+allow, and the fits for speed keep to its GLB inputs. Wide sums that
+share a GLB then compete for its product term clusters: a sum that does
+not find the clusters it needs next to its macrocell takes a SuperWIDE
+step more, tEXP on all its paths. With `-str timing_driven SPEED`, and
+with [timing targets](#timing-targets) that the fits within the resources
+of the fit for density miss, the fitter also makes fits for speed that
+spread the logic over more GLBs:
+
+- The partition places each macrocell in the GLB whose product terms are
+  fewest, counting a sum in whole clusters, and then moves and swaps
+  macrocells to even them out, as long as every GLB has the inputs. It
+  uses as many GLBs as the fit for density first, then one more at a
+  time, until two more bring no faster fit: every further GLB that reads
+  a signal adds tBLA to its paths.
+- The allocation of each GLB tries placements of its macrocells and
+  SuperWIDE chains and keeps the one whose sums settle first, with the
+  output routing and the 5-PT fast path counted, rather than the first
+  that fits; it stops early when every sum takes as few SuperWIDE steps
+  as its terms allow.
+
+Such a fit is kept when it is faster (with targets, when it misses them
+by less) and takes no more macrocells and product terms than the fit for
+density; it may take more GLB inputs and GLBs. Without `SPEED` and
+without a target missed, the fitter makes none of these fits.
+
 ### Timing targets
 
 Timing targets bound the paths of a design. In the `.lci` file they are
@@ -711,7 +739,9 @@ against the longest path without one), fits once more with the slack as
 without targets, and keeps the fit for speed that misses its targets by
 least: the most it misses one by first, then the sum of the misses, then
 the longest path. The fit is thus never further from the targets than
-the one made without them. The report lists each target
+the one made without them. When all these fits miss a target, the fitter
+also [spreads the logic](#spreading-for-speed) over more GLBs, as with
+`-str timing_driven SPEED`. The report lists each target
 with its limit, the longest path it bounds and the slack (`Timing
 targets`). A target missed is a warning: the fit is written all the same.
 
