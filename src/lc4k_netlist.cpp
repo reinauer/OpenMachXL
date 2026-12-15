@@ -440,14 +440,17 @@ class Writer
         const char* d    = cell.storage == Storage::TRegister ? "t" : "d";
         const auto name  = mc + (latch ? "$latch" : "$reg");
         const bool block = cell.clock == ClockSource::Block;
-        const int setup                  = t_[cell.input >= 0                      ? (block ? T_SIR : T_SIR_PT)
-                                              : cell.storage == Storage::TRegister ? (block ? T_ST : T_ST_PT)
-                                              : latch                              ? (block ? T_SL : T_SL_PT)
-                                                                                   : (block ? T_S : T_S_PT)];
-        const int hold                   = t_[cell.input >= 0                      ? (block ? T_HIR : T_HIR_PT)
-                                              : cell.storage == Storage::TRegister ? T_HT
-                                              : latch                              ? T_HL
-                                                                                   : T_H];
+        // An input register has its own setup and hold time; a T register
+        // keeps its setup time, a latch both.
+        const bool in   = cell.input >= 0;
+        const int setup = t_[cell.storage == Storage::TRegister ? (block ? T_ST : T_ST_PT)
+                             : latch                            ? (block ? T_SL : T_SL_PT)
+                             : in                               ? (block ? T_SIR : T_SIR_PT)
+                                                                : (block ? T_S : T_S_PT)];
+        const int hold  = t_[latch                                ? T_HL
+                             : in                                 ? (block ? T_HIR : T_HIR_PT)
+                             : cell.storage == Storage::TRegister ? T_HT
+                                                                  : T_H];
         decl_ << "    wire " << name << "_o;\n";
         // The limits of the procedural timing checks, in ps.
         body_ << "    " << type << " #(.INIT(1'b" << cell.power_up << "), .TIMING_CHECKS(" << (sdf_ ? 1 : 0)

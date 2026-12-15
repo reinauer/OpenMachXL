@@ -720,12 +720,13 @@ class Fitter
         }
     }
 
-    // A D register clocked by a block clock whose data is an input pin
-    // takes its data straight from the pad of the pin, when the pin is
-    // fixed and the macrocell of its I/O cell is free for the register:
-    // the input register of the I/O cell. It needs no product term and no
-    // GLB input for the data, and its setup time at the pin is shorter.
-    // One register per pin.
+    // A register or latch whose data is an input pin takes its data
+    // straight from the pad of the pin, when the pin is fixed and the
+    // macrocell of its I/O cell is free for it: the input register of the
+    // I/O cell. Its clock, clock enable and initialization are those of
+    // any macrocell. It needs no product term and no GLB input for the
+    // data, and its setup time at the pin is shorter. One register per
+    // pin.
     void pair_inputs()
     {
         if (!options_.input_registers)
@@ -735,8 +736,10 @@ class Fitter
             if (cell.fixed_glb >= 0 && cell.fixed_slot >= 0)
                 taken.insert(cell.fixed_glb * mcs + cell.fixed_slot);
         for (auto& cell : cells_) {
-            if (cell.storage != Storage::DRegister || cell.clock_input < 0 || cell.invert || !cell.sum.empty() ||
-                !cell.pt0 || cell.pt0->size() != 1 || (*cell.pt0)[0].negated)
+            const bool stores = cell.storage == Storage::DRegister || cell.storage == Storage::TRegister ||
+                                cell.storage == Storage::Latch;
+            if (!stores || cell.invert || !cell.sum.empty() || !cell.pt0 || cell.pt0->size() != 1 ||
+                (*cell.pt0)[0].negated)
                 continue;
             const auto& net = work_.nets[std::size_t((*cell.pt0)[0].net)];
             const int index = pin_of_[std::size_t(net.signal)];
@@ -2980,11 +2983,10 @@ class Fitter
             const auto& sig  = signal(cell.signal);
             const int index  = pin_of_[std::size_t(cell.signal)];
             const char* kind = !sig.has_logic()                         ? (cell.oscillator ? "timer" : "osc")
-                               : cell.input_register >= 0               ? "D-in"
                                : cell.storage == Storage::Combinatorial ? "comb"
-                               : cell.storage == Storage::Latch         ? "latch"
-                               : cell.storage == Storage::TRegister     ? "T"
-                                                                        : "D";
+                               : cell.storage == Storage::Latch         ? (cell.input_register >= 0 ? "L-in" : "latch")
+                               : cell.storage == Storage::TRegister     ? (cell.input_register >= 0 ? "T-in" : "T")
+                                                                        : (cell.input_register >= 0 ? "D-in" : "D");
             out << std::left << std::setw(22) << sig.name << std::setw(7) << (index >= 0 ? pin(index).name : "-")
                 << std::setw(11) << cell_name(cell.index()) << std::setw(7) << kind << std::right
                 << cell.sum.size() + (cell.pt0 ? 1 : 0) << "\n";

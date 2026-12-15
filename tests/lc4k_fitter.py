@@ -546,6 +546,58 @@ OSCTIMER = -, tmr_reset, -, tmr, 1048576;
         else:
             print(f'{label}: fitted and checked, input registers {found or "none"}')
 
+    # Input registers of every kind: a T register, a latch, a register
+    # with a clock enable, one with a product term clock and one with a
+    # reset of its own take the pads of their fixed pins (a to f, the I/O
+    # cells A5 to A9) in the macrocells of those I/O cells.
+    kinds = """#$ MODULE kinds
+#$ PINS 12 clk a b c d f e qt ql qe qp qr
+.type f
+.i 7
+.o 12
+.ilb clk a b c d f e
+.ob qt.T qt.C ql.D ql.LH qe.D qe.C qe.CE qp.D qp.C qr.D qr.C qr.AR
+.phase 111111111111
+.p 8
+-1----- 100000000000
+1------ 010101000010
+--1---- 001000000000
+---1--- 000010000000
+------1 000000100001
+----1-- 000000010000
+1-----1 000000001000
+-----1- 000000000100
+.e
+"""
+    kinds_lci = """[Device]
+PartNumber = LC4032V-75T44C;
+
+[Location Assignments]
+clk = pin, 39, -, -, -;
+a = pin, 2, -, -, -;
+b = pin, 3, -, -, -;
+c = pin, 4, -, -, -;
+d = pin, 7, -, -, -;
+f = pin, 8, -, -, -;
+"""
+    work = root / 'inreg-kinds'
+    work.mkdir(parents=True)
+    (work / 'kinds.lci').write_text(kinds_lci)
+    _, error = fit_and_check(work / 'fit', 'kinds.tt4', kinds, ['-lci', work / 'kinds.lci'],
+                             ['-lci', work / 'kinds.lci'])
+    if error:
+        failures.append(f'input registers of every kind: {error}')
+    else:
+        report = (work / 'fit' / 'kinds.rpt').read_text()
+        found = {name: (cell, kind)
+                 for name, cell, kind in re.findall(r'^(q\w)\s+\S+\s+(\S+)\s+([DTL]-in)\s', report, re.M)}
+        expected = {'qt': ('A5', 'T-in'), 'ql': ('A6', 'L-in'), 'qe': ('A7', 'D-in'), 'qp': ('A8', 'D-in'),
+                    'qr': ('A9', 'D-in')}
+        if found != expected:
+            failures.append(f'input registers of every kind: {found}, expected {expected}')
+        else:
+            print('input registers of every kind: fitted and checked')
+
     # Designs that cannot fit: no map, an error.
     too_many = Design(random.Random(1), 4, 40, 0, {}).build().tt4()
     rejects = [

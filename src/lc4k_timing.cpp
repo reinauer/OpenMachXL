@@ -476,7 +476,7 @@ class Analysis
     int setup(const TimedCell& cell) const
     {
         const bool block = cell.clock == ClockSource::Block;
-        if (cell.input >= 0)
+        if (cell.input >= 0 && cell.storage == Storage::DRegister)
             return t_[block ? T_SIR : T_SIR_PT];
         switch (cell.storage) {
         case Storage::TRegister:
@@ -490,7 +490,7 @@ class Analysis
 
     int hold(const TimedCell& cell) const
     {
-        if (cell.input >= 0)
+        if (cell.input >= 0 && cell.storage != Storage::Latch)
             return t_[cell.clock == ClockSource::Block ? T_HIR : T_HIR_PT];
         return t_[cell.storage == Storage::TRegister ? T_HT : cell.storage == Storage::Latch ? T_HL : T_H];
     }
@@ -803,10 +803,9 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
                            : cell.clock == ClockSource::Shared ? (der ? "derived" : "shared")
                            : cell.clock == ClockSource::Term   ? (der ? "derived" : "PT")
                                                                : "none";
-        const char* type = cell.input >= 0                      ? "D-in"
-                           : cell.storage == Storage::Latch     ? "L"
-                           : cell.storage == Storage::TRegister ? "T"
-                                                                : "D";
+        const char* type = cell.storage == Storage::Latch       ? (cell.input >= 0 ? "L-in" : "L")
+                           : cell.storage == Storage::TRegister ? (cell.input >= 0 ? "T-in" : "T")
+                                                                : (cell.input >= 0 ? "D-in" : "D");
         out << pad(cell_label(cell.cell), 6) << pad(cell.name, 16) << pad(type, 5) << pad(a.start_name(kfrom), 16)
             << pad(kind, 8) << rpad(ns(su.delay), 6) << rpad(ns(su.delay >= 0 || hold >= 0 ? std::max(hold, 0) : -1), 6)
             << " " << pad(a.start_name(su.from), 16) << rpad(ns(ce.delay), 7)
@@ -943,9 +942,11 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
                "pins: the output delay of the oscillator (tOSCOD) or the timer (tTMRCO)\n"
                "and the feedback into the switch matrix.\n";
     if (std::any_of(n.cells.begin(), n.cells.end(), [](const TimedCell& c) { return c.input >= 0; }))
-        out << "D-in: an input register, which takes its data from the pad of its pin\n"
-               "(tINREG"
-            << (n.zero_hold ? " and tINDIO for zero hold time" : "") << ", setup tSIR, hold tHIR).\n";
+        out << "D-in, T-in, L-in: an input register or latch, which takes its data from\n"
+               "the pad of its pin (tINREG"
+            << (n.zero_hold ? " and tINDIO for zero hold time" : "")
+            << "; setup tSIR and hold tHIR, but\n"
+               "tST for a T register and tSL and tHL for a latch).\n";
     if (all) {
         out << "\nPaths\n";
         for (const auto& p : paths)
