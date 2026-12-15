@@ -212,11 +212,11 @@ class Fitter
     //
     // With `spread` GLBs (for speed only) the partition spreads the logic
     // over that many GLBs by its product terms, whatever GLB inputs that
-    // takes, and the allocation of each GLB keeps the placement whose sums
-    // settle first.
+    // takes. With `spread` or `settle` (for speed only) the allocation of
+    // each GLB keeps the placement whose sums settle first.
     Fitter(const Design& design, const Part& part, const FitOptions& options, bool share_controls,
            bool for_speed = false, const Criticality* critical = nullptr, const Netlist* earlier = nullptr,
-           int spread = 0)
+           int spread = 0, bool settle = false)
         : design_(design),
           part_(part),
           die_(part.die()),
@@ -224,6 +224,7 @@ class Fitter
           share_controls_(share_controls),
           for_speed_(for_speed),
           spread_(for_speed ? spread : 0),
+          settle_(for_speed && (spread > 0 || settle)),
           critical_(critical),
           earlier_(earlier)
     {
@@ -290,6 +291,7 @@ class Fitter
     const bool share_controls_;
     const bool for_speed_;
     const int spread_;  // for speed: the GLBs to spread the logic over, 0: no spreading
+    const bool settle_;  // for speed: each GLB keeps the placement whose sums settle first
     const Criticality* critical_;
     const Netlist* earlier_;   // the fit `critical_` comes from
     std::vector<int> weight_;  // per net: how critical it is, 0 (not) to 8 (on the longest path)
@@ -2157,10 +2159,10 @@ class Fitter
                 }))
                 continue;
             plan.at = at;
-            if (!spread_)
+            if (!settle_)
                 return true;
-            // Spreading for speed: the placement whose sums settle first,
-            // of those found until one takes the fewest steps it can.
+            // For speed: the placement whose sums settle first, of those
+            // found until one takes the fewest steps it can.
             const auto delay = glb_delay(plan);
             if (!best || delay < best->delay) {
                 best = Best{delay, plan, {}};
@@ -3459,7 +3461,10 @@ static FitResult fit_pins(const Design& design, const Part& part, const FitOptio
     // Placements for speed with the same partition rule: one as above, and
     // one whose partition also keeps the critical nets of the fit for
     // density in fewer GLBs, each made with input registers and, when it
-    // uses any, without them. The fastest of them is taken when it uses no
+    // uses any, without them. The placement of the fastest of them (or the
+    // first, when none is faster than the fit for density) is then made
+    // once more with the allocation that keeps, in each GLB, the placement
+    // whose sums settle first. The fastest fit is taken when it uses no
     // more macrocells, product terms or GLB inputs and shortens the longest
     // path (or, at an equal longest path, the sum of the paths); with timing
     // targets when it misses them by less first.
@@ -3474,12 +3479,13 @@ static FitResult fit_pins(const Design& design, const Part& part, const FitOptio
         if (b.macrocells > a.macrocells ||
             b.logic_terms + b.control_terms + b.shared_terms > a.logic_terms + a.control_terms + a.shared_terms ||
             b.glb_inputs > a.glb_inputs)
-            return;
+            return false;
         const auto timing = timing_summary(fast.netlist, speed);
         if (!faster(timing, best_timing))
-            return;
+            return false;
         best_timing = timing;
         best        = std::move(fast);
+        return true;
     };
     // With timing targets the nets are critical by their slack against the
     // targets, and also, for one more placement, as without targets: the
@@ -3491,22 +3497,33 @@ static FitResult fit_pins(const Design& design, const Part& part, const FitOptio
         free.targets.clear();
         critical.push_back(criticality(free, speed));
     }
-    auto place = [&](const Criticality* by) {
+    // The placement of the fastest fit so far: its criticality and
+    // whether it was made with input registers.
+    const Criticality* best_by = nullptr;
+    std::optional<bool> best_paired;
+    auto place = [&](const Criticality* by, bool settle, std::optional<bool> paired) {
         for (bool input_registers : {true, false}) {
+            if (paired && *paired != input_registers)
+                continue;
             auto fast_options            = options;
             fast_options.input_registers = input_registers && options.input_registers;
-            Fitter fitter(design, part, fast_options, share_controls, true, by, by ? &result.netlist : nullptr);
+            Fitter fitter(design, part, fast_options, share_controls, true, by, by ? &result.netlist : nullptr, 0,
+                          settle);
             try {
-                consider(fitter.run());
+                if (consider(fitter.run())) {
+                    best_by     = by;
+                    best_paired = input_registers;
+                }
             } catch (const LogicError&) {
             }
             if (!fitter.paired())
                 break;
         }
     };
-    place(nullptr);
+    place(nullptr, false, std::nullopt);
     for (const auto& by : critical)
-        place(&by);
+        place(&by, false, std::nullopt);
+    place(best_paired ? best_by : nullptr, true, best_paired);
 
     // For speed above all, or for timing targets that no fit so far
     // meets: placements that spread the logic over more GLBs, which may

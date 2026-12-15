@@ -16,8 +16,10 @@ the timing-driven fit, the default, must not take more macrocells, terms
 or GLB inputs, nor have a longer longest path; and for speed above all
 (-str timing_driven SPEED), which may take more GLB inputs, but no more
 macrocells or terms, and must not have a longer longest path than the
-default fit. A design of wide sums checks that spreading for speed saves
-SuperWIDE steps, with SPEED and with a tPD target it misses otherwise. A few
+default fit. Designs of wide sums check that the default fit saves
+SuperWIDE steps with the resources of the fit for density, and that
+spreading for speed saves more, with SPEED and with a tPD target it
+misses otherwise. A few
 fitter PLAs that name an LC4000 part, and designs that cannot fit, check
 the input path and the errors.
 """
@@ -340,12 +342,31 @@ with tempfile.TemporaryDirectory() as directory:
         failures.append(f'only {fitted} of 56 generated designs fitted, {locked_fits} with constraints')
 
     # Wide sums that share GLBs: packed into as few GLBs as the inputs
-    # allow, some take two SuperWIDE steps. Spread over more GLBs (-str
-    # timing_driven SPEED, or a tPD target that the fits within the
-    # resources of the fit for density miss) each takes one at most, with
-    # more GLB inputs; a target that is met leaves the fit as it is.
-    text = wide_sums(7, 20, 20)
-    part = 'LC4128V-75T144C'
+    # allow, some take two SuperWIDE steps in the fit for density. The
+    # default fit, with the allocation that keeps the placement whose sums
+    # settle first, takes one at most, with the same macrocells, terms and
+    # GLB inputs.
+    for seed, inputs, outputs, part in ((7, 20, 20, 'LC4128V-75T144C'),):
+        text = wide_sums(seed, inputs, outputs)
+        work = root / 'settle' / f'{seed}-{part}'
+        density = fit_summary(work / 'density', 'wide.tt4', text, ['-dev', part, '-str', 'timing_driven', 'OFF'])
+        fit = fit_summary(work / 'default', 'wide.tt4', text, ['-dev', part])
+        check = run([checker, 'wide.tt4', 'wide.jed', '-defaults'], work / 'default') if fit else None
+        if not fit or not density or check.returncode:
+            failures.append(f'wide sums {seed} on {part}: ' +
+                            ((check.stderr or check.stdout).strip() if check else 'no fit'))
+        elif fit[0] != density[0] or fit[1] > density[1] - 0.3:
+            failures.append(f'wide sums {seed} on {part}: the default fit {fit} against the fit for density {density}')
+        else:
+            print(f'wide sums {seed} on {part}: tPD {density[1]} ns for density, {fit[1]} ns by default, '
+                  f'both with {fit[0][2]} GLB inputs')
+
+    # Spread over more GLBs (-str timing_driven SPEED, or a tPD target that
+    # the fits within the resources of the fit for density miss) each sum
+    # takes one SuperWIDE step at most, with more GLB inputs; a target that
+    # is met leaves the fit as it is.
+    text = wide_sums(2, 24, 20)
+    part = 'LC4256V-75T176C'
     fits = {}
     for label, options in (('default', []), ('SPEED', ['-str', 'timing_driven', 'SPEED']),
                            ('target met', ['-str', 'tpd_target', '9.5']),

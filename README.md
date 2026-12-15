@@ -675,10 +675,10 @@ and tORP: the tPD of the data sheet against tPD_MC.
 ### Timing-driven fitting
 
 With `-str timing_driven ON` the fitter fits a design for density, then
-twice for speed, and keeps the fastest of the fits for speed that takes
-no more macrocells, product terms or GLB inputs than the fit for density.
-Both fits for speed place the outputs that can take the 5-PT fast path
-first, in the macrocells of free I/O cells, and other outputs in the
+three times for speed, and keeps the fastest of the fits for speed that
+takes no more macrocells, product terms or GLB inputs than the fit for
+density. All fits for speed place the outputs that can take the 5-PT fast
+path first, in the macrocells of free I/O cells, and other outputs in the
 macrocell of their own I/O cell where they can. The first partitions the
 design anew. The second starts from the partition of the fit for density
 and moves macrocells between GLBs only where that lowers the GLB inputs
@@ -702,6 +702,15 @@ whose terms settle at the macrocell first, each step adding tEXP. The
 timing model charges tEXP for each SuperWIDE step only: clusters steered
 to the next macrocells add no delay.
 
+The allocation of the first and the second fit for speed takes, in each
+GLB, the first placement of its macrocells and SuperWIDE chains that
+fits. The third fit for speed repeats the faster of the two (or the
+first, when neither is faster than the fit for density), but its
+allocation tries placements in each GLB and keeps the one whose sums
+settle first, as in the fits that [spread the logic](#spreading-for-speed).
+Wide sums that share a GLB then take fewer SuperWIDE steps, with no more
+GLBs or GLB inputs.
+
 ### Spreading for speed
 
 A fit for density packs the logic into as few GLBs as the GLB inputs
@@ -723,7 +732,8 @@ spread the logic over more GLBs:
   SuperWIDE chains and keeps the one whose sums settle first, with the
   output routing and the 5-PT fast path counted, rather than the first
   that fits; it stops early when every sum takes as few SuperWIDE steps
-  as its terms allow.
+  as its terms allow. The third fit for speed of
+  [timing-driven fitting](#timing-driven-fitting) allocates the same way.
 
 Such a fit is kept when it is faster (with targets, when it misses them
 by less) and takes no more macrocells and product terms than the fit for
