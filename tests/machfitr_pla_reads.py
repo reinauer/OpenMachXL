@@ -107,7 +107,7 @@ with tempfile.TemporaryDirectory() as directory:
             if result.returncode or not jed.exists():
                 failures.append(f'{device} {label}: {result.stderr.strip()}')
                 continue
-            check = run([checker, 'design.pla', 'design.jed'], work)
+            check = run([checker, 'design.pla', 'design.jed', '-defaults'], work)
             if check.returncode:
                 failures.append(f'{device} {label}: lc4k_check: {(check.stderr or check.stdout).strip()}')
                 continue

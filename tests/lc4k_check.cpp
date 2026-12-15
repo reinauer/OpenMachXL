@@ -1,4 +1,4 @@
-// lc4k_check DESIGN JEDEC [-dev PART] [-lci FILE] [-n SAMPLES]
+// lc4k_check DESIGN JEDEC [-dev PART] [-lci FILE] [-n SAMPLES] [-defaults]
 //
 // Checks an ispMACH 4000 fuse map against the design it was fitted from:
 // it decodes every macrocell the map names in its NOTE PINS and NOTE
@@ -11,7 +11,12 @@
 // combinatorial logic they hold. The I/O cells of pins without an output
 // must not drive them; those of outputs and inputs must have the slew
 // rate, drive and input threshold the design or its -lci constraints ask
-// for. Exit status: 0 the functions agree, 1 they differ, 2 an error.
+// for. On the ZE parts a pin the logic reads must not be held by its power
+// guard. With -defaults the map must also set what the design leaves open
+// as the device does by default: product terms that nothing reads erased,
+// the power guard of the ZE parts off just for the pins the design reads,
+// and constant true register data from an erased term 0 through the XOR
+// gate. Exit status: 0 the functions agree, 1 they differ, 2 an error.
 #include "lc4k_design.hpp"
 #include "logic.hpp"
 #include "pla_input.hpp"
@@ -124,6 +129,31 @@ struct Checker
         return feedback(s);
     }
 
+    // On the ZE parts a pin whose power guard is on reads through a hold
+    // that the block input enable of its GLB, the shared output enable
+    // term, opens: a pin the logic reads while that term is false gives
+    // an old value, not the one the design asks for.
+    void guard(int src)
+    {
+        if (!die.ze)
+            return;
+        const int n = src & ~LC4K_SRC_KIND;
+        int on = 0, glb = 0;
+        if ((src & LC4K_SRC_KIND) == LC4K_SRC_IO) {
+            on  = io(LC4K_IF_POWER_GUARD, n) == 0;
+            glb = n / 16;
+        } else {
+            const int input = (src & LC4K_SRC_KIND) == LC4K_SRC_CLK ? n : 4 + n;
+            on              = lc4k_input_value(fuses, &die, LC4K_INF_POWER_GUARD, input) == 0;
+            glb             = die.inputs[input].glb;
+        }
+        if (on && !product(glb, LC4K_PT_OE)) {
+            char text[16];
+            lc4k_source_name(src, text, sizeof text);
+            throw LogicError(std::string("the power guard holds the pin of ") + text);
+        }
+    }
+
     int depth = 0;
     // The output of a macrocell.
     bool cell_out(int cell)
@@ -161,7 +191,8 @@ struct Checker
             const int s = io_signal[std::size_t(n)];
             if (s < 0)
                 throw LogicError("a GLB input reads the unused pin of " + name(n));
-            return design.signals[std::size_t(s)].has_logic() ? pad_of(s) : pad_of(s);
+            guard(src);
+            return pad_of(s);
         }
         case LC4K_SRC_CLK:
         case LC4K_SRC_IN: {
@@ -169,6 +200,7 @@ struct Checker
             const auto found = input_signal.find(key);
             if (found == input_signal.end())
                 throw LogicError("a GLB input reads an unused input pin");
+            guard(src);
             return pad_of(found->second);
         }
         default:
@@ -263,6 +295,7 @@ struct Checker
                 const auto found = input_signal.find(i);
                 if (found == input_signal.end())
                     throw LogicError(name(cell) + " is clocked by an unused clock pin");
+                guard(LC4K_SRC_CLK | i);
                 return pad_of(found->second);
             };
             if (src % 2 == 0)
@@ -342,6 +375,7 @@ struct Checker
             const int s = io_signal[std::size_t(cell)];
             if (s < 0)
                 throw LogicError("a global enable reads the unused pin of " + name(cell));
+            guard(LC4K_SRC_IO | cell);
             return pad_of(s);
         };
         if (die.n_glbs == 2)
@@ -429,6 +463,128 @@ struct Checker
             else if (in >= 0 && signal_cell[std::size_t(in)] != (k ? die.timer_cell : die.osc_cell))
                 fail(design.signals[std::size_t(in)].name + " is not in the macrocell of the " +
                      (k ? "timer" : "oscillator"));
+        }
+    }
+
+    // How the map sets what the design leaves open, as a blank device or
+    // the device defaults have it. A product term that nothing reads is
+    // erased (all fuses 1): one of a cluster that is no control of its
+    // macrocell and whose sum goes (through the SuperWIDE allocators) to a
+    // macrocell without a signal, the shared clock term where no clock or
+    // clock enable of a macrocell in use takes it, the shared
+    // initialization term where no register in use takes it, and the
+    // shared output enable term where no OE bus line takes it; on the ZE
+    // parts that term is the block input enable and stays cleared. On the
+    // ZE parts the power guard is off for the pins the design reads and
+    // on for the others. A register whose data is constant true takes it
+    // from its term 0, erased, through the XOR gate, unless another
+    // macrocell has that term.
+    void check_defaults()
+    {
+        auto used   = [&](int cell) { return cell_signal[std::size_t(cell)] != -1; };
+        auto erased = [&](int glb, int pt) {
+            for (int gi = 0; gi < LC4K_GIS; ++gi)
+                for (int complement = 0; complement < 2; ++complement)
+                    if (!fuses[lc4k_pt_fuse(&die, glb, pt, gi, complement)])
+                        return false;
+            return true;
+        };
+        auto cleared = [&](int glb, int pt) {
+            for (int gi = 0; gi < LC4K_GIS; ++gi)
+                for (int complement = 0; complement < 2; ++complement)
+                    if (fuses[lc4k_pt_fuse(&die, glb, pt, gi, complement)])
+                        return false;
+            return true;
+        };
+        static const int offset[4] = {-2, 0, 1, -1};
+        for (int glb = 0; glb < die.n_glbs; ++glb) {
+            for (int n = 0; n < 16; ++n) {
+                const int cell  = 16 * glb + n;
+                const int clock = mc(LC4K_MF_CLOCK, cell), ce = mc(LC4K_MF_CE, cell);
+                const bool control[5] = {mc(LC4K_MF_PT0_XOR, cell) == 0, clock == 4 || clock == 5,
+                                         ce <= 1 || mc(LC4K_MF_ASYNC, cell) == 0, mc(LC4K_MF_INIT_SOURCE, cell) == 0,
+                                         mc(LC4K_MF_PT4_OE, cell) == 0};
+                int to                = n + offset[mc(LC4K_MF_CLUSTER, cell)];
+                bool read             = to < 0 || to >= 16;
+                for (int step = 0; !read && mc(LC4K_MF_WIDE, 16 * glb + to) == 0; ++step) {
+                    to   = (to + 4) % 16;
+                    read = step == 3;
+                }
+                read = read || used(16 * glb + to);
+                for (int k = 0; k < 5; ++k)
+                    if (!control[k] && !read && !erased(glb, 5 * n + k))
+                        fail("term " + std::to_string(k) + " of " + name(cell) + " is read by nothing but not erased");
+            }
+            bool clock = false, init = false, bus = false;
+            for (int n = 0; n < 16; ++n) {
+                const int cell = 16 * glb + n;
+                if (!used(cell))
+                    continue;
+                clock = clock || mc(LC4K_MF_CLOCK, cell) == 6 || mc(LC4K_MF_CE, cell) == 2;
+                init  = init || (mc(LC4K_MF_FUNC, cell) != 0 && mc(LC4K_MF_INIT_SOURCE, cell) == 1);
+            }
+            for (int line = 0; line < die.n_oe_bus; ++line)
+                bus = bus || lc4k_glb_value(fuses, &die, LC4K_GF_OE_BUS0 + line, glb) == 0;
+            const std::string block(1, char('A' + glb % 16));
+            if (!clock && !erased(glb, LC4K_PT_CLOCK))
+                fail("the shared clock term of GLB " + block + " is read by nothing but not erased");
+            if (!init && !erased(glb, LC4K_PT_INIT))
+                fail("the shared initialization term of GLB " + block + " is read by nothing but not erased");
+            if (!bus && !die.ze && !erased(glb, LC4K_PT_OE))
+                fail("the shared output enable term of GLB " + block + " is read by nothing but not erased");
+            if (!bus && die.ze && !cleared(glb, LC4K_PT_OE))
+                fail("the block input enable of GLB " + block + " is not cleared");
+        }
+        if (die.ze) {
+            // The pads the logic reads: those of the design's inputs and of
+            // outputs it reads back, and those GLB inputs and input
+            // registers take.
+            std::set<int> read;
+            for (int glb = 0; glb < die.n_glbs; ++glb)
+                for (int gi = 0; gi < LC4K_GIS; ++gi) {
+                    const int src = lc4k_gi_source(fuses, &die, glb, gi);
+                    if (src >= 0)
+                        read.insert(src);
+                }
+            for (int cell = 0; cell < die.n_glbs * 16; ++cell) {
+                if (used(cell) && lc4k_has_io(&die, cell) && mc(LC4K_MF_INPUT_REG, cell) == 0)
+                    read.insert(LC4K_SRC_IO | cell);
+                const int s = io_signal[std::size_t(cell)];
+                if (s >= 0 && !design.signals[std::size_t(s)].has_logic())
+                    read.insert(LC4K_SRC_IO | cell);
+            }
+            for (const auto& [input, s] : input_signal)
+                read.insert(input < 4 ? (LC4K_SRC_CLK | input) : (LC4K_SRC_IN | (input - 4)));
+            for (int cell = 0; cell < die.n_glbs * 16; ++cell)
+                if (lc4k_has_io(&die, cell) &&
+                    (io(LC4K_IF_POWER_GUARD, cell) == 1) != (read.count(LC4K_SRC_IO | cell) > 0))
+                    fail("the power guard of " + name(cell) + " is " +
+                         (read.count(LC4K_SRC_IO | cell) ? "on, but the pin is read" : "off, but the pin is not read"));
+            for (int input = 0; input < die.n_inputs; ++input) {
+                const auto& in = die.inputs[input];
+                const int src  = (in.kind == LC4K_PAD_CLK ? LC4K_SRC_CLK : LC4K_SRC_IN) | in.index;
+                if ((lc4k_input_value(fuses, &die, LC4K_INF_POWER_GUARD, input) == 1) != (read.count(src) > 0)) {
+                    char text[16];
+                    lc4k_source_name(src, text, sizeof text);
+                    fail(std::string("the power guard of ") + text + " is " +
+                         (read.count(src) ? "on, but the pin is read" : "off, but the pin is not read"));
+                }
+            }
+        }
+        for (std::size_t s = 0; s < design.signals.size(); ++s) {
+            const auto& sig  = design.signals[s];
+            const auto& data = sig.data;
+            const bool empty =
+                std::any_of(data.products.begin(), data.products.end(), [](const Product& p) { return p.empty(); });
+            const bool truth = empty ? !data.inverted : data.products.empty() && data.inverted;
+            const int cell   = signal_cell[s];
+            if (cell < 0 || sig.storage == Storage::Combinatorial || !sig.has_logic() || sig.exclusive.present ||
+                !truth || mc(LC4K_MF_INPUT_REG, cell) == 0)
+                continue;
+            const bool taken = !erased(cell / 16, 5 * (cell % 16)) && !cleared(cell / 16, 5 * (cell % 16));
+            if (!taken && (mc(LC4K_MF_PT0_XOR, cell) != 0 || mc(LC4K_MF_INVERT, cell) != 0 ||
+                           !erased(cell / 16, 5 * (cell % 16))))
+                fail(sig.name + ": the constant data is not term 0 erased through the XOR gate");
         }
     }
 
@@ -528,7 +684,8 @@ int main(int argc, char** argv)
 {
     std::vector<std::string> args(argv + 1, argv + argc);
     std::string part_name, constraints;
-    int samples = 4096;
+    int samples   = 4096;
+    bool defaults = false;
     std::vector<std::string> files;
     for (std::size_t i = 0; i < args.size(); ++i) {
         if (args[i] == "-dev" && i + 1 < args.size())
@@ -537,11 +694,14 @@ int main(int argc, char** argv)
             constraints = args[++i];
         else if (args[i] == "-n" && i + 1 < args.size())
             samples = std::stoi(args[++i]);
+        else if (args[i] == "-defaults")
+            defaults = true;
         else
             files.push_back(args[i]);
     }
     if (files.size() != 2) {
-        std::cerr << "usage: lc4k_check DESIGN.tt4|DESIGN.pla FILE.jed [-dev PART] [-lci FILE] [-n SAMPLES]\n";
+        std::cerr << "usage: lc4k_check DESIGN.tt4|DESIGN.pla FILE.jed [-dev PART] [-lci FILE] [-n SAMPLES] "
+                     "[-defaults]\n";
         return 2;
     }
     try {
@@ -611,6 +771,8 @@ int main(int argc, char** argv)
             checker.cell_signal[std::size_t(cell)] = s;
         }
         checker.check(samples);
+        if (defaults)
+            checker.check_defaults();
         // Pins without an output stay undriven.
         for (int k = 0; k < cells; ++k) {
             const int s = checker.io_signal[std::size_t(k)];

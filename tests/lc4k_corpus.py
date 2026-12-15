@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory() as directory:
         if compare.returncode:
             failures.append(f'{label}: differs from the map it came with: {(compare.stdout + compare.stderr).strip()}')
             continue
-        check = run([checker, 'design.tt4', 'design.jed', '-lci', 'pins.lci'], work)
+        check = run([checker, 'design.tt4', 'design.jed', '-lci', 'pins.lci', '-defaults'], work)
         if check.returncode:
             failures.append(f'{label}: {check.stderr.strip()}')
             continue
@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory() as directory:
         if result.returncode:
             failures.append(f'{label} without its pins: {result.stderr.strip()}')
             continue
-        check = run([checker, 'design.tt4', 'design.jed'], free)
+        check = run([checker, 'design.tt4', 'design.jed', '-defaults'], free)
         if check.returncode:
             failures.append(f'{label} without its pins: {check.stderr.strip()}')
             continue
