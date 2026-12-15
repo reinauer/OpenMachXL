@@ -121,6 +121,39 @@ Label split_label(const std::string& text)
     return label;
 }
 
+// On an ispMACH 4000 part x.LH is the gate of a latch, as in a .tt4
+// design: the data of x, x.D or x.REG and its XOR halves, is the data of
+// that latch (x.G). The gate itself is x.C. A gate needs latch data.
+void read_latch_gates(std::vector<std::string>& outputs)
+{
+    std::set<std::string> gated;
+    for (const auto& output : outputs) {
+        auto rest = output;
+        while (!rest.empty() && (rest.back() == '-' || rest.back() == '%'))
+            rest.pop_back();
+        const auto dot = rest.rfind('.');
+        if (dot != std::string::npos && upper(rest.substr(dot + 1)) == "LH")
+            gated.insert(rest.substr(0, dot));
+    }
+    if (gated.empty())
+        return;
+    static const std::map<std::string, std::string> latched{{"REG", "G"},           {"XORL_REG", "XORL_G"},
+                                                            {"XORR_REG", "XORR_G"}, {"G", "G"},
+                                                            {"XORL_G", "XORL_G"},   {"XORR_G", "XORR_G"}};
+    std::set<std::string> with_data;
+    for (auto& output : outputs) {
+        const auto label = split_label(output);
+        const auto found = latched.find(label.function);
+        if (!gated.count(label.signal) || found == latched.end())
+            continue;
+        with_data.insert(label.signal);
+        output = label.signal + "." + found->second + (label.inverted ? "-" : "") + (label.optimized ? "%" : "");
+    }
+    for (const auto& signal : gated)
+        if (!with_data.count(signal))
+            throw LogicError(signal + ": a latch enable without a D function");
+}
+
 // An input that reads the pin or the macrocell of a signal: x.PIN, x.IO,
 // x.FB or x.REG. Gives the signal and the read, or nothing for another
 // input.
@@ -398,6 +431,8 @@ MachfitrPla read_machfitr_pla(const std::string& text)
     }
     if (parsed.outputs.empty())
         throw LogicError("PLA has no outputs");
+    if (lc4k)
+        read_latch_gates(parsed.outputs);
     // x.PIN and x.IO read the pin of x, x.FB and x.REG its macrocell.
     // Another dotted input such as q0.R names the signal q0_R. Signals that
     // only the PLA names are floating nodes.
