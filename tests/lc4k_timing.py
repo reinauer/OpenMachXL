@@ -127,8 +127,11 @@ def rounded(value):
 
 
 def check_specified(root):
+    # q samples d, a pin the design leaves free: the fitter would give it
+    # the input register of d, whose setup time is not the specified one.
+    # -t keeps the registers in their macrocells.
     for part, tpd_fast, tpd, ts, th, tco, tr, fmax, torp in SPECIFIED:
-        result, report = fit(root / part, ['-dev', part], None if tpd_fast is None else FAST_PATH)
+        result, report = fit(root / part, ['-dev', part, '-t'], None if tpd_fast is None else FAST_PATH)
         if result.returncode:
             fail(f'{part}: {result.stderr.strip()}')
             continue
@@ -148,7 +151,7 @@ def check_specified(root):
             fail(f'{part}: tPD {y[5]} ({y[4]}), specified {tpd_fast} on the fast path')
         # Through a macrocell and the output routing.
         if tpd_fast is not None:
-            again, slow = fit(root / part / 'macrocell', ['-dev', part], NO_FAST_PATH)
+            again, slow = fit(root / part / 'macrocell', ['-dev', part, '-t'], NO_FAST_PATH)
             if again.returncode:
                 fail(f'{part} without the fast path: {again.stderr.strip()}')
                 continue
@@ -259,10 +262,10 @@ def check_fast_path(root):
 def check_timing_driven(root):
     # On the LC4256 the fit for density puts y where its output takes the
     # routing pool; the fit for speed puts it on the fast path, with the
-    # same resources.
+    # same resources (-t: no input registers, as above).
     part = 'LC4256V-3T100C'
-    off, density = fit(root / 'driven' / 'off', ['-dev', part, '-str', 'timing_driven', 'OFF'])
-    on, speed = fit(root / 'driven' / 'on', ['-dev', part])
+    off, density = fit(root / 'driven' / 'off', ['-dev', part, '-t', '-str', 'timing_driven', 'OFF'])
+    on, speed = fit(root / 'driven' / 'on', ['-dev', part, '-t'])
     if off.returncode or on.returncode:
         fail(f'timing-driven fitting: {off.stderr.strip()} {on.stderr.strip()}')
         return

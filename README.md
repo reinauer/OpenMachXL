@@ -567,7 +567,14 @@ are those of any macrocell. It needs no product term and no GLB input
 for the data, and its setup time at the pin is shorter. The fitter uses
 it when the pin is fixed (by the PLA or the `.lci` file) and that
 macrocell is free for the register, which can then reach its own pin, if
-it has one; one register per pin. The report lists such a register with
+it has one; one register per pin. Where the design leaves the pin free,
+the fitter fits the design as it is first, then again with the pin on an
+I/O cell whose macrocell that fit gives the register or leaves free (in
+the GLB of the register, else in another), and keeps the second fit when
+it takes no more macrocells, product terms and GLB inputs and its longest
+path is no longer (with timing targets: it misses them by no more).
+Inputs that also clock, enable, set or reset logic or enable outputs,
+and 5 V tolerant ones, keep the pins the fitter gives them. The report lists such a register with
 the kind `D-in`, `T-in` or `L-in` (a latch). A fit with input
 registers is also made without them; the fit with them is kept unless
 it needs more product terms or more GLB inputs. The placement for speed

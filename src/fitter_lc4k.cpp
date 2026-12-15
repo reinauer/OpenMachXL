@@ -3179,7 +3179,8 @@ class Fitter
 };
 }  // namespace
 
-FitResult fit(const Design& design, const Part& part, const FitOptions& options)
+// The fit of a design with the pins it fixes.
+static FitResult fit_pins(const Design& design, const Part& part, const FitOptions& options)
 {
     // Two partitions: one by the GLB inputs alone, one that also groups the
     // registers that share controls. The second fit is taken when it needs
@@ -3287,6 +3288,147 @@ FitResult fit(const Design& design, const Part& part, const FitOptions& options)
     for (const auto& by : critical)
         place(&by);
     return best ? std::move(*best) : result;
+}
+
+// Registers and latches whose data is an input pin that the design
+// leaves free (R.D = IN, the pin read as it is): the design with each such
+// pin fixed on an I/O cell whose macrocell the fit `plain` gives the
+// register or leaves free, so that the register can take the input
+// register of the I/O cell. The macrocell of the register comes first,
+// then a free one in its GLB, then one in another GLB (with `other_glbs`).
+// Inputs that also clock or enable logic keep the pins the fitter gives
+// them, and so do 5 V tolerant ones. nullopt when no pin is found.
+static std::optional<Design> input_register_pins(const Design& design, const Part& part, const Netlist& plain,
+                                                 bool other_glbs)
+{
+    const auto& package = *part.package;
+    const auto& die     = part.die();
+    std::vector<char> pin_used(std::size_t(package.n_pins));
+    std::set<int> cells_used;
+    for (const auto& s : plain.signals)
+        if (s.pin >= 0)
+            pin_used[std::size_t(s.pin)] = 1;
+    for (const auto& c : plain.cells)
+        cells_used.insert(c.cell);
+    std::set<int> controls;
+    for (const auto& sig : design.signals)
+        for (const auto* cover : {&sig.clock, &sig.enable, &sig.reset, &sig.preset, &sig.output_enable})
+            if (cover->present)
+                for (const auto& p : cover->products)
+                    for (const auto& l : p)
+                        controls.insert(design.nets[std::size_t(l.net)].signal);
+    auto upper = [](std::string text) {
+        for (auto& c : text)
+            c = char(std::toupper(static_cast<unsigned char>(c)));
+        return text;
+    };
+    auto pinned = design;
+    std::set<int> inputs;
+    bool any = false;
+    for (std::size_t r = 0; r < design.signals.size() && r < plain.signals.size(); ++r) {
+        const auto& sig = design.signals[r];
+        const bool stores =
+            sig.storage == Storage::DRegister || sig.storage == Storage::TRegister || sig.storage == Storage::Latch;
+        if (!stores || sig.exclusive.present || sig.data.inverted || sig.data.products.size() != 1 ||
+            sig.data.products[0].size() != 1 || sig.data.products[0][0].negated || sig.cell >= 0 || sig.glb >= 0)
+            continue;
+        const auto& net = design.nets[std::size_t(sig.data.products[0][0].net)];
+        const int s     = net.signal;
+        const auto& in  = design.signals[std::size_t(s)];
+        const auto type = upper(in.io_type.empty() ? design.default_io_type : in.io_type);
+        if (net.kind != NetKind::Pad || in.has_logic() || !in.pin || !in.location.empty() || inputs.count(s) ||
+            controls.count(s) || type.find("_5V") != std::string::npos)
+            continue;
+        const int c = plain.signals[r].cell;
+        if (c < 0 || std::size_t(c) >= plain.cells.size())
+            continue;
+        const int at = plain.cells[std::size_t(c)].cell;
+        // A register that drives a pin the design fixes must still reach
+        // its I/O cell through the output routing.
+        int own_io = -1;
+        if (sig.pin && !sig.location.empty()) {
+            const int index = find_pin(part, sig.location);
+            if (index < 0 || package.pins[index].kind != LC4K_PAD_IO)
+                continue;
+            own_io = package.pins[index].index;
+        }
+        int best = -1, best_rank = 0;
+        for (int i = 0; i < package.n_pins; ++i) {
+            const auto& p = package.pins[i];
+            if (p.kind != LC4K_PAD_IO || pin_used[std::size_t(i)])
+                continue;
+            const int io = p.index;
+            if (own_io >= 0 && (io / LC4K_MCS != own_io / LC4K_MCS ||
+                                (io % LC4K_MCS - int(die.orp_base[own_io % LC4K_MCS]) + 2 * LC4K_MCS) % LC4K_MCS >= 8))
+                continue;
+            const int rank = io == at                         ? 0
+                             : cells_used.count(io)           ? -1
+                             : io / LC4K_MCS == at / LC4K_MCS ? 1
+                             : other_glbs                     ? 2
+                                                              : -1;
+            if (rank >= 0 && (best < 0 || rank < best_rank)) {
+                best      = i;
+                best_rank = rank;
+            }
+        }
+        if (best < 0)
+            continue;
+        pin_used[std::size_t(best)] = 1;
+        cells_used.insert(package.pins[best].index);
+        inputs.insert(s);
+        pinned.signals[std::size_t(s)].location = package.pins[best].name;
+        any                                     = true;
+    }
+    if (!any)
+        return std::nullopt;
+    return pinned;
+}
+
+// A register or latch whose data is an input pin uses the input register
+// of the pin's I/O cell where the design fixes the pin. Where it leaves
+// the pin free, the fitter fits again with the pin on an I/O cell whose
+// macrocell is free for the register, and keeps that fit when it takes no
+// more macrocells, product terms or GLB inputs, its longest path is no
+// longer (with timing targets: it misses them by no more) and it uses
+// more input registers.
+FitResult fit(const Design& design, const Part& part, const FitOptions& options)
+{
+    auto plain = fit_pins(design, part, options);
+    if (!options.input_registers)
+        return plain;
+    auto inputs = [](const FitResult& fit) {
+        return std::count_if(fit.netlist.cells.begin(), fit.netlist.cells.end(),
+                             [](const TimedCell& c) { return c.input >= 0; });
+    };
+    auto no_worse = [&](const FitResult& paired) {
+        const auto& a = plain.stats;
+        const auto& b = paired.stats;
+        if (inputs(paired) <= inputs(plain) || b.macrocells > a.macrocells || b.product_terms > a.product_terms ||
+            b.logic_terms + b.control_terms + b.shared_terms > a.logic_terms + a.control_terms + a.shared_terms ||
+            b.glb_inputs > a.glb_inputs)
+            return false;
+        if (!options.speed)
+            return true;
+        const auto x = timing_summary(plain.netlist, *options.speed);
+        const auto y = timing_summary(paired.netlist, *options.speed);
+        return y.worst <= x.worst && (y.miss < x.miss || (y.miss == x.miss && y.misses <= x.misses));
+    };
+    // With pins in other GLBs too, then without them.
+    std::optional<Design> tried;
+    for (bool other_glbs : {true, false}) {
+        const auto pinned = input_register_pins(design, part, plain.netlist, other_glbs);
+        if (!pinned || (tried && std::equal(pinned->signals.begin(), pinned->signals.end(), tried->signals.begin(),
+                                            [](const Signal& x, const Signal& y) { return x.location == y.location; })))
+            continue;
+        tried = pinned;
+        try {
+            auto paired = fit_pins(*pinned, part, options);
+            if (no_worse(paired))
+                return paired;
+        } catch (const LogicError&) {
+        }
+    }
+    return plain;
 }
 
 std::string jedec_text(const FuseImage& image, unsigned row_width)
