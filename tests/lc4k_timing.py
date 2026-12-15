@@ -25,8 +25,9 @@ the list form of the slew rate constraints, the longest path that
 machfitr writes to $LINCUPL_FIT_SUMMARY, outputs that the constraints
 force onto the fast path, and timing-driven fitting (-str timing_driven),
 also of a wide sum whose latest term must skip the tEXP of its SuperWIDE
-chain, and timing targets ([Timing Constraints], -str tpd_target and the
-like).
+chain, timing targets ([Timing Constraints], -str tpd_target and the
+like), and the paths into the oscillator of a ZE part, which the report
+lists apart from the others.
 """
 from decimal import Decimal, ROUND_HALF_UP
 import os
@@ -345,6 +346,59 @@ def check_targets(root):
     print('timing targets checked')
 
 
+OSCILLATOR = """#$ MODULE osc
+#$ PINS 4 stop run clk q
+#$ NODES 3 osc dis res
+.type f
+.i 5
+.o 5
+.ilb stop run clk osc q.Q
+.ob dis.D dis.C res q.T q.C
+.phase 11111
+.p 5
+1---- 10000
+--1-- 01000
+-0--- 00100
+----- 00010
+---1- 00001
+.end
+"""
+
+
+def check_oscillator(root):
+    # The register dis on the clock pin clk drives DYNOSCDIS, res = /run
+    # drives TIMERRES; q toggles on OSCOUT. The paths into the oscillator
+    # take tOSCEN and tOSCOD (9.0 ns) to OSCOUT and tTMRRSTO (5.0 ns, 7.0 ns
+    # at -7) to TIMEROUT: from clk tGCLK_IN, tCOi and those 9.0 ns; from run
+    # tIN, tROUTE, tMCELL, tPDi and tTMRRSTO. They are longer than every
+    # path of the outputs and registers, but count toward no worst path
+    # and no timing target.
+    lci = ('[OSCTIMER Assignments]\nOSCTIMER = dis, res, osc, -, 128;\n\n'
+           '[Timing Constraints]\ntPD_0 = 1, *, *;\ntCO_0 = 1, clk, *;\n')
+    cases = [('LC4064ZE-4TN100C', '9.00', '11.00', '5.00', '8.50'),
+             ('LC4064ZE-7TN100C', '9.00', '11.90', '7.00', '12.90')]
+    for part, osc_delay, osc_tco, timer_delay, timer_tpd in cases:
+        summary = root / 'oscillator' / f'{part}.txt'
+        result, report = fit(root / 'oscillator' / part, ['-dev', part], lci,
+                             env={**os.environ, 'LINCUPL_FIT_SUMMARY': str(summary)}, design=OSCILLATOR)
+        if result.returncode:
+            fail(f'oscillator inputs on {part}: {result.stderr.strip()}')
+            continue
+        rows = {line.split()[0]: line.split() for line in
+                report.split('\nOscillator inputs\n')[1].split('\n\n')[0].splitlines()[1:]}
+        want = {'DYNOSCDIS': ['dis', 'OSCOUT', osc_delay, '-', '-', osc_tco, 'clk'],
+                'TIMERRES': ['res', 'TIMEROUT', timer_delay, timer_tpd, 'run', '-', '-']}
+        for name, values in want.items():
+            if rows.get(name, [None, None])[2:] != values:
+                fail(f'oscillator inputs on {part}: {name} {rows.get(name)}, expected {values}')
+        worst = max(Decimal(x) for x in re.findall(r'^t(?:PD|CO|SU) +([\d.]+) ns', report, re.M))
+        targets = re.findall(r'^(tPD_0|tCO_0) .* no such path$', report, re.M)
+        if worst >= Decimal(osc_tco) or summary.read_text() != f'delay {worst:.3f}\n' or len(targets) != 2:
+            fail(f'oscillator inputs on {part} count as paths: worst {worst}, {summary.read_text().strip()}, '
+                 f'targets without a path {targets}')
+    print('oscillator inputs checked')
+
+
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
     check_specified(root)
@@ -354,6 +408,7 @@ with tempfile.TemporaryDirectory() as directory:
     check_timing_driven(root)
     check_superwide(root)
     check_targets(root)
+    check_oscillator(root)
 
 if failures:
     print(f'{len(failures)} failures')

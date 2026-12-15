@@ -581,6 +581,15 @@ int oscillator_delay(int k, long divider, const SpeedGrade& speed)
     return (divider == 128 ? 600 : divider == 1024 ? 750 : 1250) + (std::string(speed.name) == "7" ? 200 : 0);
 }
 
+int oscillator_control_delay(int k, const SpeedGrade& speed)
+{
+    // tOSCEN 5.0 ns (the oscillator from enabled to stable) and tOSCOD;
+    // tTMRRSTO 5.0 ns (TIMERRES to TIMEROUT low), 2.0 ns more at -7.
+    if (!k)
+        return 500 + oscillator_delay(0, 0, speed);
+    return 500 + (std::string(speed.name) == "7" ? 200 : 0);
+}
+
 int input_adder(const Part& part, const std::string& io_type)
 {
     const auto type = base_standard(io_type);
@@ -871,6 +880,51 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
     if (!any)
         out << "(no registers on clocks from pins)\n";
 
+    // The inputs of the oscillator: from the pins and registers whose
+    // logic drives DYNOSCDIS or TIMERRES to the output that input starts
+    // or resets. These paths end inside the device: they are not recorded
+    // against the targets and add to no worst path.
+    const auto& osc = n.oscillator;
+    if (osc.used && (osc.disable >= 0 || osc.reset >= 0)) {
+        out << "\nOscillator inputs\n"
+            << pad("Input", 11) << pad("MC", 6) << pad("Driver", 16) << pad("To", 10) << rpad("Delay", 6)
+            << rpad("tPD", 7) << " " << pad("from", 16) << rpad("tCO", 6) << " clock\n";
+        for (int k = 0; k < 2; ++k) {
+            const int c = k ? osc.reset : osc.disable;
+            if (c < 0 || std::size_t(c) >= ncells)
+                continue;
+            const auto& cell  = n.cells[std::size_t(c)];
+            const int delay   = oscillator_control_delay(k, speed);
+            const char* input = k ? "TIMERRES" : "DYNOSCDIS";
+            const char* to    = k ? "TIMEROUT" : "OSCOUT";
+            const char* kind  = k ? "tTMR" : "tOSC";
+            const auto o      = a.out(c);
+            Worst pd, co;
+            for (std::size_t s = 0; s < a.starts(); ++s) {
+                if (o.max[s] < 0)
+                    continue;
+                if (!a.register_start(s)) {
+                    pd.add(o.max[s] + delay, int(s));
+                    if (all)
+                        paths.push_back({kind, o.max[s] + delay, n.signals[s].name, to, cell.name});
+                    continue;
+                }
+                const int r       = a.start_cell(s);
+                const auto& clock = clocks[std::size_t(r)];
+                for (std::size_t p = 0; p < nsig; ++p)
+                    if (clock.max[p] >= 0) {
+                        const int d = clock.max[p] + a.clock_to_out(n.cells[std::size_t(r)]) + o.max[s] + delay;
+                        co.add(d, int(p));
+                        if (all)
+                            paths.push_back({kind, d, n.signals[p].name, to, n.cells[std::size_t(r)].name});
+                    }
+            }
+            out << pad(input, 11) << pad(cell_label(cell.cell), 6) << pad(cell.name, 16) << pad(to, 10)
+                << rpad(ns(delay), 6) << rpad(ns(pd.delay), 7) << " " << pad(a.start_name(pd.from), 16)
+                << rpad(ns(co.delay), 6) << " " << a.start_name(co.from) << "\n";
+        }
+    }
+
     out << "\nWorst paths\n";
     out << "tPD   " << rpad(ns(worst_pd.delay), 6) << " ns";
     if (worst_pd.delay >= 0)
@@ -941,6 +995,12 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
         out << "OSCOUT and TIMEROUT start at the oscillator, as inputs do at their\n"
                "pins: the output delay of the oscillator (tOSCOD) or the timer (tTMRCO)\n"
                "and the feedback into the switch matrix.\n";
+    if (osc.used && (osc.disable >= 0 || osc.reset >= 0))
+        out << "Oscillator inputs: from the inputs (tPD) and the clocks (tCO) of the\n"
+               "logic that drives DYNOSCDIS or TIMERRES through it to the output that\n"
+               "input starts or resets; Delay: the oscillator's part, tOSCEN and tOSCOD\n"
+               "to OSCOUT, tTMRRSTO to TIMEROUT. These paths end inside the device: they\n"
+               "count toward no worst path, fMAX or timing target.\n";
     if (std::any_of(n.cells.begin(), n.cells.end(), [](const TimedCell& c) { return c.input >= 0; }))
         out << "D-in, T-in, L-in: an input register or latch, which takes its data from\n"
                "the pad of its pin (tINREG"
