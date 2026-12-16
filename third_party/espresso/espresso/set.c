@@ -320,6 +320,8 @@ pset_family sf_append(pset_family A, pset_family B)
         fatal("sf_append: sf_size mismatch");
     A->capacity = A->count + B->count;
     A->data = REALLOC(espresso_word, A->data, (long)A->capacity * A->wsize);
+    if (A->data == NULL)
+        fatal("sf_append: out of memory");
     intcpy(A->data + asize, B->data, bsize);
     A->count += B->count;
     A->active_count += B->active_count;
@@ -379,6 +381,8 @@ pset_family sf_addset(pset_family A, pset s)
     if (A->count >= A->capacity) {
         A->capacity = A->capacity + A->capacity / 2 + 1;
         A->data = REALLOC(espresso_word, A->data, (long)A->capacity * A->wsize);
+        if (A->data == NULL)
+            fatal("sf_addset: out of memory");
     }
     p = GETSET(A, A->count++);
     INLINEset_copy(p, s);
