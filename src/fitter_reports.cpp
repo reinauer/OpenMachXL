@@ -544,16 +544,16 @@ void FitterReport::write_signal_summary()
             return nullptr;
         }();
         const int block  = row.node ? row.node->block : row.pin->block;
-        const auto loc   = row.node          ? (block < 0 ? "?" : std::string(1, char('A' + block))) +
-                                                   (modern && row.node->input_register ? "ir-" : "") +
-                                                   format_number(row.node->cell, "?")
-                           : row.pin->number ? std::to_string(row.pin->number)
-                                             : "?";
-        const auto terms = row.node || row.pin->output
-                               ? (node && !node->input_register ? std::to_string(node->product_terms) : ".")
-                               : ".";
+        const std::string loc   = row.node          ? (block < 0 ? "?" : std::string(1, char('A' + block))) +
+                                                          (modern && row.node->input_register ? "ir-" : "") +
+                                                          format_number(row.node->cell, "?")
+                                  : row.pin->number ? std::to_string(row.pin->number)
+                                                    : "?";
+        const std::string terms = row.node || row.pin->output
+                                      ? (node && !node->input_register ? std::to_string(node->product_terms) : ".")
+                                      : ".";
         const auto kind  = row.node ? node_type(*row.node) : pin_kind(*row.pin, read_signals);
-        const auto logic = row.node ? logic_type(*row.node, modern) : "...";
+        const std::string logic = row.node ? logic_type(*row.node, modern) : "...";
         const auto fans  = format_fanout(blocks, row.node ? row.node->fanout_blocks : row.pin->fanout_blocks);
         out +=
             format_fields(row.node && modern && row.node->input_register ? "%14s   %c %5s %2s" : "%14s   %c  %4s %2s",
@@ -634,9 +634,9 @@ void FitterReport::write_dedicated_pins()
                 });
             };
             const auto clock = std::find(layout.clock_pins.begin(), layout.clock_pins.end(), number);
-            const auto label = !modern && pin && clock != layout.clock_pins.end()
-                                   ? format_fields("(Ck%u)", unsigned(clock - layout.clock_pins.begin()))
-                                   : "";
+            const std::string label = !modern && pin && clock != layout.clock_pins.end()
+                                          ? format_fields("(Ck%u)", unsigned(clock - layout.clock_pins.begin()))
+                                          : "";
             out += format_fields(
                 blocks > 8 ? "%3u%-5s %14s  %10s  %14s  %14s\n" : "%3u%-5s %14s  %10s    %14s    %14s\n", number,
                 label.c_str(), pin ? pin->name.c_str() : "..............",
@@ -673,7 +673,7 @@ void FitterReport::write_fanout_lists()
     if (!logical_order.empty())
         std::stable_sort(source_order.begin(), source_order.end(),
                          [&](const auto& a, const auto& b) { return rank(logical_order, a) < rank(logical_order, b); });
-    const auto equation_name = [&](const auto& node) {
+    const auto equation_name = [&](const auto& node) -> std::string {
         if (node.paired)
             for (const auto& pin : data.pins)
                 if ((pin.number && int(pin.number) == node.pin) ||
@@ -814,12 +814,12 @@ void FitterReport::write_block_macrocells(unsigned b)
         if (input_register && !modern && !unknown)
             location += "-ir";
         const unsigned node_number = input_register && modern ? blocks * cells + 2 + b * ios + c : 2 + b * cells + c;
-        const auto available       = unknown                         ? std::string(".")
-                                     : node && node->available_terms ? std::to_string(*node->available_terms)
-                                     : c < block.available_terms.size() && !input_register
-                                         ? std::to_string(block.available_terms[c])
-                                     : input_register ? (modern ? "." : "0")
-                                                      : "..";
+        const std::string available = unknown                         ? std::string(".")
+                                      : node && node->available_terms ? std::to_string(*node->available_terms)
+                                      : c < block.available_terms.size() && !input_register
+                                          ? std::to_string(block.available_terms[c])
+                                      : input_register ? (modern ? "." : "0")
+                                                       : "..";
         out += format_fields(
             "%-6s%3s %16s  %3s %2s %3s", location.c_str(), unknown ? ".." : std::to_string(node_number).c_str(),
             node ? node->name.c_str() : "................", node ? logic_type(*node, modern).c_str() : "...",
@@ -831,7 +831,7 @@ void FitterReport::write_block_macrocells(unsigned b)
             : device == "MACH215" && node && (data.successful || node->logic == 'C') ? "  %c %4s"
                                                                                      : "  %c %3s",
             node ? (node->negative ? 'L' : 'H') : '.',
-            node ? (modern && input_register ? (data.successful ? location : ".")
+            node ? (modern && input_register ? (data.successful ? std::move(location) : std::string("."))
                     : first_clock_defect(node)
                         ? std::string(1, char('A' + b)) + std::to_string(c)
                         : format_text(node->clock, device == "MACH215" && node->logic != 'C' ? ".." : "."))
@@ -954,7 +954,7 @@ void FitterReport::write_block_fanin(unsigned b)
                 route = &r;
         if (!data.successful)
             route = mux < report_routes.size() ? report_routes[mux] : nullptr;
-        const auto source =
+        const std::string source =
             route
                 ? (route->source_pin >= 0 && (route->source_block < 0 || route->source_input_register)
                        ? (route->source_input_register || route->source_pin > int(layout.pins) ? "inode " : "pin ") +

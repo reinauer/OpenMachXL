@@ -1691,7 +1691,7 @@ void ModernCandidate::apply_power_requests()
         // Derive physical power from the final steering owner, including unused
         // group steering. The resident's request matters only while its auxiliary
         // or local control rows remain active. Never merge requests transitively.
-        const auto requested = hw.low_power;
+        const std::vector<std::uint8_t> requested = hw.low_power;  // a copy: the loop rewrites hw.low_power
         for (unsigned group = 0; group < used.size(); ++group) {
             hw.low_power[group] = requested[steering_owners[group]];
             if (!(modes[group] & 1) || !(modes[group] & 512))

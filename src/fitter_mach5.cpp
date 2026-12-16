@@ -218,7 +218,7 @@ FitterPla without_toggles(const FitterPla& given, Design& design)
 {
     FitterPla pla           = given;
     const std::size_t count = pla.outputs.size();
-    const auto feedback_of  = [&](const std::string& name) {
+    const auto feedback_of  = [&](const std::string& name) -> std::string {
         const auto pin = std::find_if(design.pins.begin(), design.pins.end(),
                                       [&](const Pin& item) { return item.name == name; });
         if (pin == design.pins.end() || pin->node ||

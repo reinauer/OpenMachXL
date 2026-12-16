@@ -382,7 +382,7 @@ class Writer
             iopath("pt", "o", 0, 0);
             timing_ << "    ))\n  )\n";
         }
-        const auto pt0      = cell.pt0 ? term(mc + "$pt0", g, *cell.pt0, t_[T_MCELL]) : std::string("1'b0");
+        const std::string pt0 = cell.pt0 ? term(mc + "$pt0", g, *cell.pt0, t_[T_MCELL]) : std::string("1'b0");
         const auto xor_name = mc + "$xor";
         const auto data     = xor_name + "_o";
         decl_ << "    wire " << data << ";\n";
@@ -433,8 +433,8 @@ class Writer
             init = term(glb + "$init", g, *cell.init_term, t_[T_BSR]);
         if (cell.async_term)
             other = term(mc + "$pt2", g, *cell.async_term, t_[T_PTSR]);
-        (cell.init_set ? preset : reset) = init;
-        (cell.init_set ? reset : preset) = other;
+        (cell.init_set ? preset : reset) = std::move(init);
+        (cell.init_set ? reset : preset) = std::move(other);
         const bool latch                 = cell.storage == Storage::Latch;
         const char* type = latch ? "lc4k_latch" : cell.storage == Storage::TRegister ? "lc4k_tff" : "lc4k_dff";
         const char* d    = cell.storage == Storage::TRegister ? "t" : "d";
@@ -561,7 +561,7 @@ class Writer
             enable = out;
         }
         pin_out_[std::size_t(cell.pin)] = true;
-        const auto data                 = cell.fast_path ? fast_path(c) : mc_out(c);
+        const std::string data          = cell.fast_path ? fast_path(c) : mc_out(c);
         const auto name                 = pin + "$obuf";
         body_ << "    lc4k_obuf #(.OD(1'b" << cell.open_drain << ")) " << name << " (.i(" << data << "), .oe(" << enable
               << "), .pad(" << port(cell.pin) << "));\n";

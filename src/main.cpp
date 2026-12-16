@@ -230,16 +230,16 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
         else if (option == "-log")
             value();
         else if (option == "-str" || option == "-strategy") {
-            const auto name = value();
-            auto setting    = value();
+            const auto& name = value();
+            auto setting     = value();
             for (auto& c : setting)
                 c = char(std::toupper(static_cast<unsigned char>(c)));
             if (name == "tPD" || name == "tpd")
-                speed = setting;
+                speed = std::move(setting);
             else if (name == "timing_report" && (setting == "ON" || setting == "OFF" || setting == "ALL"))
-                timing = setting;
+                timing = std::move(setting);
             else if (name == "Verilog_sim" && (setting == "SDF" || setting == "VERILOG" || setting == "OFF"))
-                netlist = setting;
+                netlist = std::move(setting);
             else if (name == "timing_netlist" && (setting == "ON" || setting == "OFF"))
                 netlist = setting == "ON" ? "SDF" : "OFF";
             else if (name == "timing_driven" && (setting == "ON" || setting == "OFF" || setting == "SPEED")) {
@@ -669,7 +669,7 @@ void simulate_fitted(const Invocation& run, const machxl::CompilerSettings& sett
         const bool source_as_placement              = compatibility && settings.get("SIM_PLACE") != "Saved placement" &&
                                                       settings.get("SIM_PLACE") != "Design file";
         const bool saved = settings.get("SIM_PLACE") == "Saved placement" || source_as_placement;
-        const auto text =
+        const std::string text =
             saved ? read_file(source_as_placement ? source_path : find_sibling_file(source_path, ".BLC").string())
                   : std::string{};
         auto placement = machxl::prepare_simulation_placement(source_design, saved ? &text : nullptr);
@@ -771,7 +771,7 @@ std::string fit_jedec(const Invocation& run, const machxl::CompilerSettings& set
         throw machxl::LogicError("--save-placement writes the placement of a MACH 5 fit only");
     prepare_report_outputs(run, settings, use_auxiliary);
     const auto start_time  = std::chrono::steady_clock::now();
-    const auto start_stamp = fitter_reports_path.empty() ? std::string{} : report_timestamp(true);
+    const std::string start_stamp = fitter_reports_path.empty() ? std::string{} : report_timestamp(true);
     const auto filename    = std::filesystem::path(source_path).filename().string();
     machxl::FuseImage image;
     try {
@@ -842,7 +842,7 @@ int main(int argc, char** argv)
             const auto extension = settings.get("FITR_PLACE") == "Saved placement" ? ".BLC" : ".PLC";
             run.placement_path   = find_sibling_file(source_path, extension).string();
         }
-        const auto saved_placement         = placement_path.empty() ? std::string{} : read_file(placement_path);
+        const std::string saved_placement  = placement_path.empty() ? std::string{} : read_file(placement_path);
         auto source_design                 = machxl::parse_design(read_file(source_path), options.frontend,
                                                                   use_auxiliary ? &auxiliary_simulation : nullptr);
         options                            = machxl::synthesis_options(settings, source_design.device);

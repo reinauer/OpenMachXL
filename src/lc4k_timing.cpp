@@ -898,7 +898,7 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
             const char* input = k ? "TIMERRES" : "DYNOSCDIS";
             const char* to    = k ? "TIMEROUT" : "OSCOUT";
             const char* kind  = k ? "tTMR" : "tOSC";
-            const auto o      = a.out(c);
+            const Arrival o   = a.out(c);  // a copy: out() may reuse its scratch arrival
             Worst pd, co;
             for (std::size_t s = 0; s < a.starts(); ++s) {
                 if (o.max[s] < 0)
@@ -976,7 +976,7 @@ std::string analyse(const Netlist& n, const SpeedGrade& speed, bool all, TimingS
                     text += " from " + (target.from.empty() ? "*" : target.from) + " to " +
                             (target.to.empty() ? "*" : target.to) + " " + ns(actual[i]) + " ns, the target " +
                             ns(target.limit) + " ns";
-                summary.missed.push_back(text);
+                summary.missed.push_back(std::move(text));
             }
         }
         out << "Limit, Actual, Slack: ns; of fMAX the clock period. * : any signal.\n";
