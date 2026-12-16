@@ -241,7 +241,7 @@ void Mach111Fit::merge_output_pairs(const std::set<std::string>& reachable,
     for (unsigned out = 0; out < pla.outputs.size(); ++out) {
         auto name           = strip_pla_phase(pla.outputs[out]);
         const auto dot      = name.find('.');
-        const auto function = dot == std::string::npos ? "COM" : name.substr(dot + 1);
+        const std::string function = dot == std::string::npos ? "COM" : name.substr(dot + 1);
         if (function == "COM" || function == "REG" || function == "T")
             primary_columns[name.substr(0, dot)] = out;
     }
@@ -277,7 +277,7 @@ void Mach111Fit::merge_output_pairs(const std::set<std::string>& reachable,
         const auto dot   = name.find('.');
         const auto alias = output_aliases.find(name.substr(0, dot));
         if (alias != output_aliases.end()) {
-            const auto function = dot == std::string::npos ? "COM" : name.substr(dot + 1);
+            const std::string function = dot == std::string::npos ? "COM" : name.substr(dot + 1);
             if (function == "C" || function == "RE" || function == "PR" || function == "OE") {
                 const auto target   = alias->second + "." + function;
                 const auto existing = std::find(pla.outputs.begin(), pla.outputs.end(), target);
@@ -393,7 +393,7 @@ void Mach111Fit::build_signals()
             for (auto out : outputs[pin->name]) {
                 const auto& label   = pla.outputs[out];
                 const auto dot      = label.find('.');
-                const auto function = dot == std::string::npos ? "COM" : label.substr(dot + 1);
+                const std::string function = dot == std::string::npos ? "COM" : label.substr(dot + 1);
                 const bool control  = function == "RE" || function == "PR" || function == "OE";
                 if (!control)
                     signal.order.product_terms =

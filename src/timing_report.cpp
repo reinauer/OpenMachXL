@@ -136,7 +136,8 @@ void TimingAnalysis::read_equations(const std::string& pla)
     for (unsigned col = 0; col < outputs.size(); ++col) {
         auto label = strip_pla_phase(outputs[col]);
         auto dot   = label.find('.');
-        auto name = label.substr(0, dot), fn = dot == std::string::npos ? "COM" : label.substr(dot + 1);
+        auto name            = label.substr(0, dot);
+        const std::string fn = dot == std::string::npos ? "COM" : label.substr(dot + 1);
         if (fn == "OE")
             enabled.insert(name);
         const bool data = fn == "COM" || fn == "REG" || fn == "T" || fn == "G" || fn.compare(0, 3, "XOR") == 0;

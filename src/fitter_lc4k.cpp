@@ -370,7 +370,7 @@ class Fitter
                 Cell cell;
                 cell.signal                = out;
                 cell_of_[std::size_t(out)] = c = int(cells_.size());
-                cells_.push_back(cell);
+                cells_.push_back(std::move(cell));
             }
             if (c < 0)
                 continue;
@@ -485,13 +485,13 @@ class Fitter
             cell.power_up = work_.signals[s].power_up;
             cell.fast_path = work_.signals[s].fast_path;
             cell_of_[s]  = int(cells_.size());
-            cells_.push_back(cell);
+            cells_.push_back(std::move(cell));
         }
         for (std::size_t i = 0; i < cells_.size(); ++i) {
             if (cells_[i].added)
                 continue;
             const int s      = cells_[i].signal;
-            const auto sig   = signal(s);  // a copy: adding nodes grows the list
+            const Signal sig = signal(s);  // a copy: adding nodes grows the list
             Cell cell        = cells_[i];
             const auto& name = sig.name;
             map_data(cell, sig.data, sig.exclusive);
@@ -1364,7 +1364,7 @@ class Fitter
                 int evict = -1, evict_to = -1;
                 long evict_cost = 0;
                 for (int g = 0; g < glbs(); ++g) {
-                    const auto members = loads[std::size_t(g)].members;
+                    const std::vector<int> members = loads[std::size_t(g)].members;  // a copy: place() edits it
                     for (int d : members) {
                         if (cells_[std::size_t(d)].fixed_glb >= 0)
                             continue;
@@ -1513,7 +1513,7 @@ class Fitter
             }
             return improved;
         };
-        std::vector<int> movable = order;
+        std::vector<int> movable = std::move(order);
         if (movable.empty())
             for (int c = 0; c < n; ++c)
                 if (cells_[std::size_t(c)].fixed_glb < 0)
@@ -2297,7 +2297,7 @@ class Fitter
                     if (left <= max_sum) {
                         auto candidate = split;
                         candidate.insert(candidate.begin(), left);
-                        chain.splits.push_back(candidate);
+                        chain.splits.push_back(std::move(candidate));
                     }
                     if (k == chain.helpers.size())
                         return;
@@ -3410,7 +3410,7 @@ static FitResult fit_pins(const Design& design, const Part& part, const FitOptio
     // made with input registers, whose macrocells are fixed, and again
     // without them when it uses any: the fit with them is taken when it
     // succeeds and needs no more product terms and GLB inputs.
-    auto attempt = [&](bool grouped) {
+    auto attempt = [&](bool grouped) -> FitResult {
         Fitter fitter(design, part, options, grouped);
         std::optional<FitResult> with;
         try {
@@ -3420,7 +3420,7 @@ static FitResult fit_pins(const Design& design, const Part& part, const FitOptio
                 throw;
         }
         if (with && !fitter.paired())
-            return *with;
+            return std::move(*with);
         auto plain            = options;
         plain.input_registers = false;
         if (!with)
@@ -3432,7 +3432,7 @@ static FitResult fit_pins(const Design& design, const Part& part, const FitOptio
                 return without;
         } catch (const LogicError&) {
         }
-        return *with;
+        return std::move(*with);
     };
     std::optional<FitResult> plain;
     std::exception_ptr failure;

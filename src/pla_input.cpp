@@ -466,7 +466,7 @@ MachfitrPla read_machfitr_pla(const std::string& text)
             input    = signal;
             reads[i] = kind;
         } else
-            input = underscored;
+            input = std::move(underscored);
     }
     if (!lc4k && resolve_mach_reads(design, pin_index, parsed, inputs, reads, outputs, mach5)) {
         result.text = resolved_text(text, design, parsed, inputs);

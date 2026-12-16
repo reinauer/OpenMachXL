@@ -3296,7 +3296,7 @@ class PlaEmitter
                 (equation.function == "REG" || equation.function == "T") &&
                 prune_optimizer_candidate(cover.size(), candidate_minimum.at(equation.signal)))
                 return;
-            auto dc     = equation.care ? machmin_products(negate(equation.care), variables) : Sop{};
+            Sop dc      = equation.care ? machmin_products(negate(equation.care), variables) : Sop{};
             auto off    = options.best_polarity && primary && equation.opposite_expression
                               ? machmin_products(equation.opposite_expression, variables)
                               : Sop{};

@@ -228,7 +228,7 @@ inline void report_fitter_notices(const Design& source, const std::vector<std::s
         auto label          = strip_pla_phase(outputs[column]);
         const auto dot      = label.find('.');
         const auto name     = label.substr(0, dot);
-        const auto function = dot == std::string::npos ? std::string("COM") : label.substr(dot + 1);
+        const std::string function = dot == std::string::npos ? "COM" : label.substr(dot + 1);
         functions[name].insert(function);
         if (function == "OE" && column < terms.size() && terms[column].empty())
             grounded_enable.insert(name);
@@ -608,7 +608,7 @@ inline std::set<std::string> retain_reachable_equations(const Design& design, st
         auto label          = strip_pla_phase(outputs[column]);
         const auto dot      = label.find('.');
         const auto name     = label.substr(0, dot);
-        const auto function = dot == std::string::npos ? "COM" : label.substr(dot + 1);
+        const std::string function = dot == std::string::npos ? "COM" : label.substr(dot + 1);
         columns[name].push_back(column);
         names.push_back(name);
         if (function == "COM" || function == "REG" || function == "T" || function == "G" ||

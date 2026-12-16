@@ -357,7 +357,7 @@ void FamilyFit::merge_output_pairs(const std::set<std::string>& reachable)
     for (unsigned out = 0; out < p.outputs.size(); ++out) {
         auto label     = strip_pla_phase(p.outputs[out]);
         const auto dot = label.find('.');
-        const auto fn  = dot == std::string::npos ? "COM" : label.substr(dot + 1);
+        const std::string fn = dot == std::string::npos ? "COM" : label.substr(dot + 1);
         if (fn == "COM" || fn == "REG" || fn == "T" || fn == "G")
             primary_columns[label.substr(0, dot)] = out;
     }
@@ -399,7 +399,7 @@ void FamilyFit::merge_output_pairs(const std::set<std::string>& reachable)
         const auto dot   = label.find('.');
         const auto alias = output_aliases.find(label.substr(0, dot));
         if (alias != output_aliases.end()) {
-            const auto function = dot == std::string::npos ? "COM" : label.substr(dot + 1);
+            const std::string function = dot == std::string::npos ? "COM" : label.substr(dot + 1);
             if (function == "C" || function == "RE" || function == "PR" || function == "OE") {
                 const auto target   = alias->second + "." + function;
                 const auto existing = std::find(p.outputs.begin(), p.outputs.end(), target);
@@ -587,7 +587,7 @@ void FamilyFit::build_signals(const std::set<std::string>& clocks,
             for (auto out : outputs[pin->name]) {
                 const auto& label  = p.outputs[out];
                 const auto dot     = label.find('.');
-                const auto fn      = dot == std::string::npos ? "COM" : label.substr(dot + 1);
+                const std::string fn = dot == std::string::npos ? "COM" : label.substr(dot + 1);
                 const bool control = fn == "RE" || fn == "PR" || fn == "OE" || fn == "C";
                 if (fn == "OE" || fn == "RE" || fn == "PR")
                     signal.explicit_async_control = true;

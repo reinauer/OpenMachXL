@@ -275,7 +275,7 @@ Design read_tt4(const std::string& text, const std::string& name)
         int signal = design.find(rest);
         if (signal < 0)
             signal = design.add(rest, false);
-        outputs.push_back({signal, function, inverted, label});
+        outputs.push_back({signal, std::move(function), inverted, label});
     }
     std::vector<bool> has_logic(design.signals.size()), has_enable(design.signals.size()), latch(design.signals.size());
     for (const auto& output : outputs) {
@@ -323,8 +323,8 @@ Design read_tt4(const std::string& text, const std::string& name)
         auto& signal       = design.signals[std::size_t(output.signal)];
         auto cover         = make_cover(nets, pla.terms[column], output.inverted, output.label);
         const auto& f      = output.function;
-        const auto base    = f.size() > 2 && f[1] == '.' ? f.substr(0, 1) : f.empty() || f[0] == 'X' ? "" : f;
-        const auto half    = f.size() >= 2 && f[f.size() - 2] == 'X' ? f.substr(f.size() - 2) : "";
+        const std::string base = f.size() > 2 && f[1] == '.' ? f.substr(0, 1) : f.empty() || f[0] == 'X' ? "" : f;
+        const std::string half = f.size() >= 2 && f[f.size() - 2] == 'X' ? f.substr(f.size() - 2) : "";
         if (f == "C" || f == "LH")
             assign(signal.clock, std::move(cover), signal.name);
         else if (f == "CE")
@@ -403,7 +403,7 @@ Design design_from_pla(const MachfitrPla& input, const Part& part)
         }
         const auto dot   = rest.rfind('.');
         const auto name  = rest.substr(0, dot);
-        auto function    = dot == std::string::npos ? std::string{} : rest.substr(dot + 1);
+        std::string function = dot == std::string::npos ? std::string{} : rest.substr(dot + 1);
         const int signal = design.find(name);
         if (signal < 0)
             throw LogicError("output " + name + " is not a declared pin or node");
@@ -517,7 +517,7 @@ void apply_property(Design& design, const std::string& property)
     std::istringstream words(property);
     std::string vendor, key, equal, value;
     words >> vendor >> key >> equal >> value;
-    if (upper(vendor) == "LATTICE" && upper(key) == "TIMER_DIV" && equal == "=")
+    if (upper(std::move(vendor)) == "LATTICE" && upper(std::move(key)) == "TIMER_DIV" && equal == "=")
         design.oscillator.divider = std::atol(value.c_str());
 }
 
@@ -649,7 +649,9 @@ void apply_lci(Design& design, const std::string& text)
                 throw LogicError("constraint line " + std::to_string(number) + ": malformed location");
             auto& signal     = signal_of(key);
             const auto kind  = upper(fields[0]);
-            const auto field = [&](std::size_t i) { return i < fields.size() && fields[i] != "-" ? fields[i] : ""; };
+            const auto field = [&](std::size_t i) -> std::string {
+                return i < fields.size() && fields[i] != "-" ? fields[i] : "";
+            };
             if (kind == "PIN")
                 signal.location = field(1);
             else if (kind != "NODE")
@@ -703,7 +705,7 @@ void apply_lci(Design& design, const std::string& text)
             if (ukey == "LAYER")
                 continue;
             // "signal = SLOW", "Default = SLOW" or "SLOW = signal, signal, ...".
-            const auto v = upper(value);
+            const auto v = upper(std::move(value));
             if (ukey == "SLOW" || ukey == "FAST") {
                 for (const auto& name : fields)
                     if (!name.empty())
@@ -726,14 +728,16 @@ void apply_lci(Design& design, const std::string& text)
                 throw LogicError("constraint line " + std::to_string(number) + ": malformed timing target");
             auto target = timing_target(kind, fields[0], "constraint line " + std::to_string(number));
             target.name = key;
-            auto name   = [&](std::size_t i) { return i < fields.size() && fields[i] != "*" ? fields[i] : ""; };
+            auto name   = [&](std::size_t i) -> std::string {
+                return i < fields.size() && fields[i] != "*" ? fields[i] : "";
+            };
             target.from = name(1);
             target.to   = name(2);
             design.targets.push_back(std::move(target));
         } else if (section == "PULLUP") {
             if (ukey == "LAYER")
                 continue;
-            const auto v = upper(value);
+            const auto v = upper(std::move(value));
             int pull     = -1;
             if (v.find("DOWN") != std::string::npos)
                 pull = LC4K_PULL_PULLDOWN;
