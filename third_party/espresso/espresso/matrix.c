@@ -105,6 +105,10 @@ void sm_resize(sm_matrix * A, int row, int col)
     if (row >= A->rows_size) {
         new_size = MAX(A->rows_size * 2, row + 1);
         A->rows = REALLOC(sm_row *, A->rows, new_size);
+        if (A->rows == NIL(sm_row *)) {
+            fprintf(stderr, "espresso: out of memory\n");
+            exit(1);
+        }
         for (i = A->rows_size; i < new_size; i++) {
             A->rows[i] = NIL(sm_row);
         }
@@ -114,6 +118,10 @@ void sm_resize(sm_matrix * A, int row, int col)
     if (col >= A->cols_size) {
         new_size = MAX(A->cols_size * 2, col + 1);
         A->cols = REALLOC(sm_col *, A->cols, new_size);
+        if (A->cols == NIL(sm_col *)) {
+            fprintf(stderr, "espresso: out of memory\n");
+            exit(1);
+        }
         for (i = A->cols_size; i < new_size; i++) {
             A->cols[i] = NIL(sm_col);
         }
