@@ -318,13 +318,15 @@ pset_family sf_append(pset_family A, pset_family B)
 
     if (A->sf_size != B->sf_size)
         fatal("sf_append: sf_size mismatch");
-    A->capacity = A->count + B->count;
-    A->data = REALLOC(espresso_word, A->data, (long)A->capacity * A->wsize);
-    /* Two empty families leave a size of 0, where realloc may return NULL. */
-    if (A->data == NULL && A->capacity > 0)
-        fatal("sf_append: out of memory");
-    intcpy(A->data + asize, B->data, bsize);
-    A->count += B->count;
+    /* An empty B adds nothing (and a size of 0 may make realloc return NULL). */
+    if (B->count > 0) {
+        A->capacity = A->count + B->count;
+        A->data = REALLOC(espresso_word, A->data, (long)A->capacity * A->wsize);
+        if (A->data == NULL)
+            fatal("sf_append: out of memory");
+        intcpy(A->data + asize, B->data, bsize);
+        A->count += B->count;
+    }
     A->active_count += B->active_count;
     sf_free(B);
     return A;
