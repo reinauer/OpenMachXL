@@ -13,8 +13,8 @@ static int verify_cover(sm_matrix * A, sm_row * cover);
 
 #define fail(why)                                                              \
     {                                                                          \
-        (void)fprintf(stderr, "Fatal error: file %s, line %d\n%s\n", __FILE__, \
-                      __LINE__, why);                                          \
+        (void)fprintf(stderr, "Fatal error: file %s, line %d\n%s\n",           \
+                      "mincov.c", __LINE__, why);                              \
         (void)fflush(stdout);                                                  \
         abort();                                                               \
     }
