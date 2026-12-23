@@ -22,7 +22,7 @@ an output whose path differs, tORP of the grade is added or taken off.
 The script also checks how the speed grade is chosen (the part number,
 -str tPD, the constraint file), the adders of I/O standards and slew rates,
 the list form of the slew rate constraints, the longest path that
-machfitr writes to $FUSECRAFT_FIT_SUMMARY (or $LINCUPL_FIT_SUMMARY),
+machfitr writes to $FUSECRAFT_FIT_SUMMARY (and not to $LINCUPL_FIT_SUMMARY),
 outputs that the constraints force onto the fast path, and timing-driven
 fitting (-str timing_driven), also of a wide sum whose latest term must
 skip the tEXP of its SuperWIDE chain, timing targets ([Timing
@@ -207,19 +207,23 @@ def check_grades(root):
     if result.returncode or not re.search(r'^tPD +\S+ +a -> y$', report, re.M):
         fail('-str timing_report ALL lists no paths')
     # FUSECRAFT_FIT_SUMMARY: the longest path, for FuseCraft's choice
-    # between two fits; LINCUPL_FIT_SUMMARY, its name before 3.0, when
-    # FUSECRAFT_FIT_SUMMARY is not set.
+    # between two fits. LINCUPL_FIT_SUMMARY, its name before 3.0, is not
+    # read any more.
     base_env = {k: v for k, v in os.environ.items()
                 if k not in ('FUSECRAFT_FIT_SUMMARY', 'LINCUPL_FIT_SUMMARY')}
-    for variable in ('FUSECRAFT_FIT_SUMMARY', 'LINCUPL_FIT_SUMMARY'):
-        summary = root / 'grade' / f'{variable}.txt'
-        result, report = fit(root / 'grade' / variable, ['-dev', 'LC4064V-10T100I'],
-                             env={**base_env, variable: str(summary)})
-        worst = max(Decimal(x) for x in re.findall(r'^t(?:PD|CO|SU) +(\S+) ns', report, re.M))
-        period = re.search(r'\(period (\S+) ns\)', report)
-        worst = max(worst, Decimal(period.group(1))) if period else worst
-        if result.returncode or not summary.exists() or summary.read_text() != f'delay {worst:.3f}\n':
-            fail(f'{variable}: {summary.read_text() if summary.exists() else "no file"}, worst {worst}')
+    summary = root / 'grade' / 'FUSECRAFT_FIT_SUMMARY.txt'
+    result, report = fit(root / 'grade' / 'FUSECRAFT_FIT_SUMMARY', ['-dev', 'LC4064V-10T100I'],
+                         env={**base_env, 'FUSECRAFT_FIT_SUMMARY': str(summary)})
+    worst = max(Decimal(x) for x in re.findall(r'^t(?:PD|CO|SU) +(\S+) ns', report, re.M))
+    period = re.search(r'\(period (\S+) ns\)', report)
+    worst = max(worst, Decimal(period.group(1))) if period else worst
+    if result.returncode or not summary.exists() or summary.read_text() != f'delay {worst:.3f}\n':
+        fail(f'FUSECRAFT_FIT_SUMMARY: {summary.read_text() if summary.exists() else "no file"}, worst {worst}')
+    legacy = root / 'grade' / 'LINCUPL_FIT_SUMMARY.txt'
+    result, _ = fit(root / 'grade' / 'LINCUPL_FIT_SUMMARY', ['-dev', 'LC4064V-10T100I'],
+                    env={**base_env, 'LINCUPL_FIT_SUMMARY': str(legacy)})
+    if result.returncode or legacy.exists():
+        fail('LINCUPL_FIT_SUMMARY is still read')
     print('speed grades checked')
 
 
