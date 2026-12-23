@@ -286,9 +286,13 @@ int run_lc4k(const std::string& input_path, const std::vector<std::string>& opti
     // A timing target the fit misses is a warning: the fit is still made.
     for (const auto& missed : machxl::lc4k::timing_summary(result.netlist, grade).missed)
         std::cerr << input_path << ": warning: timing target " << missed << '\n';
-    // $LINCUPL_FIT_SUMMARY: LinCUPL compares two fits of a design by the
-    // longest path.
-    if (const char* summary = std::getenv("LINCUPL_FIT_SUMMARY"); summary && *summary) {
+    // $FUSECRAFT_FIT_SUMMARY: FuseCraft compares two fits of a design by the
+    // longest path.  $LINCUPL_FIT_SUMMARY is what FuseCraft set before 3.0,
+    // when it was called LinCUPL.
+    const char* summary = std::getenv("FUSECRAFT_FIT_SUMMARY");
+    if (!summary || !*summary)
+        summary = std::getenv("LINCUPL_FIT_SUMMARY");
+    if (summary && *summary) {
         const int worst = machxl::lc4k::worst_delay(result.netlist, grade);
         std::ofstream out(summary, std::ios::binary);
         if (worst >= 0)

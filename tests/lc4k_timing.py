@@ -22,11 +22,11 @@ an output whose path differs, tORP of the grade is added or taken off.
 The script also checks how the speed grade is chosen (the part number,
 -str tPD, the constraint file), the adders of I/O standards and slew rates,
 the list form of the slew rate constraints, the longest path that
-machfitr writes to $LINCUPL_FIT_SUMMARY, outputs that the constraints
-force onto the fast path, and timing-driven fitting (-str timing_driven),
-also of a wide sum whose latest term must skip the tEXP of its SuperWIDE
-chain, timing targets ([Timing Constraints], -str tpd_target and the
-like), and the paths into the oscillator of a ZE part, which the report
+machfitr writes to $FUSECRAFT_FIT_SUMMARY (or $LINCUPL_FIT_SUMMARY),
+outputs that the constraints force onto the fast path, and timing-driven
+fitting (-str timing_driven), also of a wide sum whose latest term must
+skip the tEXP of its SuperWIDE chain, timing targets ([Timing
+Constraints], -str tpd_target and the like), and the paths into the oscillator of a ZE part, which the report
 lists apart from the others.
 """
 from decimal import Decimal, ROUND_HALF_UP
@@ -206,16 +206,20 @@ def check_grades(root):
     result, report = fit(root / 'grade' / 'all', ['-dev', 'LC4064ZE-7TN100C', '-str', 'timing_report', 'ALL'])
     if result.returncode or not re.search(r'^tPD +\S+ +a -> y$', report, re.M):
         fail('-str timing_report ALL lists no paths')
-    # LINCUPL_FIT_SUMMARY: the longest path, for LinCUPL's choice between
-    # two fits.
-    summary = root / 'grade' / 'summary.txt'
-    result, report = fit(root / 'grade' / 'summary', ['-dev', 'LC4064V-10T100I'],
-                         env={**os.environ, 'LINCUPL_FIT_SUMMARY': str(summary)})
-    worst = max(Decimal(x) for x in re.findall(r'^t(?:PD|CO|SU) +(\S+) ns', report, re.M))
-    period = re.search(r'\(period (\S+) ns\)', report)
-    worst = max(worst, Decimal(period.group(1))) if period else worst
-    if result.returncode or not summary.exists() or summary.read_text() != f'delay {worst:.3f}\n':
-        fail(f'LINCUPL_FIT_SUMMARY: {summary.read_text() if summary.exists() else "no file"}, worst {worst}')
+    # FUSECRAFT_FIT_SUMMARY: the longest path, for FuseCraft's choice
+    # between two fits; LINCUPL_FIT_SUMMARY, its name before 3.0, when
+    # FUSECRAFT_FIT_SUMMARY is not set.
+    base_env = {k: v for k, v in os.environ.items()
+                if k not in ('FUSECRAFT_FIT_SUMMARY', 'LINCUPL_FIT_SUMMARY')}
+    for variable in ('FUSECRAFT_FIT_SUMMARY', 'LINCUPL_FIT_SUMMARY'):
+        summary = root / 'grade' / f'{variable}.txt'
+        result, report = fit(root / 'grade' / variable, ['-dev', 'LC4064V-10T100I'],
+                             env={**base_env, variable: str(summary)})
+        worst = max(Decimal(x) for x in re.findall(r'^t(?:PD|CO|SU) +(\S+) ns', report, re.M))
+        period = re.search(r'\(period (\S+) ns\)', report)
+        worst = max(worst, Decimal(period.group(1))) if period else worst
+        if result.returncode or not summary.exists() or summary.read_text() != f'delay {worst:.3f}\n':
+            fail(f'{variable}: {summary.read_text() if summary.exists() else "no file"}, worst {worst}')
     print('speed grades checked')
 
 
@@ -383,7 +387,7 @@ def check_oscillator(root):
     for part, osc_delay, osc_tco, timer_delay, timer_tpd in cases:
         summary = root / 'oscillator' / f'{part}.txt'
         result, report = fit(root / 'oscillator' / part, ['-dev', part], lci,
-                             env={**os.environ, 'LINCUPL_FIT_SUMMARY': str(summary)}, design=OSCILLATOR)
+                             env={**os.environ, 'FUSECRAFT_FIT_SUMMARY': str(summary)}, design=OSCILLATOR)
         if result.returncode:
             fail(f'oscillator inputs on {part}: {result.stderr.strip()}')
             continue

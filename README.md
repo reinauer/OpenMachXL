@@ -772,9 +772,11 @@ also [spreads the logic](#spreading-for-speed) over more GLBs, as with
 with its limit, the longest path it bounds and the slack (`Timing
 targets`). A target missed is a warning: the fit is written all the same.
 
-When the environment variable `LINCUPL_FIT_SUMMARY` names a file,
+When the environment variable `FUSECRAFT_FIT_SUMMARY` names a file,
 `machfitr` writes the longest path of the fit to it (`delay 10.450`, in
-ns): LinCUPL chooses between two fits of a design by it.
+ns): FuseCraft chooses between two fits of a design by it. Without it,
+`LINCUPL_FIT_SUMMARY` is read, the name FuseCraft used before 3.0, when
+it was called LinCUPL.
 
 ### Timing simulation
 
@@ -808,7 +810,9 @@ output buffer tORP (unless the output bypasses the routing pool), tBUF,
 the output adder and the slew rate. The setup and hold times of the
 registers and latches are `SETUP` and `HOLD` checks of the SDF file. For
 simulators without SDF timing checks, such as Icarus Verilog, define
-`LINCUPL_TIMING_CHECKS`: the registers and latches then check the same
+`LINCUPL_TIMING_CHECKS` (the macros and the violation lines keep the
+names that FuseCraft's own cells and timing simulation use, from when it
+was called LinCUPL): the registers and latches then check the same
 limits themselves and print a line for each violation,
 `LINCUPL_TIMING_VIOLATION`, the time in ps, the instance, `setup` or
 `hold`, the input (`d`, `t` or `ce`), the limit and the interval in ps.
@@ -836,8 +840,9 @@ and output enable. A cluster's sum goes to its own macrocell or one of
 three neighbours; a macrocell can pass its sum four macrocells on
 (SuperWIDE) for up to 80 terms. The device model (`src/lc4k/`: fuse
 layout, switch matrix options, output routing and packages) is shared
-with LinCUPL's JEDEC tools; `tools/lc4k_import.py` copies it from a
-LinCUPL checkout and checks that both agree.
+with [FuseCraft](https://github.com/reinauer/FuseCraft)'s JEDEC tools
+(FuseCraft was called LinCUPL before 3.0); `tools/lc4k_import.py` copies
+it from a FuseCraft checkout and checks that both agree.
 
 The fit runs in these steps:
 
@@ -1240,7 +1245,7 @@ packages beyond the standard library are not required.
 `lc4k_corpus` fits ispMACH 4000 designs that are not part of the
 repository: set `LC4K_CORPUS` to a directory of `.tt4` files, each beside
 the `.jed` file of a fit of the same design (and its `.lci` file, if
-any), and `LC4K_JEDCOMPARE` to LinCUPL's `jedcompare`. Every design is
+any), and `LC4K_JEDCOMPARE` to FuseCraft's `jedcompare`. Every design is
 fitted with the pins of its `.jed` file and proved equivalent to it.
 Without these variables the test is skipped.
 

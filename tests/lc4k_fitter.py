@@ -174,7 +174,7 @@ def fit_summary(work, name, text, options):
     """The resources and the longest path of a fit, or None."""
     work.mkdir(parents=True)
     (work / name).write_text(text)
-    env = dict(os.environ, LINCUPL_FIT_SUMMARY=str(work / 'summary.txt'))
+    env = dict(os.environ, FUSECRAFT_FIT_SUMMARY=str(work / 'summary.txt'))
     if run([fitter, name, *options, '--fitter-reports', '.'], work, env).returncode:
         return None
     report = (work / Path(name).with_suffix('.rpt')).read_text()
