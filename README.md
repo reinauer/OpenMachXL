@@ -774,9 +774,7 @@ targets`). A target missed is a warning: the fit is written all the same.
 
 When the environment variable `FUSECRAFT_FIT_SUMMARY` names a file,
 `machfitr` writes the longest path of the fit to it (`delay 10.450`, in
-ns): FuseCraft chooses between two fits of a design by it. Without it,
-`LINCUPL_FIT_SUMMARY` is read, the name FuseCraft used before 3.0, when
-it was called LinCUPL.
+ns): FuseCraft chooses between two fits of a design by it.
 
 ### Timing simulation
 
