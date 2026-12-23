@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Fit local ispMACH 4000 designs with the pins of the fuse maps they came with
-and prove the fits equivalent with LinCUPL's jedcompare.
+and prove the fits equivalent with FuseCraft's jedcompare.
 
 lc4k_corpus.py MACHFITR LC4K_CHECK
 
