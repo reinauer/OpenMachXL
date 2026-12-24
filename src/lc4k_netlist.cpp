@@ -132,7 +132,7 @@ class Writer
              "// element.  Ports are pin levels.\n";
         if (sdf_)
             v << "// The delays are in " << module << ".sdo (SDF 3.0), speed grade -" << speed_.name
-              << ".  Define\n// LINCUPL_SDF_ANNOTATE to have the module annotate itself from it, or\n"
+              << ".  Define\n// FUSECRAFT_SDF_ANNOTATE to have the module annotate itself from it, or\n"
                  "// annotate the instance from the testbench.\n";
         else
             v << "// Without an SDF file the netlist simulates the logic only.\n";
@@ -172,7 +172,7 @@ class Writer
         }
         v << "\n" << body_.str();
         if (sdf_)
-            v << "\n`ifdef LINCUPL_SDF_ANNOTATE\n    initial $sdf_annotate(\"" << module << ".sdo\");\n`endif\n";
+            v << "\n`ifdef FUSECRAFT_SDF_ANNOTATE\n    initial $sdf_annotate(\"" << module << ".sdo\");\n`endif\n";
         v << "endmodule\n";
         files.verilog = v.str();
         if (sdf_) {
