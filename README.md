@@ -808,23 +808,21 @@ output buffer tORP (unless the output bypasses the routing pool), tBUF,
 the output adder and the slew rate. The setup and hold times of the
 registers and latches are `SETUP` and `HOLD` checks of the SDF file. For
 simulators without SDF timing checks, such as Icarus Verilog, define
-`LINCUPL_TIMING_CHECKS` (the macros and the violation lines keep the
-names that FuseCraft's own cells and timing simulation use, from when it
-was called LinCUPL): the registers and latches then check the same
+`FUSECRAFT_TIMING_CHECKS`: the registers and latches then check the same
 limits themselves and print a line for each violation,
-`LINCUPL_TIMING_VIOLATION`, the time in ps, the instance, `setup` or
+`FUSECRAFT_TIMING_VIOLATION`, the time in ps, the instance, `setup` or
 `hold`, the input (`d`, `t` or `ce`), the limit and the interval in ps.
 
 Simulate with the SDF file annotated, for example with Icarus Verilog:
 
 ```sh
 machfitr design.tt4 -dev LC4064V-10T100I -str Verilog_sim SDF
-iverilog -g2012 -gspecify -DLINCUPL_SDF_ANNOTATE -DLINCUPL_TIMING_CHECKS -o sim testbench.v design.vo \
+iverilog -g2012 -gspecify -DFUSECRAFT_SDF_ANNOTATE -DFUSECRAFT_TIMING_CHECKS -o sim testbench.v design.vo \
   /usr/local/share/machxl/verilog/lc4k_cells.v
 vvp sim
 ```
 
-`LINCUPL_SDF_ANNOTATE` makes the module annotate itself from `NAME.sdo`;
+`FUSECRAFT_SDF_ANNOTATE` makes the module annotate itself from `NAME.sdo`;
 a testbench can call `$sdf_annotate` for its instance instead. Without
 the SDF file, or with `-str Verilog_sim VERILOG`, the netlist simulates
 the logic only.

@@ -302,8 +302,8 @@ module tb;
         #100 $finish;
     end
 endmodule
-""", ['design.vo'], ['LINCUPL_TIMING_CHECKS'])
-        found = [v for v in re.findall(r'^LINCUPL_TIMING_VIOLATION\t\d+\t(\S+)\tsetup\td\t', out or '', re.M)
+""", ['design.vo'], ['FUSECRAFT_TIMING_CHECKS'])
+        found = [v for v in re.findall(r'^FUSECRAFT_TIMING_VIOLATION\t\d+\t(\S+)\tsetup\td\t', out or '', re.M)
                  if f'.{cell}$reg.' in v]
         if out is None or len(found) != violations:
             fail(f'setup check with d {margin:.2f} ns before the clock: {len(found)} violations, '
@@ -461,8 +461,8 @@ module tb;
         #100 $finish;
     end
 endmodule
-""", ['sample.vo'], ['LINCUPL_TIMING_CHECKS'])
-        found = [v for v in re.findall(rf'^LINCUPL_TIMING_VIOLATION\t\d+\t(\S+)\t{check}\td\t', out or '', re.M)
+""", ['sample.vo'], ['FUSECRAFT_TIMING_CHECKS'])
+        found = [v for v in re.findall(rf'^FUSECRAFT_TIMING_VIOLATION\t\d+\t(\S+)\t{check}\td\t', out or '', re.M)
                  if f'.{cell}$reg' in v]
         if out is None or len(found) != violations:
             fail(f'input register {check} check at {before:.2f}/{after:.2f} ns: {len(found)} violations, '
@@ -493,9 +493,9 @@ def check_designs(root):
             # than the data from a register with the block clock of the
             # same pin.
             out, err = simulate(work, testbench(design, ports, sdf, index + 1, 400), ['gen.vo', 'model.v'],
-                                ['LINCUPL_TIMING_CHECKS'] if sdf else [])
+                                ['FUSECRAFT_TIMING_CHECKS'] if sdf else [])
             done = re.search(r'^DONE (\d+)$', out or '', re.M)
-            violations += len(re.findall(r'^LINCUPL_TIMING_VIOLATION\t', out or '', re.M))
+            violations += len(re.findall(r'^FUSECRAFT_TIMING_VIOLATION\t', out or '', re.M))
             if not done or done.group(1) != '0':
                 mismatches = '\n'.join((out or '').splitlines()[:5])
                 errors = '\n'.join(l for l in err.splitlines() if 'not supported' not in l)

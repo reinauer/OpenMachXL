@@ -15,14 +15,14 @@
 //
 // The registers and latches carry $setuphold timing checks for the SETUP
 // and HOLD entries of the SDF file.  For simulators without them, define
-// LINCUPL_TIMING_CHECKS: the cells then check the same limits, which the
+// FUSECRAFT_TIMING_CHECKS: the cells then check the same limits, which the
 // netlist gives them as parameters, and print a line
-//   LINCUPL_TIMING_VIOLATION <time ps> <instance> setup|hold d|t|ce <limit ps> <interval ps>
+//   FUSECRAFT_TIMING_VIOLATION <time ps> <instance> setup|hold d|t|ce <limit ps> <interval ps>
 // for each violation.  A check never changes the simulated state.
 
 `timescale 1ns/1ps
 
-`ifdef LINCUPL_TIMING_CHECKS
+`ifdef FUSECRAFT_TIMING_CHECKS
 `timescale 1ps/1ps
 // Setup and hold checks of a register (the rising clock edge) or a latch
 // (the falling gate edge, CLOSING_LEVEL 0).  Data is checked while ce is
@@ -41,7 +41,7 @@ module lc4k_timing_checks (data, clk, ce, ar, ap);
     initial $sformat(scope, "%m");
 
     task report(input [39:0] kind, input [15:0] port, input time limit, input time interval);
-        $display("LINCUPL_TIMING_VIOLATION\t%0d\t%0s\t%0s\t%0s\t%0d\t%0d", $time, scope, kind, port, limit, interval);
+        $display("FUSECRAFT_TIMING_VIOLATION\t%0d\t%0s\t%0s\t%0s\t%0d\t%0d", $time, scope, kind, port, limit, interval);
     endtask
 
     // Setup at the edge, from the last change before it; hold at every
@@ -211,7 +211,7 @@ module lc4k_dff (d, clk, ce, ar, ap, q);
                 s <= d;
             c0 = clk;
         end
-`ifdef LINCUPL_TIMING_CHECKS
+`ifdef FUSECRAFT_TIMING_CHECKS
     generate if (TIMING_CHECKS) begin : checked
         lc4k_timing_checks #(.SETUP_PS(SETUP_PS), .HOLD_PS(HOLD_PS), .CE_SETUP_PS(CE_SETUP_PS), .CE_HOLD_PS(CE_HOLD_PS),
             .CLOSING_LEVEL(1'b1), .DATA_PORT("d")) timing_checks
@@ -252,7 +252,7 @@ module lc4k_tff (t, clk, ce, ar, ap, q);
                 s <= t === 1'b0 ? s : t === 1'b1 ? ~s : 1'bx;
             c0 = clk;
         end
-`ifdef LINCUPL_TIMING_CHECKS
+`ifdef FUSECRAFT_TIMING_CHECKS
     generate if (TIMING_CHECKS) begin : checked
         lc4k_timing_checks #(.SETUP_PS(SETUP_PS), .HOLD_PS(HOLD_PS), .CE_SETUP_PS(CE_SETUP_PS), .CE_HOLD_PS(CE_HOLD_PS),
             .CLOSING_LEVEL(1'b1), .DATA_PORT("t")) timing_checks
@@ -292,7 +292,7 @@ module lc4k_latch (d, g, ar, ap, q);
         else if (ar === 1'b0 && ap === 1'b0 && g === 1'b1) s = d;
         else if (ar === 1'b0 && ap === 1'b0 && g !== 1'b0 && known && s !== d) s = 1'bx;
     end
-`ifdef LINCUPL_TIMING_CHECKS
+`ifdef FUSECRAFT_TIMING_CHECKS
     generate if (TIMING_CHECKS) begin : checked
         lc4k_timing_checks #(.SETUP_PS(SETUP_PS), .HOLD_PS(HOLD_PS),
             .CLOSING_LEVEL(1'b0), .DATA_PORT("d")) timing_checks
